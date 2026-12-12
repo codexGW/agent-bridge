@@ -1,8 +1,8 @@
 # Agent Bridge
 
 Agent Bridge connects an MCP client to your signed-in Zen browser on Linux
-with X11. **Milestone 1 · 1.0.0** provides four tab tools through a local
-native messaging host. The runtime has no npm dependencies.
+with X11. **Milestone 2 · 1.0.0** provides six tools for managing and reading
+tabs through a local native messaging host. The runtime has no npm dependencies.
 
 ## Build
 
@@ -48,6 +48,21 @@ add-on and MCP client entry separately.
 | `open_tab` | Opens a full URL in the background. Set `active` to select it. Choose a `windowId` or set `agentsWindow` to reuse a separate window created minimized. |
 | `navigate` | Loads a full URL in the given `tabId`. |
 | `close_tab` | Closes the given `tabId` and reports whether it is gone and which tab is current. |
+| `snapshot` | Reads text, roles, names, states and element refs, including frames. Set `interactive` for controls and headings, `ref` for one subtree or `diff` to compare with the previous read. |
+| `screenshot` | Returns an image and a note. Capture the visible area, set `fullPage` or give one element's `ref`. Choose JPEG (default) or PNG. |
+
+Both reads default to the current tab. Supply `tabId` for another tab or use a
+ref such as `e12`, which carries its tab. Reading an unloaded tab reloads it in
+the background. Take another snapshot after `STALE_REF`.
+
+Snapshots show up to about 30,000 characters by default. Set `maxChars` from
+1,000 to 200,000. A truncated display still supports diffs. An incomplete read
+or a truncated diff clears the comparison for that tab.
+
+Screenshots use CSS pixels and scale down to fit `maxWidth` (default 1,280)
+and 8,000 pixels per side. Firefox may restrict a privileged page to a small
+blurred image. Desktop dialog inspection is pending, so reads warn when a
+dialog could have gone unseen.
 
 Open and navigate wait up to 20 seconds. Check `loaded`, the final URL and any
 error or note. A download can succeed without a new page. By default Zen syncs

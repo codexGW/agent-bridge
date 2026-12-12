@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { PROTOCOL_VERSION as protocol } from '../../extension/protocol.js'
 import { setup, sleep, until } from '../harness.mjs'
+import { reading } from './reading.mjs'
 import { startSite } from '../fixtures/server.mjs'
 
 const t = setup()
@@ -272,6 +273,7 @@ try {
   await popup()
   await windows()
   await killSwitch()
+  await reading(t, m, site)
 } finally {
   site?.close()
   await t.teardown()

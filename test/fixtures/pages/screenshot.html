@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Screenshot markers</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #fff; }
+  body { height: 3000px; position: relative; }
+  .m { position: absolute; }
+  #green { left: 300px; top: 100px; width: 40px; height: 30px; background: #00ff00; }
+  #far { left: 100px; top: 2600px; width: 50px; height: 20px; background: #ff00ff; }
+  #frame { position: absolute; left: 500px; top: 200px; width: 200px; height: 120px; border: 6px solid #888; padding: 4px; }
+  h1 { position: absolute; left: 40px; top: 30px; margin: 0; font: 16px sans-serif; }
+</style></head>
+<body>
+<h1>Screenshot markers</h1>
+<div class="m" id="green" role="img" aria-label="Green square"></div>
+<div class="m" id="far" role="img" aria-label="Far square"></div>
+<!-- A frame drawn at twice its size, and a scrolling area with an element partly and one wholly out of its view. -->
+<iframe id="scaled" title="Scaled frame" style="position:absolute;left:300px;top:450px;width:100px;height:60px;border:0;transform:scale(2);transform-origin:0 0" srcdoc="<body style='margin:0'><div role='img' aria-label='Scaled square' style='position:absolute;left:10px;top:10px;width:40px;height:30px;background:#00ff00'></div></body>"></iframe>
+<div id="scroller" style="position:absolute;left:800px;top:100px;width:200px;height:100px;overflow:auto">
+  <div style="position:relative;height:400px">
+    <div role="img" aria-label="Half square" style="position:absolute;left:10px;top:80px;width:40px;height:40px;background:#ff8000"></div>
+    <div role="img" aria-label="Scrolled square" style="position:absolute;left:10px;top:300px;width:40px;height:40px;background:#ff8000"></div>
+  </div>
+</div>
+<iframe id="frame" title="Marker frame" srcdoc="<body style='margin:0'><div role='img' aria-label='Blue square' style='position:absolute;left:30px;top:20px;width:60px;height:40px;background:#0000ff'></div></body>"></iframe>
+<!-- A scaled frame containing another frame with its own border and offset. -->
+<iframe title="Outer" style="position:absolute;left:100px;top:800px;width:160px;height:100px;border:0;transform:scale(2);transform-origin:0 0"
+  srcdoc="<body style='margin:0'><iframe title='Inner' style='position:absolute;left:12px;top:8px;width:80px;height:60px;border:3px solid black' srcdoc='&lt;body style=&quot;margin:0&quot;&gt;&lt;div role=img aria-label=&quot;Nested marker&quot; style=&quot;margin:5px;width:32px;height:24px;background:#0000ff&quot;&gt;&lt;/div&gt;'></iframe></body>"></iframe>
+</body>
+</html>

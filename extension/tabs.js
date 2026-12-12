@@ -293,6 +293,9 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
   }
 
   return {
+    currentTabId,
+    userOn,
+    load,
     // The current tab first, then the most recently used: at most limit of
     // them (of those matching query, with one).
     async list_tabs({ query, limit, windowId }) {

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Outline fixture</title>
+<style>body{font:14px sans-serif;margin:10px} .off{position:absolute;left:-9999px}</style>
+</head>
+<body>
+<!-- data-x="role|name" marks what the outline must show. data-x-required marks controls the form workflow needs. -->
+<header data-x="banner|"><nav aria-label="Main" data-x="navigation|Main"><a href="/a" data-x="link|Home" data-x-required>Home</a> <a href="/b" data-x="link|Account settings" data-x-required>Account <b>settings</b></a></nav></header>
+<main data-x="main|">
+  <h1 data-x="heading|Outline fixture">Outline fixture</h1>
+  <h2 data-x="heading|Shipping">Shipping</h2>
+  <form aria-label="Checkout" data-x="form|Checkout">
+    <label for="street">Street</label><input id="street" data-x="textbox|Street" data-x-required>
+    <label>City <input id="city" data-x="textbox|City" data-x-required></label>
+    <input aria-label="Postal code" data-x="textbox|Postal code" data-x-required>
+    <span id="ph">Phone number</span><input aria-labelledby="ph" type="tel" data-x="textbox|Phone number" data-x-required>
+    <input placeholder="Coupon" data-x="textbox|Coupon">
+    <input title="Gift message" data-x="textbox|Gift message">
+    <input type="search" aria-label="Find store" data-x="searchbox|Find store">
+    <select aria-label="Country" data-x="combobox|Country" data-x-required><option>Norway</option><option>Peru</option></select>
+    <select aria-label="Interests" multiple data-x="listbox|Interests"><option data-x="option|Hiking">Hiking</option><option data-x="option|Chess">Chess</option></select>
+    <label><input type="checkbox" data-x="checkbox|Save address" data-x-required> Save address</label>
+    <fieldset data-x="group|Speed"><legend>Speed</legend>
+      <label><input type="radio" name="sp" data-x="radio|Standard" data-x-required> Standard</label>
+      <label><input type="radio" name="sp" data-x="radio|Express"> Express</label>
+    </fieldset>
+    <fieldset disabled data-x="group|Billing"><legend>Billing</legend><input aria-label="Card number" data-x="textbox|Card number"></fieldset>
+    <input type="number" aria-label="Copies" data-x="spinbutton|Copies">
+    <input type="range" aria-label="Tip" data-x="slider|Tip">
+    <input type="date" aria-label="Delivery date" data-x="Date|Delivery date">
+    <input type="color" aria-label="Wrap color" data-x="ColorWell|Wrap color">
+    <textarea aria-label="Instructions" data-x="textbox|Instructions"></textarea>
+    <input type="submit" value="Pay now" data-x="button|Pay now" data-x-required>
+    <input type="reset" data-x="button|Reset">
+    <input type="image" alt="Pay with card" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-x="button|Pay with card">
+    <button type="button" aria-label="Help" data-x="button|Help">?</button>
+    <button type="button" disabled data-x="button|Unavailable">Unavailable</button>
+    <input aria-label="Full name" value="Ada Lovelace" required data-x="textbox|Full name">
+    <label><input type="checkbox" checked data-x="checkbox|Gift wrap"> Gift wrap</label>
+    <button type="button" aria-expanded="true" data-x="button|Options">Options</button>
+    <span id="searchIcon" aria-label="Search the site">⌕</span><input aria-labelledby="searchIcon" data-x="textbox|Search the site">
+    <input type="file" aria-label="Attachment" id="attachment" data-x="button|Attachment">
+    <input type="password" aria-label="Secret field" value="NEVER-PRINT-THIS" data-x="textbox|Secret field">
+  </form>
+  <div role="combobox" aria-label="Colors">
+    <div role="listbox" aria-label="Palette"><div role="option">Turquoise</div></div>
+  </div>
+  <div role="tree"><div role="treeitem" aria-label="Folder"><div role="treeitem">Child item</div></div></div>
+  <section aria-label="Summary" data-x="region|Summary">
+    <table data-x="table|Order"><caption>Order</caption>
+      <tr data-x="row|"><th data-x="columnheader|Item">Item</th><th data-x="columnheader|Price">Price</th></tr>
+      <tr><th scope="row" data-x="rowheader|Tea">Tea</th><td data-x="cell|4.00">4.00</td></tr>
+    </table>
+    <ul data-x="list|"><li data-x="listitem|">One</li><li>Two</li></ul>
+    <img alt="Company logo" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-x="image|Company logo">
+    <img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+    <progress value="3" max="10" aria-label="Progress" data-x="progressbar|Progress"></progress>
+    <meter value="0.6" aria-label="Battery" data-x="meter|Battery"></meter>
+    <details data-x="group|More"><summary data-x="DisclosureTriangle|More">More</summary><p>HIDDEN-DETAILS text inside closed details</p></details>
+    <details open data-x="group|Open details"><summary data-x="DisclosureTriangle|Open details">Open details</summary><p data-x="paragraph|">Shown inside open details</p></details>
+  </section>
+  <div role="button" tabindex="0" data-x="button|Custom button">Custom button</div>
+  <div role="switch" aria-checked="true" tabindex="0" aria-label="Dark mode" data-x="switch|Dark mode"></div>
+  <div role="slider" tabindex="0" aria-label="Thermostat" aria-valuenow="21" aria-valuetext="21 °C" data-x="slider|Thermostat"></div>
+  <div role="slider" tabindex="0" aria-label="Volume" aria-valuenow="40" data-x="slider|Volume"></div>
+  <div role="heading" data-x="heading|Div heading">Div heading</div>
+  <div role="tablist" data-x="tablist|"><div role="tab" aria-selected="true" data-x="tab|First">First</div><div role="tab" data-x="tab|Second">Second</div></div>
+  <div tabindex="0" onclick="" data-x="generic|Focusable div">Focusable div</div>
+  <div contenteditable="true" aria-label="Notes editor" data-x="generic|Notes editor"></div>
+  <p class="off" data-x="paragraph|">Offscreen text is still shown</p>
+  <dialog open aria-label="Cookie notice" data-x="dialog|Cookie notice"><button data-x="button|Accept cookies">Accept cookies</button></dialog>
+  <div id="host"></div>
+  <div id="slotHost"><span slot="label" data-x="text|Slotted label">Slotted label</span></div>
+  <!-- hidden: none of these may appear -->
+  <div hidden><button>HIDDEN-ATTR</button></div>
+  <div style="display:none"><button>HIDDEN-DISPLAY</button></div>
+  <div style="visibility:hidden"><button>HIDDEN-VIS</button></div>
+  <div aria-hidden="true"><button>HIDDEN-ARIA</button></div>
+  <div inert><button>HIDDEN-INERT</button></div>
+  <input type="hidden" value="HIDDEN-INPUT">
+  <script>document.write("")</script>
+  <noscript>HIDDEN-NOSCRIPT</noscript>
+  <template><button>HIDDEN-TEMPLATE</button></template>
+</main>
+<footer data-x="contentinfo|">Footer</footer>
+<script>
+  const sr = document.getElementById("host").attachShadow({ mode: "open" });
+  sr.innerHTML = '<button data-x="button|Shadow button">Shadow button</button><label>Shadow field <input data-x="textbox|Shadow field"></label>';
+  const closed = document.createElement("div"); document.body.appendChild(closed);
+  closed.attachShadow({ mode: "closed" }).innerHTML = "<button>Closed shadow button</button>";
+  // A file chosen in the file input, as picking one would.
+  const picked = new DataTransfer();
+  picked.items.add(new File(["x"], "notes.txt", { type: "text/plain" }));
+  document.getElementById("attachment").files = picked.files;
+  const sh = document.getElementById("slotHost").attachShadow({ mode: "open" });
+  sh.innerHTML = '<div role="group" aria-label="Slot group"><slot name="label"></slot></div>';
+</script>
+</body>
+</html>

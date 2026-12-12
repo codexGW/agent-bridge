@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Frames</title>
+<style>iframe{display:block;width:320px;height:90px;margin:4px}</style></head>
+<body>
+<h1>Frames</h1>
+<!-- Every kind of frame a page can have. {{CROSS}} is another site, {{SAME}} this one. -->
+<iframe title="Same-site frame" src="/page?title=Same&h=Same%20inner"></iframe>
+<iframe title="Cross-site frame" src="{{CROSS}}/page?title=Cross&h=Cross%20inner"></iframe>
+<iframe title="Nested frames" src="{{CROSS}}/pages/frame-nest.html" style="height:200px"></iframe>
+<iframe title="Srcdoc frame" srcdoc="<h1>Srcdoc inner</h1><button>Srcdoc button</button>"></iframe>
+<iframe title="Blank frame" id="blank"></iframe>
+<iframe title="Blob frame" id="blob"></iframe>
+<iframe title="Data frame" src="data:text/html,<h1>Data inner</h1>"></iframe>
+<iframe title="Sandboxed frame" sandbox srcdoc="<h1>Sandboxed inner</h1>"></iframe>
+<iframe title="Presentation frame" role="presentation" srcdoc="<h1>Presentation inner</h1><button>Pay inside</button>"></iframe>
+<script>
+  document.getElementById("blank").contentDocument.body.innerHTML = "<h1>Blank inner</h1><button>Blank button</button>";
+  document.getElementById("blob").src = URL.createObjectURL(new Blob(["<!doctype html><h1>Blob inner</h1><button>Blob button</button>"], { type: "text/html" }));
+</script>
+</body></html>

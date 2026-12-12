@@ -1,8 +1,16 @@
 import { ERRORS, PROTOCOL_VERSION as protocol } from './protocol.js'
+import { dialogs } from './dialogs.js'
+import { createPages } from './pages.js'
 import { createTabCommands } from './tabs.js'
 
 const version = browser.runtime.getManifest().version
-const commands = createTabCommands(browser)
+const tabs = createTabCommands(browser, {
+  waitForDialog: (tabId, task) => dialogs.whileWaiting(tabId, task, { leaving: true }),
+})
+const { list_tabs, open_tab, navigate, close_tab } = tabs
+const commands = { list_tabs, open_tab, navigate, close_tab }
+const pages = createPages(browser, dialogs)
+const reads = { snapshot: pages.snapshot, screenshot: pages.screenshot }
 const { local } = browser.storage
 const queues = new Map()
 let enabled = false
@@ -37,19 +45,29 @@ const failure = (code, message) => Object.assign(Error(message), { code })
 async function handle(source, { id, method, params, deadline }) {
   const wanted = () => {
     if (!enabled || source !== connection || !source.ready) {
-      throw failure(ERRORS.DISCONNECTED, `${method} was refused because its connection ended before its turn.`)
+      throw failure(
+        ERRORS.DISCONNECTED,
+        `${method} was refused because its connection ended before its turn.`,
+      )
     }
     if (Date.now() >= deadline)
       throw failure(ERRORS.EXPIRED, `${method} expired before its turn. Nothing was done.`)
   }
-  const run = () => {
+  const reading = Object.hasOwn(reads, method)
+  const run = async () => {
     wanted()
+    if (reading) {
+      const maybe = await dialogs.beforeRead(params.tabId)
+      wanted()
+      return reads[method](params, { userOn: tabs.userOn, load: tabs.load, maybe })
+    }
     if (!Object.hasOwn(commands, method))
       throw failure(ERRORS.UNKNOWN_COMMAND, `Unknown command "${method}" in add-on ${version}`)
     return commands[method](params, wanted)
   }
   let reply
   try {
+    if (reading) params.tabId = await pages.tabFor(params, tabs.currentTabId)
     const result = await (Number.isInteger(params.tabId) ? inQueue(params.tabId, run) : run())
     reply = { id, result }
   } catch (e) {

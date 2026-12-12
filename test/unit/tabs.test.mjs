@@ -195,6 +195,7 @@ test('background requires ready, expires queued work and drops the old generatio
   api.runtime = {
     getManifest: () => ({ version: '1.0.0' }),
     onStartup: event(),
+    onMessage: event(),
     connectNative(name) {
       assert.equal(name, 'agent_bridge')
       const port = {
@@ -248,6 +249,27 @@ test('background requires ready, expires queued work and drops the old generatio
   await tick()
   assert.deepEqual(closed, [])
   assert.equal(first.messages.length, 2)
+  // Implicit reads must wait for that tab's navigation, too.
+  let injections = 0
+  api.webNavigation.getAllFrames = async () => [top]
+  api.scripting = {
+    async executeScript({ target }) {
+      assert.deepEqual(target, { tabId: 10, documentIds: ['final'] })
+      injections++
+      return [{ result: { receiverId: 'receiver' } }]
+    },
+  }
+  api.tabs.sendMessage = async () => ({ value: { records: [{ role: 'RootWebArea', d: 0 }] } })
+  second.onMessage.fire({ id: 6, method: 'navigate', params: { tabId: 10, url: tab.url } })
+  second.onMessage.fire({ id: 7, method: 'snapshot', params: {} })
+  await tick()
+  assert.equal(injections, 0)
+  api.webNavigation.onCommitted.fire(top)
+  api.webNavigation.onCompleted.fire(top)
+  await tick()
+  assert.equal(injections, 1)
+  assert.deepEqual(second.messages.slice(-2).map((msg) => msg.id), [6, 7])
+  assert.match(second.messages.at(-1).result, /Dialogs can't be read just now .*\n\n- RootWebArea/)
   second.onMessage.fire({ id: 5, ...close })
   await tick()
   assert.deepEqual(closed, [10])

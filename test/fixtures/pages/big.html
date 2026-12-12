@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Big page</title></head>
+<body>
+<h1>Big page</h1>
+<!-- 2,500 paragraphs of 5 words, each word in its own span: over 40,000 nodes. -->
+<div id="text"></div>
+<script>
+  const f = document.createDocumentFragment();
+  for (let i = 0; i < 2500; i++) {
+    const p = document.createElement("p");
+    for (let k = 0; k < 5; k++) p.append(Object.assign(document.createElement("span"), { textContent: `w${i}-${k}` }), ` t${i}-${k} `);
+    f.append(p);
+  }
+  document.getElementById("text").append(f);
+</script>
+</body></html>

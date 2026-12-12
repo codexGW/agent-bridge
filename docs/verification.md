@@ -22,6 +22,8 @@ belong to another checkout. Its presence does not prove a working handshake.
 Run `npm run check` and `npm run test:unit`. These exercise the repository
 checks, the package build, temporary registration, helper arguments, framing,
 the host and MCP processes, focus recovery and tab commands with mock events.
+They also check ref allocation and eviction, dialog probes, ordered receiver
+scripts, exact frame targeting, diffs, screenshot blocks and pre-send failures.
 Stage new files first so the tracked-file hygiene check includes them.
 To also guard against private host or machine names locally without committing
 them, point `AGENT_BRIDGE_HYGIENE_TERMS` at a private line-separated wordlist
@@ -36,14 +38,25 @@ Compare MCP replies with browser windows, tab state and loopback requests.
 The suite checks load outcomes (including the 20-second timeout), popups,
 multiple windows, add-on reload, protocol mismatch and queued commands.
 It turns the bridge off, restarts Zen and checks recovery after a socket conflict.
+
+The reading suite serves loopback fixtures under distinct hostnames. Only the
+temporary profile maps `busy.test` to loopback and grants local file access
+for the permission test. Check outlines against marked elements, including
+closed shadows, slots, strict CSP and nested frames. Verify diff resets,
+stale refs, cache restoration, discarded tabs, timeout wording and restart
+numbering. The suite decodes PNG pixels and checks JPEG dimensions, clipping,
+scaled frames, zoom and privileged page restrictions. Local unit tests do
+not establish these Zen results.
+
 Desktop tests on a private Xvfb display and D-Bus session arrive in Milestone 4.
 
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
 Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.0.0.xpi`.
-Expect `manifest.json` at the root with the background, tabs and protocol
-modules and icons. Keep machine-specific logs outside Git.
+Expect `manifest.json`, the background, tabs, protocol, refs, dialogs and
+pages modules, two icons and only `outline.js` and `entry.js` under `receiver/`.
+Keep machine-specific logs outside Git.
 
 ## 5. Cleanup
 
@@ -64,4 +77,4 @@ browser processes, settings and profile files untouched.
 | 4 | Desktop | Isolated X11 input and AT-SPI dialog tests |
 | 5 | Integration and release | Network and API coverage, all 16 tools and release checks |
 
-Rows after Milestone 1 describe planned verification.
+Rows after Milestone 2 describe planned verification.
