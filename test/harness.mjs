@@ -198,7 +198,31 @@ const connectable = (sock) =>
     c.on('error', () => res(false))
   })
 
+function unmountFuses(dirs) {
+  // The session's document portal or virtual file system may have mounted
+  // itself in the runtime or home folder: unmount before removing or leaving.
+  const mounts = [
+    path.join(dirs.runtime, 'doc'),
+    path.join(dirs.runtime, 'gvfs'),
+    path.join(dirs.runtime, '.gvfs'),
+    path.join(dirs.runtime, '.cache', 'doc'),
+    path.join(dirs.homeDir, '.gvfs'),
+    path.join(dirs.homeDir, '.cache', 'doc'),
+  ]
+  for (const mount of mounts) {
+    for (const tool of ['fusermount3', 'fusermount']) {
+      try {
+        execFileSync(tool, ['-uz', mount], { env: { PATH: process.env.PATH }, stdio: 'ignore' })
+        break
+      } catch {
+        /* not mounted or tool unavailable */
+      }
+    }
+  }
+}
+
 function cleanup(dirs) {
+  unmountFuses(dirs)
   if (process.env.AGENT_BRIDGE_KEEP) {
     console.log('Retained test directories', dirs.root, dirs.runtime)
     return
@@ -208,7 +232,6 @@ function cleanup(dirs) {
 
 // A D-Bus session of its own, which starts its own accessibility bus on demand.
 async function startSessionBus(dir) {
-  // Leave XDG_RUNTIME_DIR unset so gvfsd-fuse can't mount inside the test directory.
   const file = path.join(dir, 'bus.addr')
   const proc = spawn(
     'dbus-run-session',
@@ -216,7 +239,7 @@ async function startSessionBus(dir) {
     {
       stdio: 'ignore',
       detached: true,
-      env: { PATH: process.env.PATH, HOME: dir, GIO_USE_VFS: 'local' },
+      env: { PATH: process.env.PATH, HOME: dir, GIO_USE_VFS: 'local', GVFS_DISABLE_FUSE: '1' },
     },
   )
   let error
