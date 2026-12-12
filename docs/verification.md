@@ -2,8 +2,8 @@
 
 ## 1. Launch
 
-From a separate worktree run `npm ci` and `npm run build`. Milestone 0 needs
-no browser. For later browser runs, set `ZEN_BIN` to the Zen executable.
+From a separate worktree run `npm ci` and `npm run build`. For the
+headless suite, set `ZEN_BIN` to the Zen executable.
 A launcher tied to the original HOME may fail in isolation.
 
 If testing remotely, set `AGENT_BRIDGE_TEST_HOST` outside the repository and
@@ -20,30 +20,36 @@ belong to another checkout. Its presence does not prove a working handshake.
 ## 3. Drive
 
 Run `npm run check` and `npm run test:unit`. These exercise the repository
-checks, the package build, temporary registration and helper arguments.
+checks, the package build, temporary registration, helper arguments, framing,
+the host and MCP processes, focus recovery and tab commands with mock events.
 Stage new files first so the tracked-file hygiene check includes them.
 To also guard against private host or machine names locally without committing
 them, point `AGENT_BRIDGE_HYGIENE_TERMS` at a private line-separated wordlist
 (or place a `hygiene-terms` file in the gitignored local folder).
 
-When implemented, use `npm run test:browser` for headless Zen and
-`npm run test:desktop` for headed Zen on a private Xvfb display and D-Bus
-session. Each harness must launch its own Zen with a disposable profile, HOME,
-runtime directory and socket. Do not drive a personal browser. Both commands
-currently return failure with the milestone that will supply the suite.
+Run `ZEN_BIN=/path/to/zen npm run test:browser` on the isolated test machine.
+The harness builds the XPI and registers the host under a throwaway HOME.
+It starts headless Zen with a private profile, XDG directories and socket.
+Only that process exposes a WebDriver BiDi endpoint to the harness.
+
+Compare MCP replies with browser windows, tab state and loopback requests.
+The suite checks load outcomes (including the 20-second timeout), popups,
+multiple windows, add-on reload, protocol mismatch and queued commands.
+It turns the bridge off, restarts Zen and checks recovery after a socket conflict.
+Desktop tests on a private Xvfb display and D-Bus session arrive in Milestone 4.
 
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
 Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.0.0.xpi`.
-Expect `manifest.json` at the root with the background module, protocol and
-icons. Keep machine-specific logs outside Git. For later suites, compare
-tool results with observed page or desktop changes and record any uncertainty.
+Expect `manifest.json` at the root with the background, tabs and protocol
+modules and icons. Keep machine-specific logs outside Git.
 
 ## 5. Cleanup
 
 Stop only PIDs or process groups started by the harness. Remove the disposable
 profile, registration, socket, runtime directory and HOME after the run.
+Set `AGENT_BRIDGE_KEEP=1` to retain browser fixtures for inspection.
 The unit suite cleans up its own fixtures. Leave the live registration,
 browser processes, settings and profile files untouched.
 
@@ -58,4 +64,4 @@ browser processes, settings and profile files untouched.
 | 4 | Desktop | Isolated X11 input and AT-SPI dialog tests |
 | 5 | Integration and release | Network and API coverage, all 16 tools and release checks |
 
-Rows after Milestone 0 describe planned verification.
+Rows after Milestone 1 describe planned verification.

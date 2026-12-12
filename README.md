@@ -1,18 +1,13 @@
 # Agent Bridge
 
 Agent Bridge connects an MCP client to your signed-in Zen browser on Linux
-with X11. The goal is to let an agent work in existing tabs, read pages and
-use Firefox extension APIs through a local connection.
-
-**Milestone 0 · 1.0.0** builds an unsigned add-on skeleton and checks the
-repository. The host relay, MCP server and browser tools are still planned.
-Installing this build will not give an agent browser access.
+with X11. **Milestone 1 · 1.0.0** provides four tab tools through a local
+native messaging host. The runtime has no npm dependencies.
 
 ## Build
 
 Use Node.js 20.18 or newer for the runtime. For development use Node.js 24
 (or 22.13+ on the 22 line for ESLint), npm, Git and Python 3.
-The runtime has no npm dependencies.
 
 ```sh
 npm ci
@@ -20,60 +15,51 @@ npm run build
 npm run doctor
 ```
 
-The package is `dist/agent-bridge-1.0.0.xpi`. Doctor checks the local setup
-without starting Zen. Browser tests will also need Zen and OpenSSL. Desktop
-tests will need `xdotool`, Python GI with AT-SPI 2.0, Xvfb, Metacity,
-`dbus-run-session`, `xprop`, `xev` and `xmodmap`.
+The unsigned package is `dist/agent-bridge-1.0.0.xpi`. Doctor checks the
+environment without starting Zen. It also checks OpenSSL and the prerequisites
+for later desktop tests, including Python GI with AT-SPI, Xvfb and Metacity.
 
 ## Install and configure MCP
 
-For Milestone 0, try registration in a disposable home. Registering in your
-normal home would replace any existing Agent Bridge registration.
+Keep this checkout at a stable path. Run `scripts/install.sh` to register
+`host/host.mjs` with Zen. This replaces any existing Agent Bridge registration
+for your account. Open the built XPI in a Zen profile that permits unsigned
+add-ons. Make sure Zen can find `node` on its PATH.
 
-```sh
-demo=$(mktemp -d)
-HOME="$demo" scripts/install.sh
-HOME="$demo" scripts/install.sh --uninstall
-```
-
-Once the relay and server ship, keep the checkout at a stable path. Run
-`scripts/install.sh` there to register `host/host.mjs` with Zen, then open
-the built XPI in a Zen profile that permits unsigned add-ons. Make sure Zen
-can find `node` on its PATH. Configure your MCP client to start the following
-stdio server from the checkout, substituting its absolute path for `$PWD`
-in clients that do not expand shell variables.
+Configure your MCP client to start this stdio server as `agent-bridge`.
+Substitute the absolute path to the checkout for `$PWD` in clients that do
+not expand shell variables.
 
 ```sh
 node "$PWD/mcp/server.mjs"
 ```
 
-Use `agent-bridge` as the server name. Run `scripts/install.sh --uninstall`
-to remove the native host registration. Remove the add-on and MCP client
-entry separately.
+The toolbar button turns the bridge off and on. A red **!** indicates a
+connection problem. Hover for details. If a call loses its connection, check
+the affected tabs before retrying. A command already sent may have taken effect.
+Use `scripts/install.sh --uninstall` to remove the registration. Remove the
+add-on and MCP client entry separately.
 
-## Planned tools
+## Tools
 
-| Task | Tools |
+| Tool | Behavior |
 | --- | --- |
-| Find, open, navigate and close tabs | `list_tabs`, `open_tab`, `navigate`, `close_tab` |
-| Read an outline with element references or capture pixels | `snapshot`, `screenshot` |
-| Interact with page controls and file inputs | `click`, `type`, `select_option`, `set_checked`, `upload_file` |
-| Send a real key or respond to a dialog | `press_key`, `handle_dialog` |
-| Run page JavaScript, inspect requests or call extension APIs | `evaluate`, `network_requests`, `browser_api` |
+| `list_tabs` | Shows the current tab first, then recently used tabs. Filter by `query` or `windowId`. The default limit is 50 and the maximum is 1000. |
+| `open_tab` | Opens a full URL in the background. Set `active` to select it. Choose a `windowId` or set `agentsWindow` to reuse a separate window created minimized. |
+| `navigate` | Loads a full URL in the given `tabId`. |
+| `close_tab` | Closes the given `tabId` and reports whether it is gone and which tab is current. |
 
-## Limits
-
-The unsigned build targets Zen only. Firefox restricts extension access to
-privileged pages. Synthetic events cannot perform every action that requires
-a real user gesture. Real input needs X11 and dialog handling needs AT-SPI.
-The planned tools act with your browser permissions and can expose signed-in
-pages, cookies, request headers and local files to the agent.
+Open and navigate wait up to 20 seconds. Check `loaded`, the final URL and any
+error or note. A download can succeed without a new page. The server accepts
+`--no-activate` for compatibility with desktop input. Explicit `active: true`
+still selects a tab. Firefox limits access to privileged pages.
 
 ## Development
 
 `npm test` runs static checks and unit tests without launching a browser.
-Use `npm run check` or `npm run test:unit` for just one tier. The browser
-and desktop commands exit nonzero until Milestones 1 and 4 respectively.
+Use `npm run check` or `npm run test:unit` for just one tier. For headless
+integration tests, set `ZEN_BIN` to the actual Zen executable and run
+`npm run test:browser`. Desktop tests are planned for Milestone 4.
 
 See the [architecture](docs/architecture.md), [verification guide](docs/verification.md)
 and [contributor rules](AGENTS.md). Released under the [MIT license](LICENSE).

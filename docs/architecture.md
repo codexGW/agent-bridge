@@ -1,7 +1,7 @@
 # Architecture
 
-Milestone 0 defines the contracts and packages a loadable skeleton. The
-diagram shows the intended runtime once the relay and server are present.
+Milestone 1 connects the MCP server, relay and tab commands. The desktop
+helper shown below is reserved for a later milestone.
 
 ```text
 Agent ↔ mcp/server.mjs ↔ host/host.mjs ↔ extension/background.js
@@ -36,7 +36,7 @@ The numbers describe dependency order. `background.js` is the entry point.
 calls, and skips ESM graph parsing for classic scripts under
 `extension/receiver/`. ESLint also forbids dynamic `import()` in runtime code.
 Extension modules cannot import Node, host or MCP code. The shared protocol
-imports nothing and uses no environment globals. Only layers 0 and 6 have files
+imports nothing and uses no environment globals. Only layers 0, 2 and 6 have files
 in this milestone.
 
 ## Page receiver
@@ -51,8 +51,9 @@ They share a scope and have no module imports.
 
 ## Key decisions
 
-- **One protocol number.** Each connection exchanges the integer
-  `PROTOCOL_VERSION` (initially `1`) before dispatch. A mismatch returns
+- **One protocol number.** The native port exchanges `hello` and `ready`
+  with `PROTOCOL_VERSION` (initially `1`). The host checks the same integer
+  on every socket request before dispatch. A mismatch returns
   `ERRORS.VERSION_MISMATCH` with both values. Package versions can change
   independently of wire compatibility.
 - **One helper, separate roles.** The host starts `helper.py --role atspi`

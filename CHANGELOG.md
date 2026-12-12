@@ -6,5 +6,6 @@
 - Add XPI packaging, native host registration and read-only environment diagnostics.
 - Check import layers, release versions and repository hygiene in CI.
 - Exercise the foundation with JavaScript and Python unit tests.
-
-The bridge runtime and browser tools are planned for later milestones.
+- Connect the toolbar, native messaging host and MCP server with protocol checks.
+- List, open, navigate and close tabs, including tabs in popups and a separate
+  minimized window. Add isolated transport tests and a headless Zen suite.

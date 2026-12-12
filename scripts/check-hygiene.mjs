@@ -38,7 +38,12 @@ const patterns = [
 
 // Optional private term list kept outside Git (default: hygiene-terms in the ignored local folder, or AGENT_BRIDGE_HYGIENE_TERMS).
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-const termsFile = values.terms ?? process.env.AGENT_BRIDGE_HYGIENE_TERMS ?? join(root, '.local', 'hygiene-terms')
+const explicitTerms = values.terms ?? process.env.AGENT_BRIDGE_HYGIENE_TERMS
+if (explicitTerms !== undefined && !existsSync(explicitTerms)) {
+  console.error(`Hygiene terms file does not exist: ${JSON.stringify(explicitTerms)}`)
+  process.exit(1)
+}
+const termsFile = explicitTerms ?? join(root, '.local', 'hygiene-terms')
 if (termsFile && existsSync(termsFile)) {
   const custom = readFileSync(termsFile, 'utf8')
     .split(/\r?\n/)
