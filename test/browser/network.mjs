@@ -156,8 +156,8 @@ export async function network({ t, m, site, ok }) {
     r.text,
   )
   ok('...the Cookie the browser sent next', again.includes('  > Cookie: first=one; second=two'), r.text)
-  // Each header the site got is a > line, value whole, but Priority, which
-  // Firefox adds after add-ons see the request.
+  // Each header the site got is a > line, value whole (allowing only Priority,
+  // which some Firefox versions add after onSendHeaders).
   const got = Object.entries(site.netHeaders.find((x) => x.url === '/net/json?again')?.headers ?? {})
   const unseen = got.filter(
     ([k, v]) =>
@@ -169,8 +169,8 @@ export async function network({ t, m, site, ok }) {
       ),
   )
   ok(
-    '...every header the site got is there, as it got it (but Priority, which Firefox adds later)',
-    got.length >= 8 && unseen.map(([k]) => k).join() === 'priority',
+    '...every header the site got is there, as it got it (except Priority if added later)',
+    got.length >= 8 && unseen.every(([k]) => k === 'priority'),
     `${JSON.stringify(unseen)}\n${r.text}`,
   )
   r = await m.call('network_requests', { tabId: p.tabId, headers: true, limit: 500 })
