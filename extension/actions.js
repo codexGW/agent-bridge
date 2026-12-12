@@ -1333,8 +1333,19 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     // element got the rest: what it was seen to get is all that is known.
     const left =
       !received.includes(double ? 'dblclick' : last) && (gone || observed.navigated || observed.closed)
-    // A tab closed as the click went (its page went away, which is said) isn't another tab selected.
-    if (after?.closed && (left || received.includes(last))) after = null
+    // A tab closed as the click went (its page went away, which is said), or a
+    // new tab opened by this click and selected before the pointer reply came
+    // back, is this click's own effect rather than another tab getting it.
+    const doneEvent = double && pairs === 2 ? 'dblclick' : last
+    if (
+      after &&
+      ((after.closed && (left || received.includes(last))) ||
+        (after.selected != null &&
+          received.includes(doneEvent) &&
+          observed.newTabs.some((t) => t.tabId === after.selected)))
+    ) {
+      after = null
+    }
     const changed = after
       ? `; but ${after.why} while it was being sent${after.selected ? `: tab ${after.selected} was selected then, and the click may have reached it instead` : ''}`
       : ''

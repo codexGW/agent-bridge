@@ -30,7 +30,12 @@ const browser = (globalThis.browser = {
     onCreated: event(),
     onRemoved: event(),
     get: async (id) => state.tabs.find((t) => t.id === id),
-    query: async () => state.tabs,
+    query: async (q = {}) =>
+      state.tabs.filter(
+        (t) =>
+          (q.windowId === undefined || t.windowId === q.windowId) &&
+          (q.active === undefined || t.active === q.active),
+      ),
   },
   windows: { getAll: async () => state.windows },
 })
@@ -580,5 +585,69 @@ test('a real click failure preserves both the press and unhover errors', async (
     message: /press failed.*unhover failed/,
   })
   assert.deepEqual(sent, ['hover', 'press', 'unhover'])
+  useHost(null)
+})
+
+test('a real double click that opens and selects a child tab on the first press does not claim mayHaveReached', async () => {
+  state.tabs = [{ id: 9, windowId: 1, active: true, url: 'https://a.test/', title: 'A' }]
+  browser.windows.update = async () => {}
+  browser.windows.onCreated = event()
+  browser.tabs.sendMessage = async () => {}
+  browser.webNavigation = {
+    onBeforeNavigate: event(),
+    onHistoryStateUpdated: event(),
+    onReferenceFragmentUpdated: event(),
+  }
+  let pressed = false
+  const pages = {
+    framesOf: async () => ({
+      byId: new Map([[0, { frameId: 0, parentFrameId: -1, documentId: 'd1', url: 'https://a.test/' }]]),
+    }),
+    targetOf: async () => ({ b: { tabId: 9, frameId: 0, documentId: 'd1', localId: 1 }, rec: { tabId: 9 } }),
+    ask: async (_, op) => {
+      if (op === 'realSeen' || op === 'realDisarm')
+        return {
+          events: pressed
+            ? [
+                { type: 'pointerover' },
+                { type: 'pointerdown' },
+                { type: 'mousedown', detail: 1 },
+                { type: 'pointerup' },
+                { type: 'mouseup' },
+                { type: 'click' },
+              ]
+            : [{ type: 'pointerover' }],
+          menuCancelled: null,
+        }
+      if (op === 'settle') return { domChanged: false }
+      return { ok: true }
+    },
+    screenPoint: async () => ({ x: 10, y: 20, inDoc: {} }),
+  }
+  useHost(async (op, { action }) => {
+    if (op === 'dialogs') return { ok: true, dialogs: [] }
+    assert.equal(op, 'pointer')
+    if (action === 'pressButton') {
+      pressed = true
+      const child = {
+        id: 10,
+        windowId: 1,
+        active: true,
+        openerTabId: 9,
+        url: 'https://b.test/',
+        title: 'B',
+      }
+      state.tabs[0].active = false
+      state.tabs.push(child)
+      browser.tabs.onCreated.fire(child)
+      browser.tabs.onActivated.fire({ tabId: 10, windowId: 1 })
+    }
+    return { ok: true }
+  })
+  const { commands } = createActions(browser, pages, { userOn: async () => 'is on tab 10 now, not this one' })
+  const res = await commands.click({ ref: 'e1', real: true, count: 2 })
+  assert.match(res.done, /The second pair wasn't sent: another tab of tab 9's window was selected$/)
+  assert.equal(res.mayHaveReached, undefined)
+  assert.deepEqual(res.observed.newTabs, [{ tabId: 10, url: 'https://b.test/', title: 'B' }])
   useHost(null)
 })
