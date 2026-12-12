@@ -221,6 +221,14 @@ test('background requires ready, expires queued work and drops the old generatio
         messages: [],
         postMessage(msg) {
           this.messages.push(msg)
+          if (msg.op === 'dialogs')
+            queueMicrotask(() =>
+              this.onMessage.fire({
+                type: 'answer',
+                id: msg.id,
+                result: { ok: false, code: 'UNAVAILABLE', error: 'accessibility unavailable' },
+              }),
+            )
         },
         disconnect() {
           this.closed = true
@@ -323,12 +331,21 @@ test('background requires ready, expires queued work and drops the old generatio
   sendCommand(8, 'upload_file', upload)
   await tick()
   const ask = second.messages.at(-1)
-  assert.deepEqual(ask, { type: 'ask', id: 1, op: 'readFile', path: upload.paths[0], offset: 0 })
+  assert.deepEqual(
+    second.messages.find((x) => x.op === 'dialogs'),
+    { type: 'ask', id: 1, op: 'dialogs' },
+  )
+  assert.deepEqual(ask, { type: 'ask', id: 2, op: 'readFile', path: upload.paths[0], offset: 0 })
   sendCommand(9, 'evaluate', { ref, expression: '1' })
+  sendCommand(14, 'handle_dialog', { tabId: 10, accept: true })
   sendCommand(10, 'network_requests', { tabId: 10 })
   sendCommand(11, 'browser_api', { method: 'runtime.getManifest' })
   await tick()
   assert.ok(!second.messages.some((x) => x.id === 9))
+  // Even with a file read holding the tab queue, handle_dialog probes
+  // immediately and bypasses the unavailable-result cache.
+  assert.equal(second.messages.find((x) => x.id === 14).error.code, 'NO_ACCESSIBILITY')
+  assert.equal(second.messages.filter((x) => x.op === 'dialogs').length, 2)
   assert.match(second.messages.find((x) => x.id === 10).result, /Tab 10:/)
   assert.equal(JSON.parse(second.messages.find((x) => x.id === 11).result).version, '1.0.0')
   const file = { name: 'sample.txt', type: 'text/plain', size: 1, mtimeMs: 0, data: 'YQ==', eof: true }
@@ -343,7 +360,7 @@ test('background requires ready, expires queued work and drops the old generatio
   const [uploaded, evaluated] = second.messages.slice(-2)
   assert.equal(uploaded.id, 8)
   assert.equal(uploaded.result.verified, true)
-  assert.match(uploaded.result.dialogCheck, /not connected/)
+  assert.match(uploaded.result.dialogCheck, /accessibility unavailable/)
   assert.equal(evaluated.id, 9)
   assert.equal(evaluated.error.code, 'NO_PERMISSION')
 

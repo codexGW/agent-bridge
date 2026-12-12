@@ -22,7 +22,7 @@ function parseBody(type = '', body) {
     return { fields, files }
   }
   const sep = Buffer.from(`--${boundary}`)
-  for (let at = body.indexOf(sep); at >= 0;) {
+  for (let at = body.indexOf(sep); at >= 0; ) {
     const next = body.indexOf(sep, at + sep.length)
     if (next < 0) break
     const part = body.subarray(at + sep.length + 2, next - 2) // between CRLFs
@@ -55,6 +55,13 @@ export async function startSite() {
     const { pathname, searchParams } = u
     hits.push(req.url)
     res.setHeader('cache-control', 'no-store')
+    if (pathname === '/auth') {
+      res.writeHead(401, {
+        'www-authenticate': 'Basic realm="Fixture"',
+        'content-type': 'text/html; charset=utf-8',
+      })
+      return res.end('<!doctype html><title>Not signed in</title>')
+    }
     if (pathname === '/receipt') {
       const parts = []
       req.on('data', (d) => parts.push(d))

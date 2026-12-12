@@ -22,3 +22,10 @@
 - Run page JavaScript with the optional user scripts permission.
 - Add bounded request capture and Firefox API calls, bringing the MCP catalog
   to 14 tools. Extend unit tests and the isolated browser suite for Milestone 3.
+- Complete the 16-tool catalog with `press_key`, `handle_dialog` and a real
+  X11 mode for `click`. Honor `--no-activate` for desktop input.
+- Keep background dialogs as candidates when Firefox omits the panel URL
+  in large windows. Report ids and allow explicit selection.
+- Isolate AT-SPI and X11 helper timeouts and recover stranded key bindings.
+- Add headed Xvfb coverage for desktop input, focus changes, dialogs and
+  helper failures, plus local recorder and Xlib regression tests.

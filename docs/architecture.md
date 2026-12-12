@@ -1,7 +1,6 @@
 # Architecture
 
-Milestone 3 connects 14 MCP tools through the local host. The desktop
-connection shown below is planned for Milestone 4.
+Milestone 4 connects all 16 MCP tools through the local host.
 
 ```text
 Agent ↔ mcp/server.mjs ↔ host/host.mjs ↔ extension/background.js
@@ -36,8 +35,7 @@ The numbers describe dependency order. `background.js` is the entry point.
 calls, and skips ESM graph parsing for classic scripts under
 `extension/receiver/`. ESLint also forbids dynamic `import()` in runtime code.
 Extension modules cannot import Node, host or MCP code. The shared protocol
-imports nothing and uses no environment globals. Layers 0 through 6 are active
-except for `desktop.js` in layer 1.
+imports nothing and uses no environment globals. All seven layers are active.
 
 ## Page reads
 
@@ -45,9 +43,8 @@ Layer 6 resolves a read or action's tab before entering its queue. Layer 3 check
 ref's tab against any explicit id. Layer 2 supplies the current tab, reports
 where the user is and tracks the background reload of a discarded tab.
 
-Layer 1 accepts a dialog probe. A definite match raises `DIALOG_OPEN` and
-possible matches appear in the read. The default probe reports unavailable
-until desktop inspection is connected. Each injection or receiver message
+Layer 1 probes the browser through AT-SPI. A definite match raises
+`DIALOG_OPEN` and possible matches appear in the read. Each injection or receiver message
 has a five-second deadline. A timeout reports the last probe result or
 uncertainty if the probe has stalled. Tab navigation and closure share this
 hook.
@@ -101,6 +98,27 @@ restart. Closing or discarding a tab drops its history. Switching off clears
 all rows. Browser API calls resolve paths under `browser` or `navigator`,
 preserve the method receiver and describe non-JSON values with `$type`.
 
+## Desktop operations
+
+The background binds the native port to `desktop.js`. Layer 1 serializes
+keys, prompt typing and real clicks. It rechecks the connection and deadline
+when each turn arrives. A temporary random title prefix and browser PID
+identify the X window. Tab selection events catch switches even when the
+original tab is selected again. Layer 3 maps the element through scaled and
+clipped frames into screen pixels. Layer 4 checks trusted events at that point
+and compares modifier flags. The receiver disarms on request, on pagehide or
+after 15 seconds. Browser menu events are tracked separately.
+
+`dialogs.js` compares the selected panel, non-discarded tabs, window titles
+without the bridge's marks, and the exact page URL when available. With 30+
+tabs Firefox can omit DocURL on background panels. A missing URL leaves
+every otherwise matching tab eligible. Only one unshared dialog in a known
+window is certain. A changing tab set triggers up to two retries. Candidates
+at a page deadline produce `DIALOG_OPEN` with their ids. A lack of matches
+does not establish that the page has no dialog. Navigation and closure also
+watch for beforeunload. `handle_dialog` bypasses the tab queue and probes
+afresh even during the one-minute backoff after an unavailable result.
+
 ## Key decisions
 
 - **One protocol number.** The native port exchanges `hello` and `ready`
@@ -108,9 +126,14 @@ preserve the method receiver and describe non-JSON values with `$type`.
   on every socket request before dispatch. A mismatch returns
   `ERRORS.VERSION_MISMATCH` with both values. Package versions can change
   independently of wire compatibility.
-- **One helper, separate roles.** The host starts `helper.py --role atspi`
-  for accessibility or `helper.py --role x11` for desktop input. Each process
-  can receive `--parent PID`. This keeps the two event loops independent.
-  The current helper only parses arguments.
+- **Independent lazy helpers.** The host starts `helper.py --role atspi`
+  for accessibility and `helper.py --role x11` for desktop input, each under
+  `python3 -I` with `--parent PID`. Each accepts only its own JSON-lines
+  operations. AT-SPI requests use 2 s and 5 s library timeouts when available.
+  After 6 s the host terminates just the affected process, escalating from
+  SIGTERM to SIGKILL after 300 ms. X11 releases spare keycodes after 2 s of
+  inactivity or on orderly exit. A per-display journal in the socket directory
+  records the code and symbol before binding. On restart the helper clears
+  surviving bindings that still match. A parent death signal handles host crashes.
 - **Report evidence.** Distinguish sending input from observing its result.
   A lost connection after dispatch can leave the outcome unknown.

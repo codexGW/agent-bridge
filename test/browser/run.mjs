@@ -10,7 +10,7 @@ import { browserApi } from './browser-api.mjs'
 import { reading } from './reading.mjs'
 import { startSite } from '../fixtures/server.mjs'
 
-const t = setup()
+const t = await setup()
 let site
 let m
 const page = (title) => site.url('/page?title=' + encodeURIComponent(title))
@@ -83,9 +83,17 @@ async function tabs() {
   const active = await call('open_tab', { url: page('Selected'), active: true, windowId: opened.windowId })
   assert.equal(active.user, 'is on this tab now')
   assert.equal(await t.selectedUrl(), page('Selected'))
+  await refused('press_key', { tabId: active.tabId, key: 'Enter' }, /^NO_KEYS: .*X11 display/)
+  await refused('handle_dialog', { tabId: active.tabId, accept: true }, /^NO_ACCESSIBILITY: .*accessibility/)
   const closed = await call('close_tab', { tabId: active.tabId })
   const after = await call('list_tabs')
-  assert.deepEqual(closed, { tabId: active.tabId, gone: true, user: `is on tab ${current(after)} now` })
+  assert.match(closed.dialogCheck, /Dialogs can't be read just now .*handle_dialog asks afresh/)
+  assert.deepEqual(closed, {
+    tabId: active.tabId,
+    gone: true,
+    user: `is on tab ${current(after)} now`,
+    dialogCheck: closed.dialogCheck,
+  })
   assert.ok(!(await t.windows()).flat().includes(page('Selected')))
   assert.ok(tabLines(after)[0].includes(' ' + (await t.selectedUrl()) + ' '))
   console.log('ok  current first, MRU, query, limit, background, active, invalid URL and close')

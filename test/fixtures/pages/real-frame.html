@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Real click frame</title><style>body { margin: 0; } button { margin: 10px; width: 120px; height: 36px; }</style></head>
+<body>
+<button id="inner">Inner</button>
+<script>
+  // What the button got, posted to the page: [frame, event, isTrusted, user activation].
+  const where = location.search.slice(1);
+  for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) document.getElementById("inner").addEventListener(t, (e) => parent.postMessage([where, t, e.isTrusted, navigator.userActivation.isActive], "*"));
+</script>
+</body>
+</html>

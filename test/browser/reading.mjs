@@ -21,7 +21,7 @@ const refNums = (text) => [...text.matchAll(/\[ref=e(\d+)\]/g)].map((x) => Numbe
 const tabIn = (text) => Number(/^Tab (\d+): /m.exec(text)?.[1])
 
 const UNREAD =
-  /\nDialogs can't be read just now \(desktop dialog inspection is not connected yet\), so one over this page wouldn't have been seen\.$/
+  /\nDialogs can't be read just now \([^\n]*(?:accessibility|AT-SPI|atspi)[^\n]*\), so one over this page wouldn't have been seen; handle_dialog asks afresh\.$/
 const note = (s) => s.text.replace(UNREAD, '')
 
 export async function reading(t, m, site) {
@@ -71,7 +71,7 @@ async function outline({ t, m, site, snap }) {
       r.text.includes(`Tab ${outlineTab}: Outline fixture\nURL: ${outlineUrl}\n`),
     r.text.slice(0, 400),
   )
-  assert.match(r.text, /Dialogs can't be read just now \(desktop dialog inspection is not connected yet\)/)
+  assert.match(r.text, /Dialogs can't be read just now \([^\n]*(?:accessibility|AT-SPI|atspi)[^\n]*\)/)
   assert.match(r.text, /textbox "Secret field" \[ref=e\d+\] value="••••"/)
   assert.doesNotMatch(r.text, /NEVER-PRINT-THIS/)
   // data-x="role|name" on the fixture marks what the outline must show.
@@ -455,7 +455,7 @@ async function restricted({ t, m, site, snap }) {
   const t1 = Date.now()
   r = await snap()
   const busyMs = Date.now() - t1
-  assert.match(r.text, /desktop dialog inspection is not connected yet/)
+  assert.match(r.text, /[^\n]*(?:accessibility|AT-SPI|atspi)[^\n]*/)
   assert.doesNotMatch(r.text, /no dialog is open/i)
   ok(
     'timeout: a page busy running a script gets the time-out error after 5 s',
@@ -692,12 +692,14 @@ async function screenshots({ t, m, site, snap, page }) {
         [w - 1, h - 1],
         [w >> 1, h >> 1],
       ].every(([x, y]) => isColor(png, x, y, rgb))
-    if (!(
-      png?.w === w &&
-      png.h === h &&
-      solid &&
-      s.text.includes(`Screenshot of element ${ref} (${w}x${h} CSS pixels): ${w}x${h} PNG`)
-    ))
+    if (
+      !(
+        png?.w === w &&
+        png.h === h &&
+        solid &&
+        s.text.includes(`Screenshot of element ${ref} (${w}x${h} CSS pixels): ${w}x${h} PNG`)
+      )
+    )
       refShots.push(`${label}: ${s.text} ${png?.w}x${png?.h} ${png?.at(w >> 1, h >> 1)}`)
   }
   ok(
@@ -798,9 +800,9 @@ async function screenshots({ t, m, site, snap, page }) {
     const ref = refOf(r.text, 'image', name)
     s = await m.call('screenshot', { ref, format: 'png' })
     png = s.image && decodePng(s.image.data)
-    if (!(
-      solid(png, w, h, rgb) && note(s).endsWith(partly ? `; ${PARTLY}.` : '1 image pixel = 1 CSS pixel.')
-    ))
+    if (
+      !(solid(png, w, h, rgb) && note(s).endsWith(partly ? `; ${PARTLY}.` : '1 image pixel = 1 CSS pixel.'))
+    )
       clipMisses.push(
         `${name}: ${png?.w}x${png?.h} ${png?.at(0, 0)} ${png?.at((png?.w ?? 1) - 1, (png?.h ?? 1) - 1)}\n${s.text}`,
       )
@@ -992,7 +994,7 @@ async function changes({ t, m, site, snap, page }) {
   await sleep(200)
   const timed = await snap({ ref: innerRef })
   assert.ok(timed.isError)
-  assert.match(timed.text, /^PAGE_TIMEOUT: .*desktop dialog inspection is not connected yet/)
+  assert.match(timed.text, /^PAGE_TIMEOUT: .*[^\n]*(?:accessibility|AT-SPI|atspi)[^\n]*/)
   assert.doesNotMatch(timed.text, /no dialog is open/i)
   const recovered = await snap({ ref: innerRef })
   assert.equal(refOf(recovered.text, 'heading', 'Busy inner'), innerRef)

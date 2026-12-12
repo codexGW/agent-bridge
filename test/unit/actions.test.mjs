@@ -57,7 +57,10 @@ test('gestures validate combinations and normalize duplicate flags', async () =>
   ])
     assert.throws(() => gestureOf(invalid), { code: 'INVALID_REQUEST' })
   const { commands } = createActions({}, {}, {})
-  await assert.rejects(commands.click({ ref: 'e1', real: true }), /Milestone 4/)
+  await assert.rejects(
+    commands.click({ ref: 'e1', real: true, force: true }),
+    /real and force can't go together/,
+  )
 })
 
 test('evaluate targets the ref document in MAIN, waits for a result and reports tabs and truncation', async () => {
@@ -132,9 +135,10 @@ test('definite and ambiguous dialogs prevent actions and are reported after acti
     const d = createDialogs({ probe: () => found })
     const blocked = await d.acting(2, () => assert.fail('ran under a dialog'), { where })
     assert.match(blocked.done, /^nothing/)
-    assert.deepEqual(blocked, { tabId: 2, user: 'on 2', done: blocked.done, ...fields })
+    assert.match(blocked.next, /handle_dialog/)
+    assert.deepEqual(blocked, { next: blocked.next, tabId: 2, user: 'on 2', done: blocked.done, ...fields })
     const result = await d.acting(2, () => ({ done: 'sent' }), { where, before: false })
-    assert.deepEqual(result, { done: 'sent', ...fields })
+    assert.deepEqual(result, { next: blocked.next, done: 'sent', ...fields })
   }
 })
 test('an interrupted action keeps progress and dialog evidence and propagates unrelated errors', async () => {
@@ -152,7 +156,15 @@ test('an interrupted action keeps progress and dialog evidence and propagates un
     },
     { where },
   )
-  assert.deepEqual(result, { tabId: 4, user: 'on 4', done: 'pressed', verified: false, dialog: prompt })
+  assert.match(result.next, /handle_dialog/)
+  assert.deepEqual(result, {
+    next: result.next,
+    tabId: 4,
+    user: 'on 4',
+    done: 'pressed',
+    verified: false,
+    dialog: prompt,
+  })
   await assert.rejects(
     d.acting(
       4,
@@ -201,7 +213,7 @@ test(
     const bytes = Buffer.from(Array.from({ length: 1_200_000 }, (_, i) => (i * 7) & 255))
     fs.writeFileSync(big, bytes)
     const parts = []
-    for (let offset = 0, eof = false; !eof;) {
+    for (let offset = 0, eof = false; !eof; ) {
       a = await askFor({ path: big, offset })
       assert.equal(a.result.type, 'image/png')
       assert.equal(a.result.size, bytes.length)

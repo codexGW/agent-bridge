@@ -2,8 +2,8 @@
 
 ## 1. Launch
 
-From a separate worktree run `npm ci` and `npm run build`. For the
-headless suite, set `ZEN_BIN` to the Zen executable.
+From a separate worktree run `npm ci` and `npm run build`. For both
+Zen suites, set `ZEN_BIN` to the Zen executable.
 A launcher tied to the original HOME may fail in isolation.
 
 If testing remotely, set `AGENT_BRIDGE_TEST_HOST` outside the repository and
@@ -26,7 +26,10 @@ They also check ref allocation and eviction, dialog probes, ordered receiver
 scripts, exact frame targeting, diffs, screenshot blocks and pre-send failures.
 Milestone 3 adds gesture validation, editor text checks, dialog outcomes,
 chunked file reads, request retention and API serialization. The transport
-tests check all 14 tool names and validate array arguments.
+tests check all 16 tool names, array arguments and `--no-activate`. A stalled
+helper fixture checks process isolation. Fake Xlib, clocks and event targets
+exercise keycode recovery, X error handler restoration, trusted-event filtering
+and cleanup. Check modifier discrepancies and combined click and cleanup errors.
 Stage new files first so the tracked-file hygiene check includes them.
 To also guard against private host or machine names locally without committing
 them, point `AGENT_BRIDGE_HYGIENE_TERMS` at a private line-separated wordlist
@@ -60,14 +63,22 @@ process by PID to verify restart loss reporting. The API suite checks browser
 state, downloaded bytes and clipboard text. Run on the isolated test machine;
 local unit tests do not establish these Zen results.
 
-Desktop tests on a private Xvfb display and D-Bus session arrive in Milestone 4.
+Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
+Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,
+xdotool, xprop, xev, xmodmap, xmessage, ps and ss. The harness uses a private
+display and session bus. Compare returned dialog ids and button labels with
+the browser, including a background confirm with 35 extra tabs. The suite
+checks the actual answer and closure, prompt readback, beforeunload, print,
+authentication, hung helpers, keyboard focus, spare keys and trusted clicks
+across frames, zoom levels and minimized windows. Expect `DESKTOP PASSED`.
+A passing Xvfb run leaves real Cinnamon qualification for Milestone 5.
 
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
 Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.0.0.xpi`.
 Expect `manifest.json`, two icons and the background, tabs, protocol, refs,
-dialogs, pages, actions, network and API modules. Under `receiver/` expect
+desktop, dialogs, pages, actions, network and API modules. Under `receiver/` expect
 `outline.js`, `actions.js`, `watch.js` and `entry.js`.
 Keep machine-specific logs outside Git.
 
@@ -90,4 +101,4 @@ browser processes, settings and profile files untouched.
 | 4 | Desktop | Isolated X11 input and AT-SPI dialog tests |
 | 5 | Integration and release | All 16 tools and release checks |
 
-Rows after Milestone 3 describe planned verification.
+Milestone 5 describes planned verification.

@@ -1,5 +1,6 @@
 import { ERRORS, PROTOCOL_VERSION as protocol } from './protocol.js'
-import { dialogs } from './dialogs.js'
+import { useHost } from './desktop.js'
+import { dialogs, handleDialog } from './dialogs.js'
 import { createActions } from './actions.js'
 import { startCapture, stopCapture, networkRequests } from './network.js'
 import { browserApi } from './api.js'
@@ -53,7 +54,7 @@ const failure = (code, message) => Object.assign(Error(message), { code })
 // An ask belongs to the native port that started it. Its id space is
 // independent of relayed commands, even when both messages are in flight.
 function askHost(source, op, args, deadline) {
-  if (source !== connection || !source.ready)
+  if (source !== connection || !source?.ready)
     return Promise.reject(failure(ERRORS.DISCONNECTED, 'The native host stopped'))
   const id = ++source.nextAsk
   const ms = Number.isFinite(deadline) ? Math.min(10_000, deadline - Date.now()) : 10_000
@@ -77,6 +78,8 @@ function askHost(source, op, args, deadline) {
   })
 }
 
+useHost((op, args) => askHost(connection, op, args))
+
 async function handle(source, { id, method, params, deadline }) {
   const wanted = () => {
     if (!enabled || source !== connection || !source.ready) {
@@ -93,6 +96,7 @@ async function handle(source, { id, method, params, deadline }) {
   const direct = Object.hasOwn(independent, method)
   const run = async () => {
     wanted()
+    if (method === 'handle_dialog') return handleDialog(params, { userOn: tabs.userOn, wanted, where })
     if (direct) return independent[method](params)
     if (acting) {
       return dialogs.acting(
@@ -101,6 +105,7 @@ async function handle(source, { id, method, params, deadline }) {
           wanted()
           return actions[method](params, {
             deadline,
+            wanted,
             askHost: (op, args) => askHost(source, op, args, deadline),
           })
         },
@@ -114,13 +119,37 @@ async function handle(source, { id, method, params, deadline }) {
     }
     if (!Object.hasOwn(commands, method))
       throw failure(ERRORS.UNKNOWN_COMMAND, `Unknown command "${method}" in add-on ${version}`)
+    if (method === 'navigate' || method === 'close_tab') {
+      return dialogs.acting(
+        params.tabId,
+        async () => {
+          wanted()
+          try {
+            return await commands[method](params, wanted)
+          } catch (e) {
+            if (e.found) {
+              e.done =
+                method === 'navigate'
+                  ? 'Navigation started and a dialog appeared while leaving the page.'
+                  : 'A dialog interrupted the close request.'
+              if (method === 'close_tab')
+                e.more = { gone: !(await browser.tabs.get(params.tabId).catch(() => null)) }
+            }
+            throw e
+          }
+        },
+        { where, leaving: true, before: false },
+      )
+    }
     return commands[method](params, wanted)
   }
   let reply
   try {
     if (reading) params.tabId = await pages.tabFor(params, tabs.currentTabId)
     if (acting) params.tabId = await pages.tabFor(params, null)
-    const result = await (!direct && Number.isInteger(params.tabId) ? inQueue(params.tabId, run) : run())
+    const result = await (!direct && method !== 'handle_dialog' && Number.isInteger(params.tabId)
+      ? inQueue(params.tabId, run)
+      : run())
     reply = { id, result }
   } catch (e) {
     reply = { id, error: { code: e.code ?? ERRORS.INTERNAL_ERROR, message: String(e.message ?? e) } }

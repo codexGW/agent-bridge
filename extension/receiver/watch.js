@@ -1,7 +1,67 @@
 ;(() => {
   'use strict'
   if (globalThis.__agentBridgeWatch) return
-  function createOperations({ outline: { shadowOf } }) {
+  // One short-lived listener set for the requested point. Keep the actual
+  // contextmenu event so the page can still cancel it after capture.
+  function createRecorder(target, clock) {
+    const events = [
+      'pointerover',
+      'pointerenter',
+      'mouseover',
+      'mouseenter',
+      'pointermove',
+      'mousemove',
+      'pointerdown',
+      'mousedown',
+      'contextmenu',
+      'pointerup',
+      'mouseup',
+      'click',
+      'auxclick',
+      'dblclick',
+    ]
+    let active
+    function seen() {
+      if (!active) return null
+      const { got, menu } = active
+      return {
+        events: got.map((e) => ({ ...e })),
+        menuCancelled: !menu ? null : menu.eventPhase !== 0 ? 'pending' : menu.defaultPrevented,
+      }
+    }
+    function disarm() {
+      if (!active) return null
+      clock.clearTimeout(active.timer)
+      for (const t of events) active.el.removeEventListener(t, active.fn, true)
+      target.removeEventListener('pagehide', disarm, true)
+      const result = seen()
+      active = null
+      return result
+    }
+    function arm(el, { x, y, tx, ty }) {
+      disarm()
+      function fn(e) {
+        if (!e.isTrusted || !(Math.abs(e.clientX - x) <= tx && Math.abs(e.clientY - y) <= ty)) return
+        active.got.push({
+          type: e.type,
+          button: e.button,
+          detail: e.detail,
+          alt: e.altKey,
+          ctrl: e.ctrlKey,
+          meta: e.metaKey,
+          shift: e.shiftKey,
+        })
+        if (e.type === 'contextmenu') active.menu = e
+      }
+      active = { el, fn, got: [], menu: null, timer: clock.setTimeout(disarm, 15000) }
+      for (const t of events) el.addEventListener(t, fn, true)
+      target.addEventListener('pagehide', disarm, true)
+      return true
+    }
+    return { arm, seen, disarm }
+  }
+  function createOperations({ withElement, outline: { shadowOf } }) {
+    const recorder = createRecorder(globalThis, globalThis)
     // DOM changes for a short while after an action (bounded; read-only),
     // shadow trees included, open and closed: one observer on the document
     // and on every shadow root a bounded walk finds. If the walk was cut short
@@ -69,6 +129,9 @@
       // Whether the page's DOM changes over the next moment (read-only), and
       // ending that watch now, when the background has timed it (with
       // ifChanged, only if a change has been seen by then).
+      realArm: ({ id, ...point }) => withElement(id, (el) => recorder.arm(el, point)),
+      realSeen: recorder.seen,
+      realDisarm: recorder.disarm,
       settle: ({ ms, watch }) => {
         const s = settle(Number(ms) || 400)
         watching.set(watch, s)
@@ -77,5 +140,6 @@
       settleNow: ({ watch, ifChanged }) => (watching.get(watch)?.finish(ifChanged === true), true),
     }
   }
+  createOperations.createRecorder = createRecorder
   Object.defineProperty(globalThis, '__agentBridgeWatch', { value: Object.freeze(createOperations) })
 })()
