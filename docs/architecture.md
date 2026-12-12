@@ -1,6 +1,6 @@
 # Architecture
 
-Milestone 1 connects the MCP server, relay and tab commands. The desktop
+Milestone 2 connects the MCP server, relay, tab commands and page readers. The desktop
 helper shown below is reserved for a later milestone.
 
 ```text
@@ -36,18 +36,47 @@ The numbers describe dependency order. `background.js` is the entry point.
 calls, and skips ESM graph parsing for classic scripts under
 `extension/receiver/`. ESLint also forbids dynamic `import()` in runtime code.
 Extension modules cannot import Node, host or MCP code. The shared protocol
-imports nothing and uses no environment globals. Only layers 0, 2 and 6 have files
-in this milestone.
+imports nothing and uses no environment globals. Layers 4 and 5
+and the desktop module in layer 1 are planned.
 
-## Page receiver
+## Page reads
 
-Inject four classic scripts in order into the extension's isolated world.
-They share a scope and have no module imports.
+Layer 6 resolves a read's tab before entering its queue. Layer 3 checks the
+ref's tab against any explicit id. Layer 2 supplies the current tab, reports
+where the user is and tracks the background reload of a discarded tab.
 
-1. `extension/receiver/outline.js` reads page structure and assigns references.
-2. `extension/receiver/actions.js` performs requested interactions.
-3. `extension/receiver/watch.js` observes outcomes during a requested action.
-4. `extension/receiver/entry.js` routes messages to the preceding handlers.
+Layer 1 accepts a dialog probe. A definite match raises `DIALOG_OPEN` and
+possible matches appear in the read. The default probe reports unavailable
+until desktop inspection is connected. Each injection or receiver message
+has a five-second deadline. A timeout reports the last probe result or
+uncertainty if the probe has stalled. Tab navigation and closure share this
+hook.
+
+Layer 3 lists frames and injects two ordered classic scripts into each exact
+document id in the isolated world. Subsequent reads address that frame and
+document. No page resource or module loader is needed.
+
+1. `receiver/outline.js` installs a frozen, non-enumerable namespace for
+   DOM and ARIA traversal, shadow roots, slots, viewport and box geometry.
+2. `receiver/entry.js` owns the receiver id and up to 10,000 weak element
+   references. It dispatches snapshot, viewport and rectangle requests from
+   the background. Future action and watch scripts can register operations
+   through factories injected between the two scripts.
+
+Layer 0 associates each public ref with the tab, frame, document, receiver
+and local id. It reserves blocks of 4,096 numbers in local extension storage
+before use. Restarting skips the unused numbers. Back/forward caching suspends
+refs for up to 30 documents per tab. Releases, eviction and tab closure
+remove obsolete bindings.
+
+Snapshots place child documents under their frame elements. The walk allows
+30 documents, 100,000 nodes and three seconds of walker time in total, with
+one second, 16 MiB of outline and one million work units per document.
+Incomplete reads clear the diff baseline. Complete outlines are compared
+before trimming whole lines for display. Screenshots map element boxes through
+clipping ancestors and scaled frames, then compensate for tab zoom. Both
+reads recheck document ids before returning. MCP emits an image block followed
+by a text note for captures.
 
 ## Key decisions
 

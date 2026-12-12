@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Closed slots</title></head>
+<body>
+<!-- Closed shadow roots with a named slot, a default slot, fallback content, and a slot filled by hand. -->
+<div id="filled"><span slot="title">Real title</span><button>Real action</button></div>
+<div id="empty"></div>
+<div id="manual"><button>Assigned by hand</button><button>Not assigned</button></div>
+<script>
+  const filled = document.getElementById("filled").attachShadow({ mode: "closed" });
+  filled.innerHTML = '<div role="group" aria-label="Card"><h2><slot name="title"><span>Fallback title</span></slot></h2><slot><button>Fallback action</button></slot></div>';
+  document.getElementById("empty").attachShadow({ mode: "closed" }).innerHTML = '<slot><button>Only fallback</button></slot>';
+  const manual = document.getElementById("manual");
+  const byHand = manual.attachShadow({ mode: "closed", slotAssignment: "manual" });
+  byHand.innerHTML = "<slot></slot>";
+  byHand.querySelector("slot").assign(manual.firstElementChild);
+</script>
+</body></html>

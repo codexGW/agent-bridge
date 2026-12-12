@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Many</title></head>
+<body>
+<!-- A page that never reloads and keeps making elements: each round replaces
+     the list with new buttons; the Keeper button stays. -->
+<button>Keeper</button>
+<div id="list"></div>
+<script>
+  let round = 0;
+  window.nextRound = (n) => {
+    round++;
+    const f = document.createDocumentFragment();
+    for (let i = 0; i < n; i++) f.append(Object.assign(document.createElement("button"), { textContent: `R${round}-${i}` }));
+    document.getElementById("list").replaceChildren(f);
+    return round;
+  };
+  nextRound(3000);
+</script>
+</body></html>

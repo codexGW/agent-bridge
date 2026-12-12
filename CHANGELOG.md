@@ -9,3 +9,10 @@
 - Connect the toolbar, native messaging host and MCP server with protocol checks.
 - List, open, navigate and close tabs, including tabs in popups and a separate
   minimized window. Add isolated transport tests and a headless Zen suite.
+- Add frame-aware DOM and ARIA snapshots, persistent ref numbering, subtree
+  reads, compact interactive outlines and per-tab diffs.
+- Capture visible areas, pages and clipped elements as JPEG or PNG, with a
+  note about dimensions, scaling and browser restrictions.
+- Report unavailable dialog inspection on reads and timeouts. Distinguish
+  connection failures before dispatch from lost replies after dispatch.
+- Extend unit tests and the headless suite with reading and image checks.

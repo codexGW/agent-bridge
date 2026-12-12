@@ -36,7 +36,8 @@ function makeDirs() {
     xdg: path.join(root, 'xdg'),
     downloads: path.join(root, 'downloads'),
   }
-  for (const p of [d.homeDir, d.profile, d.xdg, d.downloads]) fs.mkdirSync(p, { recursive: true, mode: 0o700 })
+  for (const p of [d.homeDir, d.profile, d.xdg, d.downloads])
+    fs.mkdirSync(p, { recursive: true, mode: 0o700 })
   d.runtime = fs.mkdtempSync('/tmp/abrt-') // short: socket paths are capped near 108 bytes
   d.sock = path.join(d.runtime, 'agent-bridge.sock')
   return d
@@ -65,6 +66,7 @@ function writePrefs(profile, extra = {}) {
     'network.captive-portal-service.enabled': false,
     'network.connectivity-service.enabled': false,
     'zen.welcome-screen.seen': true,
+    'network.dns.localDomains': 'busy.test', // separate site on the loopback fixture server
     'dom.disable_open_during_load': false, // allow the login popup fixture
     ...extra,
   }
@@ -174,7 +176,7 @@ export class McpClient {
     } catch {
       /* list_tabs and errors are plain text */
     }
-    return { isError: !!r.isError, text, json }
+    return { isError: !!r.isError, text, json, image: r.content.find((c) => c.type === 'image') }
   }
   close() {
     this.proc.kill()
@@ -321,7 +323,10 @@ export function setup() {
         })
         c.on(
           'close',
-          () => (clearTimeout(timer), reject(new Error(`the connection closed without a reply to ${msg.method}`))),
+          () => (
+            clearTimeout(timer),
+            reject(new Error(`the connection closed without a reply to ${msg.method}`))
+          ),
         )
         c.on('error', reject)
       })
@@ -387,6 +392,15 @@ export function setup() {
       return this.chromeEval(`(async () => {
         const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
         await (await AddonManager.getAddonByID(${JSON.stringify(ADDON_ID)})).reload();
+        return true;
+      })()`)
+    },
+    // What about:addons > Agent Bridge > Permissions > "Access local files on
+    // your computer" does.
+    async allowLocalFiles() {
+      await this.chromeEval(`(async () => {
+        const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
+        await ExtensionPermissions.add(${JSON.stringify(ADDON_ID)}, { permissions: ["internal:fileSchemeAllowed"], origins: [] }, WebExtensionPolicy.getByID(${JSON.stringify(ADDON_ID)}).extension);
         return true;
       })()`)
     },

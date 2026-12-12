@@ -196,7 +196,10 @@ with zipfile.ZipFile(sys.argv[1]) as xpi:
     assert xpi.testzip() is None
     print(*xpi.namelist(), sep="\\n")
 `, archive]).trim().split('\n')
-  for (const file of ['manifest.json', 'background.js', 'protocol.js', 'tabs.js', 'icons/on.svg', 'icons/off.svg']) {
+  for (const file of [
+    'manifest.json', 'background.js', 'protocol.js', 'tabs.js', 'icons/on.svg', 'icons/off.svg',
+    'dialogs.js', 'refs.js', 'pages.js', 'receiver/outline.js', 'receiver/entry.js',
+  ]) {
     assert.ok(entries.includes(file), file)
   }
   assert.doesNotMatch(entries.join(' '), /old\.js|\.local|\.DS_Store|\.env|\.swp|~$|\.orig|\.git|node_modules|__pycache__|test/)

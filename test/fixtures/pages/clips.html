@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clips</title>
+<style>body { margin: 0 } .at { position: absolute } .sq { width: 80px; height: 80px }</style></head>
+<body>
+<!-- Clipping boxes scaled to twice their size: one shows all of its square, one 40x40 of it. -->
+<div class="at" style="left:20px;top:20px;width:100px;height:100px;overflow:hidden;transform:scale(2);transform-origin:0 0">
+  <div role="img" aria-label="Scaled inner" class="sq" style="background:#00ff00"></div>
+</div>
+<div class="at" style="left:20px;top:260px;width:100px;height:100px;overflow:hidden;transform:scale(2);transform-origin:0 0">
+  <div role="img" aria-label="Scaled moved" class="sq" style="margin:60px 0 0 60px;background:#00ff00"></div>
+</div>
+<!-- A frame cut off by a 40 pixel high box in this page. -->
+<div class="at" style="left:300px;top:20px;width:200px;height:40px;overflow:hidden">
+  <iframe title="Cut frame" style="display:block;border:0;width:200px;height:120px" srcdoc="<body style='margin:0'><div role='img' aria-label='Framed square' style='width:80px;height:80px;background:#0000ff'></div></body>"></iframe>
+</div>
+<!-- Fixed and absolute boxes held by a transformed box that isn't positioned, and cut off by it. -->
+<div class="at" style="left:600px;top:20px">
+  <div style="width:200px;height:40px;overflow:hidden;transform:translateX(0)">
+    <div role="img" aria-label="Fixed in transform" class="sq" style="position:fixed;left:0;top:0;background:#ff8000"></div>
+  </div>
+  <div style="width:200px;height:40px;overflow:hidden;transform:translateX(0);margin-top:20px">
+    <div role="img" aria-label="Absolute in transform" class="sq" style="position:absolute;left:0;top:0;background:#ff8000"></div>
+  </div>
+</div>
+</body></html>

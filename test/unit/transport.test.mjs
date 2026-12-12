@@ -23,7 +23,9 @@ test('UTF-8 lines and native frames survive split headers, code points, batches 
       : Buffer.from('\n' + values.map(jsonLine).join(''))
     if (native) assert.equal(chunks.readUInt32LE(), Buffer.byteLength(JSON.stringify(values[0])))
     const found = []
-    const feed = native ? createNativeDecoder((m) => found.push(m)) : lines((line) => found.push(JSON.parse(line)))
+    const feed = native
+      ? createNativeDecoder((m) => found.push(m))
+      : lines((line) => found.push(JSON.parse(line)))
     for (let i = 0; i < chunks.length;) {
       const size = i < 40 ? 1 : 1009
       feed(chunks.subarray(i, i + size))
@@ -60,10 +62,10 @@ function inbox(stream, native = false) {
   }
 }
 
-function fixture(t) {
+function fixture(t, socketOverride) {
   const home = mkdtempSync('/tmp/ab-unit-')
   const path = join(home, 'run', 'agent-bridge.sock')
-  const env = { PATH: process.env.PATH, HOME: home, AGENT_BRIDGE_SOCKET: path }
+  const env = { PATH: process.env.PATH, HOME: home, AGENT_BRIDGE_SOCKET: socketOverride ?? path }
   const children = []
   const sockets = []
   t.after(async () => {
@@ -213,7 +215,7 @@ for (const how of ['EOF', 'SIGTERM', 'SIGINT']) {
 }
 
 integration(
-  'MCP negotiates, lists just four tools, validates before connecting and reports NOT_RUNNING',
+  'MCP negotiates, lists six tools, validates before connecting and reports NOT_RUNNING',
   async (t) => {
     const f = fixture(t)
     const m = f.mcp()
@@ -234,7 +236,7 @@ integration(
     const { tools } = await rpc('tools/list')
     assert.deepEqual(
       tools.map((tool) => tool.name),
-      ['list_tabs', 'open_tab', 'navigate', 'close_tab'],
+      ['list_tabs', 'open_tab', 'navigate', 'close_tab', 'snapshot', 'screenshot'],
     )
     assert.equal(tools[0].inputSchema.properties.limit.default, 50)
     const call = (name, args) => rpc('tools/call', { name, arguments: args })
@@ -254,6 +256,12 @@ integration(
     }
     for (const [name, args] of [
       ['navigate', { tabId: 1 }],
+      ['snapshot', { maxChars: 999 }],
+      ['snapshot', { maxChars: 200001 }],
+      ['snapshot', { ref: 1 }],
+      ['screenshot', { format: 'gif' }],
+      ['screenshot', { maxWidth: 319 }],
+      ['screenshot', { maxWidth: 3841 }],
       ['close_tab', { tabId: false }],
       ['open_tab', { url: 'x', active: 1 }],
       ['open_tab', { url: 'x', agentsWindow: true, windowId: 2 }],
@@ -284,6 +292,8 @@ integration(
       ['list_tabs', { windowId: 2, limit: 1000 }],
       ['navigate', { tabId: 3, url: 'https://example.org/' }],
       ['close_tab', { tabId: 3 }],
+      ['snapshot', { ref: 'e10', interactive: true, diff: true, maxChars: 200000 }],
+      ['screenshot', { tabId: 4, format: 'png', fullPage: true, maxWidth: 3840 }],
     ]) {
       const before = Date.now()
       m.send({ id: 'test', method: 'tools/call', params: { name, arguments: args } })
@@ -329,4 +339,33 @@ integration('a 5 MB UTF-8 result reaches the caller through the host and MCP ser
   const reply = await m.read()
   assert.equal(reply.id, 'large')
   assert.equal(reply.result.content[0].text, result)
+})
+
+integration('MCP reports a failed connection before dispatch without implying an effect', async (t) => {
+  const m = fixture(t, '/tmp/' + 'x'.repeat(200)).mcp()
+  m.send({ id: 2, method: 'tools/call', params: { name: 'close_tab', arguments: { tabId: 5 } } })
+  const { result } = await m.read()
+  assert.equal(result.isError, true)
+  assert.match(
+    result.content[0].text,
+    /^DISCONNECTED: Connecting .*failed .*EINVAL.*Nothing was sent to the browser/,
+  )
+  assert.doesNotMatch(result.content[0].text, /may have taken effect/)
+})
+
+integration('MCP returns a screenshot as image then text, preserving bytes and note', async (t) => {
+  const f = fixture(t)
+  const host = f.host()
+  await handshake(host)
+  const m = f.mcp()
+  m.send({ id: 1, method: 'tools/call', params: { name: 'screenshot' } })
+  const call = await host.read()
+  const image = { data: 'AAE+/w==', mimeType: 'image/jpeg' }
+  host.send({ id: call.id, result: { ...image, note: 'Tab 1, zoom 150%' } })
+  assert.deepEqual((await m.read()).result, {
+    content: [
+      { type: 'image', ...image },
+      { type: 'text', text: 'Tab 1, zoom 150%' },
+    ],
+  })
 })

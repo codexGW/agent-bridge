@@ -6,7 +6,7 @@ import { PROTOCOL_VERSION as protocol, ERRORS } from '../extension/protocol.js'
 import { lines, socketPath } from '../host/framing.mjs'
 import { INSTRUCTIONS, TOOLS } from './tools.mjs'
 
-// --no-activate controls implicit desktop activation. None of the four tab
+// --no-activate controls implicit desktop activation. None of the tab or reading
 // commands need it. Explicit open_tab.active still selects the requested tab.
 parseArgs({ options: { 'no-activate': { type: 'boolean' } } })
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
@@ -24,10 +24,11 @@ function validate({ properties, required }, args) {
   }
   for (const [key, value] of Object.entries(args)) {
     if (!Object.hasOwn(properties, key)) throw Error(`unknown argument "${key}"`)
-    const { type, minimum, maximum } = properties[key]
+    const { type, minimum, maximum, enum: choices } = properties[key]
     if (type === 'integer' ? !Number.isInteger(value) : typeof value !== type) {
       throw Error(`"${key}" must be ${type === 'integer' ? 'an integer' : 'a ' + type}`)
     }
+    if (choices && !choices.includes(value)) throw Error(`"${key}" must be one of ${choices.join(', ')}`)
     if (value < minimum || value > maximum) throw Error(`"${key}" must be from ${minimum} to ${maximum}`)
   }
   if (args.agentsWindow && args.windowId !== undefined)
@@ -38,9 +39,17 @@ function validate({ properties, required }, args) {
 function relay(method, params, signal) {
   return new Promise((resolve, reject) => {
     const deadline = Date.now() + DEADLINE_MS
+    let sent = false
+    const connectionError = (message, code = ERRORS.DISCONNECTED) =>
+      failure(
+        code,
+        sent
+          ? `${message}. The command may have taken effect.`
+          : `Connecting to Agent Bridge failed (${message}). Nothing was sent to the browser.`,
+      )
     const socket = connect(socketPath())
     const timer = setTimeout(
-      () => finish(failure(ERRORS.TIMEOUT, 'No reply within 60 seconds. The command may have taken effect.')),
+      () => finish(connectionError('No reply within 60 seconds', ERRORS.TIMEOUT)),
       CALL_TIMEOUT_MS,
     )
     const abort = () => finish(signal.reason)
@@ -52,9 +61,10 @@ function relay(method, params, signal) {
       else resolve(result)
     }
     signal.addEventListener('abort', abort, { once: true })
-    socket.once('connect', () =>
-      socket.write(JSON.stringify({ id: 1, protocol, method, params, deadline }) + '\n'),
-    )
+    socket.once('connect', () => {
+      socket.write(JSON.stringify({ id: 1, protocol, method, params, deadline }) + '\n')
+      sent = true
+    })
     socket.on(
       'data',
       lines((line) => {
@@ -70,7 +80,7 @@ function relay(method, params, signal) {
       }),
     )
     socket.on('error', (error) => {
-      if (['ENOENT', 'ECONNREFUSED'].includes(error.code)) {
+      if (!sent && ['ENOENT', 'ECONNREFUSED'].includes(error.code)) {
         return finish(
           failure(
             'NOT_RUNNING',
@@ -78,11 +88,9 @@ function relay(method, params, signal) {
           ),
         )
       }
-      finish(failure(ERRORS.DISCONNECTED, `${error.message}. The command may have taken effect.`))
+      finish(connectionError(error.message))
     })
-    socket.on('close', () =>
-      finish(failure(ERRORS.DISCONNECTED, 'Host closed without replying. The command may have taken effect.')),
-    )
+    socket.on('close', () => finish(connectionError('Host closed without replying')))
   })
 }
 
@@ -98,6 +106,13 @@ async function callTool({ name, arguments: args = {} }, signal) {
   }
   try {
     const result = await relay(tool.name, args, signal)
+    if (typeof result?.data === 'string' && typeof result.mimeType === 'string')
+      return {
+        content: [
+          { type: 'image', data: result.data, mimeType: result.mimeType },
+          { type: 'text', text: String(result.note ?? '') },
+        ],
+      }
     return text(typeof result === 'string' ? result : JSON.stringify(result, null, 2))
   } catch (error) {
     return text(`${error.code ?? ERRORS.INTERNAL_ERROR}: ${error.message}`, true)
@@ -132,7 +147,9 @@ async function receive(line) {
     case 'initialize':
       return send(id, {
         result: {
-          protocolVersion: protocols.includes(params?.protocolVersion) ? params.protocolVersion : protocols[0],
+          protocolVersion: protocols.includes(params?.protocolVersion)
+            ? params.protocolVersion
+            : protocols[0],
           capabilities: { tools: {} },
           serverInfo: { name: 'agent-bridge', version },
           instructions: INSTRUCTIONS,
