@@ -185,16 +185,16 @@ async function askHelper(role, req) {
   })
 }
 
-// ---------- real keys (xdotool) ----------
+// ---------- real keys (desktop/x11.py) ----------
 // Firefox has no add-on API for trusted key presses, so they are X11 key
-// events, sent with xdotool to one window of the browser: the window whose
+// events sent by the helper to one window of the browser: the window whose
 // title starts with the random mark the add-on put there for that moment
 // (pages can't see or set it). They go to that window only, never to
 // whatever has the keyboard focus.
 const MARK_RE = /^\[[A-Za-z0-9]{12}\] $/
 const xdo = (args, ms = 3000) =>
   new Promise((resolve, reject) => {
-    // A UTF-8 locale, whatever the browser's: xdotool reads text to type by it.
+    // Read window titles in UTF-8 regardless of the browser locale.
     execFile(
       'xdotool',
       args,
@@ -298,11 +298,8 @@ async function keyWindow({ mark, raise }) {
   return { ok: true, wid: w.wid, focused, ...(raised && focused ? { raised: true } : {}) }
 }
 
-// A window reads a key event's keycode by the keyboard map when it handles
-// the event. xdotool puts a character the map lacks on a spare key just for
-// the moment it sends it, which is over before the window gets to it, so
-// such characters are put on spare keys here first (x11.py's bind), and
-// taken off again a little after the last key that used them.
+// The browser looks up keycodes when it processes the events. Leave
+// temporary bindings in place briefly after the last send.
 const KEEP_BOUND_MS = 2_000
 const bound = new Set() // keysyms put on spare keys
 let boundCodes = []
@@ -332,7 +329,7 @@ async function withKeysyms(keysyms, run) {
     }, KEEP_BOUND_MS)
   }
 }
-// xdotool's keysym name for a character beyond ASCII.
+// X11 keysym name for a character beyond ASCII.
 const unicodeName = (ch) => `U${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`
 
 // Sends to window wid only while it has the X keyboard focus: if another
@@ -348,11 +345,13 @@ async function whileFocused(wid, send) {
       error: 'another window has the keyboard focus on the desktop, so nothing was sent',
     }
   try {
-    await send()
+    const r = await send()
+    const focused = await xFocused(wid)
+    if (!r.ok) return { ok: false, code: r.code ?? ERRORS.NOT_SENT, error: r.error }
+    return { ok: true, focused }
   } catch (e) {
-    return { ok: false, code: ERRORS.NOT_SENT, error: `xdotool couldn't send it (${e.message})` }
+    return { ok: false, code: ERRORS.NOT_SENT, error: `X11 couldn't send it (${e.message})` }
   }
-  return { ok: true, focused: await xFocused(wid) }
 }
 
 // One key or combination, to the marked window.
@@ -362,10 +361,10 @@ async function sendKey({ mark, key }) {
   const w = await markedWindow(mark)
   if (!w.ok) return w
   const last = k.sym.split('+').at(-1)
-  return withKeysyms(/^U[0-9A-F]{4,6}$/.test(last) ? [last] : [], async () => ({
-    ...(await whileFocused(w.wid, () => xdo(['key', '--window', w.wid, k.sym]))),
-    sent: k.sym,
-  }))
+  return withKeysyms(/^U[0-9A-F]{4,6}$/.test(last) ? [last] : [], async () => {
+    const r = await whileFocused(w.wid, () => askHelper('x11', { op: 'key', wid: Number(w.wid), sym: k.sym }))
+    return r.ok ? { ...r, sent: k.sym } : r
+  })
 }
 
 // Text typed into the marked window (into whatever has the focus there).
@@ -376,7 +375,7 @@ async function typeText({ mark, text }) {
   if (!w.ok) return w
   const beyond = [...text].filter((ch) => ch.codePointAt(0) > 0x7e).map(unicodeName)
   return withKeysyms(beyond, () =>
-    whileFocused(w.wid, () => xdo(['type', '--window', w.wid, '--delay', '2', '--', text], 5000)),
+    whileFocused(w.wid, () => askHelper('x11', { op: 'type', wid: Number(w.wid), text })),
   )
 }
 

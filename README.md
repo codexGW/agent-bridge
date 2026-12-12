@@ -61,9 +61,11 @@ add-on and MCP client entry separately.
 | `network_requests` | Lists requests by tab, including `-1` for traffic without a tab. Filter with `urlPattern` or `failedOnly`. |
 | `browser_api` | Calls a Firefox extension method with JSON `args`. Give a namespace such as `tabs` to list members, or an empty method to list namespaces. |
 
-Snapshot and screenshot default to the current tab. Supply `tabId` for another tab or use a
-ref such as `e12`, which carries its tab. Reading an unloaded tab reloads it in
-the background. Take another snapshot after `STALE_REF`.
+Snapshot and screenshot default to the current tab. The agents' window supplies
+that tab only when no other browser window has a selected tab, even after you
+show it. Supply `tabId` for another tab or use a ref such as `e12`, which
+carries its tab. Reading an unloaded tab reloads it in the background. Take
+another snapshot after `STALE_REF`.
 
 Snapshots show up to about 30,000 characters by default. Set `maxChars` from
 1,000 to 200,000. A truncated display still supports diffs. An incomplete read
@@ -95,12 +97,16 @@ copies in `list_tabs` unless `zen.window-sync.enabled` is turned off in
 
 ## Desktop input and dialogs
 
-Real input needs X11, libX11, Python 3 and `xdotool`. A real click selects
-the tab in its window and checks that the element received a hover at the
-intended point. It leaves the physical pointer in place. Show a newly created
-minimized window once before using real clicks in it. A real click cannot use
-`force`. A right click can leave a browser menu open. Use `press_key` with
-`Escape` to close it. A second click goes to whatever occupies the point then.
+Real input needs X11, libX11, Python 3 and `xdotool`. The host uses `xdotool`
+to find windows, check focus and activate windows. Its Python helper sends
+pointer and keyboard events directly to the target window with `XSendEvent`.
+
+A real click selects the tab in its window and checks that the element
+received a hover at the intended point. It leaves the physical pointer in place.
+Show a newly created minimized window once before using real clicks in it.
+A real click cannot use `force`. A right click can leave a browser menu open.
+Use `press_key` with `Escape` to close it. A second click goes to whatever
+occupies the point then.
 
 Keys and prompt typing can raise windows. The bridge can press F6 up to eight
 times to move keyboard focus into the page. Start the MCP server with

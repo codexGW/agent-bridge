@@ -1,5 +1,5 @@
 // Key names as press_key takes them ("Enter", "Control+A", "a"), turned into
-// what xdotool sends, or null for anything else.
+// the X11 helper's format, or null for anything else.
 //
 // Names and modifiers are taken in any case, with the aliases agents use
 // (xdotool's and Playwright's spellings), whitespace around a modifier
@@ -38,7 +38,7 @@ const KEY_ALIASES = {
   ins: 'Insert',
 }
 const NAMES_LOWER = new Map(Object.keys(KEY_NAMES).map((k) => [k.toLowerCase(), k]))
-// Modifiers, lower case, as xdotool names them.
+// Modifier names accepted by the X11 helper.
 const MODS = {
   alt: 'alt',
   option: 'alt',
@@ -52,7 +52,7 @@ const MODS = {
   shift: 'shift',
 }
 
-// A key name in any case, or one of its aliases, as xdotool's name for it.
+// A key name in any case, or one of its aliases, as an X11 keysym.
 // Own entries only: "constructor" or "toString" are not key names.
 function named(key) {
   const lower = key.toLowerCase()
@@ -60,7 +60,7 @@ function named(key) {
   return name === undefined ? undefined : KEY_NAMES[name]
 }
 
-// "Control+Shift+A" -> "ctrl+shift+a" for xdotool, or null if it isn't a key press_key sends.
+// "Control+Shift+A" -> "ctrl+shift+a" for the helper, or null if it isn't a key press_key sends.
 export function keysym(combo) {
   if (typeof combo !== 'string' || !combo || combo.length > 60) return null
   // "+" alone, or a trailing "+" as in "Control++", is the plus key.
@@ -79,7 +79,7 @@ export function keysym(combo) {
   if (!sym && [...key].length === 1) {
     const cp = key.codePointAt(0)
     if (cp < 0x20 || cp === 0x7f) return null
-    // xdotool takes letters and digits as they are; anything else by code point.
+    // Use literal letters and digits, and Unicode keysyms for other characters.
     sym = /^[A-Za-z0-9]$/.test(key)
       ? mods.length
         ? key.toLowerCase()

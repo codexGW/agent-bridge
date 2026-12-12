@@ -35,7 +35,7 @@ class HelperTests(unittest.TestCase):
     def test_isolated_imports_and_role_dispatch(self):
         with tempfile.TemporaryDirectory() as root:
             for role, forbidden, own in [
-                ("atspi", ["resync", "bind", "unbind", "pointer"], {"op": "list"}),
+                ("atspi", ["resync", "bind", "unbind", "pointer", "key", "type"], {"op": "list"}),
                 ("x11", ["list", "answer", "focusField", "fieldFocused"], {"op": "resync"}),
             ]:
                 with self.subTest(role=role):
@@ -118,3 +118,108 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(layout, {20: 99, 21: 0})
             self.assertFalse(file.exists())
             self.assertEqual(x11.BOUND, {})
+
+
+class KeyboardTests(unittest.TestCase):
+    def setUp(self):
+        lib = self.lib = mock.Mock()
+        lib.XOpenDisplay.return_value = 1
+        lib.XDefaultRootWindow.return_value = 2
+        lib.XSetErrorHandler.return_value = 123
+        self.events = []
+        # 'a' also appears in a shifted column before its unshifted key.
+        self.rows = [(0, 97), (97, 65), (11, 0), (12, 0), (13, 0), (14, 0), (15, 0), (16, 0)]
+        symbols = {
+            b"a": 97, b"U0061": 97, b"A": 65, b"U0041": 65, b"Shift_L": 11,
+            b"Control_L": 12, b"Alt_L": 13, b"Meta_L": 14, b"Super_L": 17,
+            b"U1F984": 15, b"Tab": 16, b"U00E9": 18,
+        }
+
+        def keycodes(display, lo, hi):
+            lo._obj.value, hi._obj.value = 20, 19 + len(self.rows)
+
+        def mapping(display, start, n, width):
+            self.assertEqual((start, n), (20, len(self.rows)))
+            width._obj.value = len(self.rows[0])
+            return [ks for row in self.rows for ks in row]
+
+        def send(display, wid, propagate, mask, event):
+            key = event._obj.key
+            self.assertEqual((display, wid, propagate, mask), (1, 42, 0, 0))
+            self.assertEqual((key.window, key.root, key.same_screen, key.time), (42, 2, 1, 456))
+            self.events.append((key.type, key.keycode, key.state))
+            return 1
+
+        lib.XDisplayKeycodes.side_effect = keycodes
+        lib.XGetKeyboardMapping.side_effect = mapping
+        lib.XStringToKeysym.side_effect = lambda name: symbols.get(name, 0)
+        lib.XKeysymToKeycode.return_value = 0
+        lib.XSendEvent.side_effect = send
+        for patch in (mock.patch.object(x11, "xlib", return_value=lib),
+                      mock.patch.object(x11, "server_time", return_value=456)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_modifier_order_state_and_meta_fallback(self):
+        result = x11.handle({"id": 5, "op": "key", "wid": 42, "sym": "ctrl+alt+super+a"})
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(self.events, [
+            (2, 23, 0), (2, 24, 4), (2, 25, 12), (2, 21, 76),
+            (3, 21, 76), (3, 25, 76), (3, 24, 12), (3, 23, 4),
+        ])
+        self.lib.XSetErrorHandler.assert_called_with(123)
+        self.lib.XFree.assert_called_once()
+
+    def test_explicit_shift_and_automatic_shift_never_double(self):
+        for sym, code in [("shift+Tab", 27), ("shift+A", 21), ("A", 21)]:
+            with self.subTest(sym=sym):
+                self.events.clear()
+                self.assertEqual(x11.handle({"op": "key", "wid": 42, "sym": sym}), {"ok": True})
+                self.assertEqual(self.events, [(2, 22, 0), (2, code, 1), (3, code, 1), (3, 22, 1)])
+
+    def test_type_shift_and_unicode(self):
+        with mock.patch.object(x11.time, "sleep") as sleep:
+            result = x11.handle({"op": "type", "wid": 42, "text": "A🦄a"})
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(sleep.call_args_list, [mock.call(0.002)] * 2)
+        self.assertEqual(self.events, [
+            (2, 22, 0), (2, 21, 1), (3, 21, 1), (3, 22, 1),
+            (2, 26, 0), (3, 26, 0), (2, 21, 0), (3, 21, 0),
+        ])
+
+    def test_keycode_fallback_on_single_column_map(self):
+        self.rows = [(first,) for first, _ in self.rows]
+        self.lib.XKeysymToKeycode.return_value = 21
+        self.assertEqual(x11.handle({"op": "key", "wid": 42, "sym": "U00E9"}), {"ok": True})
+        self.lib.XKeysymToKeycode.assert_called_once_with(1, 18)
+        self.assertEqual(self.events, [(2, 22, 0), (2, 21, 1), (3, 21, 1), (3, 22, 1)])
+
+    def test_unmapped_keysym_stops_before_typing(self):
+        result = x11.handle({"op": "type", "wid": 42, "text": "aé"})
+        self.assertEqual(result["code"], "NOT_SENT")
+        self.assertIn("'U00E9' has no keycode", result["error"])
+        self.assertEqual(self.events, [])
+
+    def test_invalid_requests_never_open_the_display(self):
+        key = {"op": "key", "wid": 42, "sym": "a"}
+        text = {"op": "type", "wid": 42, "text": "a"}
+        invalid = [dict(req, wid=wid) for req in (key, text) for wid in (None, True, -1, 0, "42", 1.5)]
+        invalid += [dict(key, text="a"), dict(text, sym="a")]
+        invalid += [dict(key, sym=s) for s in (None, 1, "", "ctrl+", "+a", "ctrl+ctrl+a", "mod+a", "a\0b")]
+        invalid += [dict(text, text=s) for s in (None, 1, "", "a\nb", "\x1f", "\x7f", "a" * 501)]
+        for req in invalid:
+            with self.subTest(req=req):
+                self.assertEqual(x11.handle(req)["code"], "BAD_REQUEST")
+        self.lib.XOpenDisplay.assert_not_called()
+
+    def test_send_and_async_x_errors_restore_handler(self):
+        for failure in ("send", "sync"):
+            with self.subTest(failure=failure):
+                self.lib.XSendEvent.side_effect = None
+                self.lib.XSendEvent.return_value = int(failure != "send")
+                if failure == "sync":
+                    self.lib.XSync.side_effect = lambda *_: x11.X_ERRORS.append(1)
+                result = x11.handle({"op": "key", "wid": 42, "sym": "a"})
+                self.assertEqual(result["code"], "NOT_SENT")
+                self.lib.XSetErrorHandler.assert_called_with(123)
+                self.lib.XCloseDisplay.assert_called_with(1)

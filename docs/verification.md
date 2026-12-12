@@ -28,8 +28,9 @@ Milestone 3 adds gesture validation, editor text checks, dialog outcomes,
 chunked file reads, request retention and API serialization. The transport
 tests check all 16 tool names, array arguments and `--no-activate`. A stalled
 helper fixture checks process isolation. Fake Xlib, clocks and event targets
-exercise keycode recovery, X error handler restoration, trusted-event filtering
-and cleanup. Check modifier discrepancies and combined click and cleanup errors.
+exercise keycode recovery, modifier order, Unicode typing, window targeting,
+X error handler restoration, trusted-event filtering and cleanup. Check modifier
+discrepancies and combined click and cleanup errors.
 Stage new files first so the tracked-file hygiene check includes them.
 To also guard against private host or machine names locally without committing
 them, point `AGENT_BRIDGE_HYGIENE_TERMS` at a private line-separated wordlist
@@ -71,6 +72,10 @@ the browser, including a background confirm with 35 extra tabs. The suite
 checks the actual answer and closure, prompt readback, beforeunload, print,
 authentication, hung helpers, keyboard focus, spare keys and trusted clicks
 across frames, zoom levels and minimized windows. Expect `DESKTOP PASSED`.
+The throwaway profile disables Zen's developer callout and Glance shortcut
+so the test controls stay visible and Shift+Click opens a window. The
+`xdotool` and Python fixtures share a log and can pause a window command
+or a key or text request to test focus changes and ordering.
 A passing Xvfb run leaves real Cinnamon qualification for Milestone 5.
 
 ## 4. Evidence

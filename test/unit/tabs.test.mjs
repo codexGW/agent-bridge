@@ -86,6 +86,20 @@ test('restore drops closed windows and replays events received while storage was
   assert.equal(await tracker.currentTabId(), 20)
 })
 
+test('a shown agents window is the current tab fallback only after the user window closes', async () => {
+  const open = [win(1, { focused: true }), win(2, { agentsWindow: true })]
+  const api = mock(open)
+  const tracker = createFocusTracker(api)
+  await tracker.ready
+  api.windows.onFocusChanged.fire(2)
+  assert.equal(await tracker.currentTabId(), 10)
+  api.windows.onFocusChanged.fire(api.windows.WINDOW_ID_NONE)
+  assert.equal(await tracker.currentTabId(), 10)
+  open.shift()
+  api.windows.onRemoved.fire(1)
+  assert.equal(await tracker.currentTabId(), 20)
+})
+
 test('session focus order survives background restart behind the minimized agents window', async () => {
   const state = {}
   const open = [win(1), win(2), win(3), win(4, { state: 'minimized', agentsWindow: true, focused: true })]

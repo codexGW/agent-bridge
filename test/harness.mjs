@@ -66,6 +66,8 @@ function writePrefs(profile, extra = {}) {
     'network.captive-portal-service.enabled': false,
     'network.connectivity-service.enabled': false,
     'zen.welcome-screen.seen': true,
+    'zen.developer-mode.show-callout': false, // Keep the onboarding bubble off loopback fixtures.
+    'zen.glance.activation-modifiers': 'none', // Let Shift+Click open a window instead of a Glance preview.
     'network.dns.localDomains': 'busy.test', // separate site on the loopback fixture server
     'dom.disable_open_during_load': false, // allow the login popup fixture
     ...extra,
@@ -206,6 +208,7 @@ function cleanup(dirs) {
 
 // A D-Bus session of its own, which starts its own accessibility bus on demand.
 async function startSessionBus(dir) {
+  // Leave XDG_RUNTIME_DIR unset so gvfsd-fuse can't mount inside the test directory.
   const file = path.join(dir, 'bus.addr')
   const proc = spawn(
     'dbus-run-session',
@@ -213,7 +216,7 @@ async function startSessionBus(dir) {
     {
       stdio: 'ignore',
       detached: true,
-      env: { PATH: process.env.PATH, HOME: dir, XDG_RUNTIME_DIR: dir, GIO_USE_VFS: 'local' },
+      env: { PATH: process.env.PATH, HOME: dir, GIO_USE_VFS: 'local' },
     },
   )
   let error
@@ -344,8 +347,7 @@ export async function setup({ desktop = false } = {}) {
     if (desktop) {
       xvfb = await startXvfb()
       bus = await startSessionBus(dirs.runtime)
-      // A UTF-8 locale, as a desktop session has: xdotool reads text to type
-      // by it. xdotool is the test's stand-in, which can hold one call.
+      // The xdotool and Python fixtures share one log and hold one matching call.
       fs.mkdirSync(path.join(dirs.root, 'hold'))
       Object.assign(env, {
         DISPLAY: xvfb.display,
@@ -595,7 +597,7 @@ export async function setup({ desktop = false } = {}) {
       return deserialize(r.result)
     },
 
-    // Holds the browser's next xdotool call whose arguments contain text,
+    // Holds the next xdotool or X11 key/text call whose arguments contain text,
     // until release(); held() waits until it is held, and gives its arguments.
     hold(text) {
       for (const f of ['held', 'release']) fs.rmSync(path.join(dirs.root, 'hold', f), { force: true })
@@ -608,7 +610,7 @@ export async function setup({ desktop = false } = {}) {
     release() {
       fs.writeFileSync(path.join(dirs.root, 'hold', 'release'), '')
     },
-    // The browser's xdotool calls so far, in order (their arguments).
+    // Window commands and key/text sends in order, in xdotool syntax.
     xdotoolCalls() {
       const f = path.join(dirs.root, 'hold', 'calls')
       return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean) : []

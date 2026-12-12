@@ -1,0 +1,21 @@
+#!/bin/sh
+# Keep the helper in the original process so parent death and signals still work.
+self=$(cd "$(dirname "$0")" && pwd)
+real=$(
+  IFS=:
+  set -f
+  for dir in $PATH; do
+    candidate=${dir:-.}/python3
+    if [ -x "$candidate" ] && ! [ "$candidate" -ef "$0" ]; then
+      printf '%s\n' "$candidate"
+      exit 0
+    fi
+  done
+  exit 127
+) || exit 127
+if [ -n "$XDOTOOL_HOLD_DIR" ]; then
+  case " $* " in
+    *" --role x11 "*) exec "$real" -I "$self/x11-hold.py" "$@" ;;
+  esac
+fi
+exec "$real" "$@"

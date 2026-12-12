@@ -1126,7 +1126,7 @@ try {
     !fr.isError &&
       (await value(kt.ctx, 'notes')) === 'h' &&
       lr.error?.code === 'EXPIRED' &&
-      /nothing was done/.test(lr.error.message) &&
+      /nothing was done/i.test(lr.error.message) &&
       !t
         .xdotoolCalls()
         .slice(lateCallsFrom)

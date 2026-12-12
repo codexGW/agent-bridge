@@ -1,7 +1,10 @@
 """X11 operations for one desktop helper. No accessibility dependencies."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
+import time
 
 
 class Failure(Exception):
@@ -63,20 +66,28 @@ def grab_probe(x, dpy):
     return "free" if r == 0 else "busy" if r in (1, 4) else None
 
 
-def bind(x, dpy, names):
-    """Puts each keysym (xdotool's names, such as U00EB) that no key has on a
-    free keycode, so key events sent to a window can carry it: a window
-    reads a key event's keycode by the keyboard map when it handles it, and
-    xdotool's own binding is gone by then. The keycodes it used, to unbind."""
+def keyboard_map(x, dpy):
+    """Read the current keysyms by keycode, including temporary bindings."""
     import ctypes as c
 
-    lo, hi = c.c_int(), c.c_int()
+    lo, hi, per = c.c_int(), c.c_int(), c.c_int()
     x.XDisplayKeycodes(dpy, c.byref(lo), c.byref(hi))
-    per = c.c_int()
     n = hi.value - lo.value + 1
     m = x.XGetKeyboardMapping(dpy, lo.value, n, c.byref(per))
-    free = [lo.value + i for i in range(n) if not any(m[i * per.value + j] for j in range(per.value))]
-    x.XFree(m)
+    if not m:
+        raise Failure("NO_KEYS", "couldn't read the X11 keyboard map")
+    try:
+        width = per.value
+        return {lo.value + i: m[i * width:(i + 1) * width] for i in range(n)}
+    finally:
+        x.XFree(m)
+
+
+def bind(x, dpy, names):
+    """Keep missing keysyms on spare keycodes until the browser reads them."""
+    import ctypes as c
+
+    free = [kc for kc, row in keyboard_map(x, dpy).items() if not any(row)]
     used = []
     for name in names:
         ks = x.XStringToKeysym(str(name).encode())
@@ -140,15 +151,11 @@ def reclaim(path=None):
         on_display(lambda x, d: unbind(x, d, list(BOUND)))
 
 
-# ---------- X11: a real click ----------
-# Pointer events built here and sent with XSendEvent to one window, the
-# browser's toplevel (its title mark found it), with no event mask: the X
-# server delivers them to the program that made the window, the browser,
-# however it selects its input (XInput2 included), as events at the point
-# they carry. The pointer itself doesn't move, and the keyboard focus stays
-# where it is. They are stamped with the X server's own time, as the
-# server's own events are, so the browser counts clicks (a double click)
-# and the user's last action as it would for the mouse's.
+# ---------- Window-targeted input ----------
+# A zero XSendEvent mask delivers events to the window's owner even when
+# the browser selects input exclusively via XInput2. Use the server's own
+# time so the browser can count clicks and track the last user action.
+KEY_PRESS, KEY_RELEASE = 2, 3
 ENTER, LEAVE, MOTION, PRESS, RELEASE, PROPERTY_NOTIFY = 7, 8, 6, 4, 5, 28
 PROPERTY_CHANGE = 1 << 22  # PropertyChangeMask
 X_ERRORS = []
@@ -165,6 +172,9 @@ def xevents():
         P, W, I = c.c_void_p, c.c_ulong, c.c_int
         head = [("type", I), ("serial", W), ("send_event", I), ("display", P), ("window", W), ("root", W), ("subwindow", W), ("time", W), ("x", I), ("y", I), ("x_root", I), ("y_root", I)]
 
+        class Key(c.Structure):
+            _fields_ = head + [("state", c.c_uint), ("keycode", c.c_uint), ("same_screen", I)]
+
         class Button(c.Structure):
             _fields_ = head + [("state", c.c_uint), ("button", c.c_uint), ("same_screen", I)]
 
@@ -178,7 +188,7 @@ def xevents():
             _fields_ = [("type", I), ("serial", W), ("send_event", I), ("display", P), ("window", W), ("atom", W), ("time", W), ("state", I)]
 
         class Event(c.Union):
-            _fields_ = [("pad", c.c_long * 24)]
+            _fields_ = [("pad", c.c_long * 24), ("key", Key)]
 
         _events = (Button, Motion, Crossing, Property, Event)
     return _events
@@ -196,6 +206,25 @@ def catch_x_errors(x):
     return x.XSetErrorHandler(c.cast(_on_error, c.c_void_p))
 
 
+@contextmanager
+def input_errors(x, dpy):
+    X_ERRORS.clear()
+    before = catch_x_errors(x)
+    try:
+        yield
+    finally:
+        try:
+            x.XSync(dpy, 0)
+        finally:
+            x.XSetErrorHandler(before)
+    check_x_errors()
+
+
+def check_x_errors():
+    if X_ERRORS:
+        raise Failure("NOT_SENT", "the X server refused the event (the window may have closed)")
+
+
 def server_time(x, dpy):
     """The X server's time now: the time of a property change on a window of
     our own, which the server stamps."""
@@ -211,6 +240,96 @@ def server_time(x, dpy):
         return c.cast(c.byref(e), c.POINTER(Property)).contents.time
     finally:
         x.XDestroyWindow(dpy, w)
+
+
+MODIFIERS = {"shift": ("Shift_L", 1), "ctrl": ("Control_L", 4), "alt": ("Alt_L", 8), "super": ("Super_L", 64)}
+
+
+def check_keys(req):
+    """Validate the whole request before opening the display."""
+    wid = req.get("wid")
+    field = "sym" if req["op"] == "key" else "text"
+    value = req.get(field)
+    if type(wid) is not int or wid <= 0 or req.keys() - {"op", "id", "wid", field}:
+        raise Failure("BAD_REQUEST", "bad keyboard request")
+    if not isinstance(value, str) or not value:
+        raise Failure("BAD_REQUEST", f"expected a non-empty {field} string")
+    if field == "text":
+        if len(value) > 500 or any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in value):
+            raise Failure("BAD_REQUEST", "expected at most 500 characters without control characters")
+        return [], [f"U{ord(ch):04X}" for ch in value]
+    *mods, name = value.split("+")
+    if not re.fullmatch(r"[A-Za-z0-9_]+", name):
+        raise Failure("BAD_REQUEST", "bad keysym name")
+    if len(set(mods)) != len(mods) or any(mod not in MODIFIERS for mod in mods):
+        raise Failure("BAD_REQUEST", "unknown or repeated key modifier")
+    return mods, [name]
+
+
+def resolve_key(x, dpy, mapping, name):
+    ks = x.XStringToKeysym(name.encode())
+    if ks:
+        # Prefer any unshifted match to a shifted match earlier in the map.
+        for column in (0, 1):
+            for kc, row in mapping.items():
+                if len(row) > column and row[column] == ks:
+                    return kc, column == 1
+        kc = x.XKeysymToKeycode(dpy, ks)
+        if kc:
+            return kc, mapping[kc][0] != ks
+    if name == "Super_L":
+        return resolve_key(x, dpy, mapping, "Meta_L")
+    raise Failure("NOT_SENT", f"keysym {name!r} has no keycode on the X11 keyboard map")
+
+
+def tap(x, dpy, wid, kc, held):
+    """Each event carries the modifier state immediately before that event."""
+    import ctypes as c
+
+    *_, Event = xevents()
+    e = Event()
+    key = e.key
+    key.send_event, key.display, key.window = 1, dpy, wid
+    key.root, key.time, key.same_screen = x.XDefaultRootWindow(dpy), server_time(x, dpy), 1
+
+    def send(kind, code):
+        key.type, key.keycode = kind, code
+        if not x.XSendEvent(dpy, wid, 0, 0, c.byref(e)):
+            raise Failure("NOT_SENT", "the X server didn't take the key event")
+        x.XSync(dpy, 0)
+        check_x_errors()
+
+    for code, bit in held:
+        send(KEY_PRESS, code)
+        key.state |= bit
+    send(KEY_PRESS, kc)
+    send(KEY_RELEASE, kc)
+    for code, bit in reversed(held):
+        send(KEY_RELEASE, code)
+        key.state &= ~bit
+
+
+def send_keys(x, dpy, wid, mods, names):
+    with input_errors(x, dpy):
+        mapping = keyboard_map(x, dpy)
+        # Resolve the entire sequence first so an unmapped character can't
+        # leave a partially typed prompt or a modifier held down.
+        keys = {name: resolve_key(x, dpy, mapping, name) for name in dict.fromkeys(names)}
+
+        def modifier(mod):
+            sym, bit = MODIFIERS[mod]
+            return resolve_key(x, dpy, mapping, sym)[0], bit
+
+        held = [modifier(mod) for mod in mods]
+        shifted = held
+        if "shift" not in mods and any(shift for _, shift in keys.values()):
+            shifted = held + [modifier("shift")]
+
+        for i, name in enumerate(names):
+            if i:
+                time.sleep(0.002)
+            kc, shift = keys[name]
+            tap(x, dpy, wid, kc, shifted if shift else held)
 
 
 def pointer_over(x, dpy, wid):
@@ -263,24 +382,15 @@ def pointer(x, dpy, req):
     button 1, 2 or 3, with state's modifier bits on both events: no key is
     pressed) or unhover (MotionNotify at the real pointer if it's over the
     window, so the browser tracks it again at once, or else LeaveNotify,
-    which clears the hover). X errors are caught only while it runs:
-    elsewhere one still ends the helper, as before."""
-    wid, action = req["wid"], req["action"]
-    before = catch_x_errors(x)
-    try:
-        return send_pointer(x, dpy, req, wid, action)
-    finally:
-        try:
-            x.XSync(dpy, 0)
-        finally:
-            x.XSetErrorHandler(before)
+    which clears the hover)."""
+    with input_errors(x, dpy):
+        return send_pointer(x, dpy, req, req["wid"], req["action"])
 
 
 def send_pointer(x, dpy, req, wid, action):
     import ctypes as c
 
     Button, Motion, Crossing, Property, Event = xevents()
-    del X_ERRORS[:]
     root = x.XDefaultRootWindow(dpy)
     t = server_time(x, dpy)
     if action == "unhover":
@@ -330,9 +440,6 @@ def send_pointer(x, dpy, req, wid, action):
     else:
         send(Crossing(type=LEAVE, mode=0, detail=0, focus=0, state=0, **at))
         out["pointer"] = "elsewhere"
-    x.XSync(dpy, 0)
-    if X_ERRORS:
-        raise Failure("NOT_SENT", "the X server refused the event (the window may have closed)")
     return out
 
 
@@ -354,6 +461,10 @@ def handle(req):
             return {"ok": True, "codes": on_display(lambda x, d: bind(x, d, req.get("keysyms") or []))}
         if op == "unbind":
             return {"ok": True, "codes": on_display(lambda x, d: unbind(x, d, req.get("codes") or []))}
+        if op in ("key", "type"):
+            mods, names = check_keys(req)
+            on_display(lambda x, d: send_keys(x, d, req["wid"], mods, names))
+            return {"ok": True}
         if op == "pointer":
             check_pointer(req)
             return {"ok": True, **on_display(lambda x, d: pointer(x, d, req))}
