@@ -1,0 +1,255 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { setImmediate as tick } from 'node:timers/promises'
+import { createFocusTracker, createTabCommands, errorPage, parseAddress } from '../../extension/tabs.js'
+
+function event() {
+  const listeners = new Set()
+  return {
+    addListener: (fn) => listeners.add(fn),
+    removeListener: (fn) => listeners.delete(fn),
+    fire: (value) => {
+      for (const fn of listeners) fn(value)
+    },
+    count: () => listeners.size,
+  }
+}
+
+function win(id, extra = {}) {
+  return { id, type: 'normal', state: 'normal', tabs: [{ id: id * 10, windowId: id, active: true }], ...extra }
+}
+
+function mock(open, state = {}) {
+  const windows = {
+    WINDOW_ID_NONE: -1,
+    onFocusChanged: event(),
+    onRemoved: event(),
+    getAll: async ({ windowTypes }) => open.filter((w) => windowTypes.includes(w.type)),
+  }
+  const session = {
+    get: async () => structuredClone(state),
+    set: async (changes) => Object.assign(state, structuredClone(changes)),
+  }
+  const sessions = {
+    getWindowValue: async (id, key) => open.find((w) => w.id === id)?.[key],
+    setWindowValue: async (id, key, value) => {
+      open.find((w) => w.id === id)[key] = value
+    },
+  }
+  const webNavigation = Object.fromEntries(
+    [
+      'onBeforeNavigate',
+      'onCommitted',
+      'onDOMContentLoaded',
+      'onCompleted',
+      'onReferenceFragmentUpdated',
+      'onErrorOccurred',
+    ].map((key) => [key, event()]),
+  )
+  const tabs = {
+    onRemoved: event(),
+    get: async (id) => open.flatMap((w) => w.tabs).find((tab) => tab.id === id),
+    query: async ({ windowId }) =>
+      open.filter((w) => windowId === undefined || windowId === w.id).flatMap((w) => w.tabs),
+  }
+  return { windows, storage: { session }, sessions, webNavigation, tabs }
+}
+
+test('popup focus counts, losing focus to the desktop retains it and removal restores the prior window', async () => {
+  const open = [win(1, { focused: true }), win(2), win(3, { type: 'popup' })]
+  const api = mock(open)
+  const tracker = createFocusTracker(api)
+  assert.equal(await tracker.currentTabId(), 10)
+  api.windows.onFocusChanged.fire(2)
+  api.windows.onFocusChanged.fire(3)
+  api.windows.onFocusChanged.fire(-1)
+  assert.equal(await tracker.currentTabId(), 30)
+  open.pop()
+  api.windows.onRemoved.fire(3)
+  assert.equal(await tracker.currentTabId(), 20)
+})
+
+test('restore drops closed windows and replays events received while storage was pending', async () => {
+  const state = { focusOrder: [8, 1, 2] }
+  const api = mock([win(1, { focused: true }), win(2), win(3)], state)
+  const tracker = createFocusTracker(api)
+  api.windows.onFocusChanged.fire(2)
+  api.windows.onRemoved.fire(3)
+  await tracker.ready
+  assert.deepEqual(state.focusOrder, [2, 1])
+  assert.equal(await tracker.currentTabId(), 20)
+})
+
+test('session focus order survives background restart behind the minimized agents window', async () => {
+  const state = {}
+  const open = [win(1), win(2), win(3), win(4, { state: 'minimized', agentsWindow: true, focused: true })]
+  const api = mock(open, state)
+  const tracker = createFocusTracker(api)
+  await tracker.ready
+  for (const id of [1, 3, 2, 4]) api.windows.onFocusChanged.fire(id)
+  assert.equal(await tracker.currentTabId(), 20)
+  const restart = createFocusTracker(mock(open, state))
+  assert.equal(await restart.currentTabId(), 20)
+  open.splice(1, 1)
+  assert.equal(await restart.currentTabId(), 30)
+  open.splice(0, 2)
+  assert.equal(await restart.currentTabId(), 40)
+  open.pop()
+  assert.equal(await restart.currentTabId(), null)
+})
+
+test('absolute addresses and Firefox network and blocked page details', () => {
+  assert.throws(() => parseAddress('example.org'), { code: 'INVALID_REQUEST' })
+  assert.equal(parseAddress('https://example.org').href, 'https://example.org/')
+  assert.equal(errorPage('https://example.org/'), null)
+  for (const page of ['neterror', 'blocked']) {
+    assert.deepEqual(errorPage(`about:${page}?u=https%3A%2F%2Fexample.org%2F&e=blocked&d=No+access`), {
+      failed: 'https://example.org/',
+      error: 'blocked: No access',
+    })
+  }
+})
+
+test('agents window creation is serialized even when navigation finishes before create resolves', async () => {
+  const open = [win(1), win(2, { focused: true })]
+  const api = mock(open)
+  let next = 20
+  const create = async ({ url, active, windowId }) => {
+    const tab = { url, active, windowId, id: ++next, status: 'complete' }
+    open.find((w) => w.id === windowId).tabs.push(tab)
+    const event = { tabId: tab.id, frameId: 0, url, documentId: 'doc' }
+    api.webNavigation.onCommitted.fire(event)
+    api.webNavigation.onCompleted.fire(event)
+    return tab
+  }
+  api.tabs.create = create
+  api.windows.create = async ({ url, type, state }) => {
+    await tick()
+    const fresh = win(open.length + 1, { type, state, tabs: [] })
+    open.push(fresh)
+    api.windows.onFocusChanged.fire(fresh.id)
+    await create({ url, active: true, windowId: fresh.id })
+    return fresh
+  }
+  const commands = createTabCommands(api)
+  const params = { url: 'https://example.org/', agentsWindow: true }
+  const results = await Promise.all([commands.open_tab(params), commands.open_tab(params)])
+  assert.equal(open.length, 3)
+  open[1].focused = false
+  open[2].focused = true
+  assert.equal(await createFocusTracker(mock(open)).currentTabId(), 20)
+  assert.equal(open[2].agentsWindow, true)
+  assert.equal(open[2].state, 'minimized')
+  assert.equal(open[2].tabs.length, 2)
+  for (const result of results) {
+    assert.equal(result.windowId, 3)
+    assert.equal(result.loaded, true)
+    assert.match(result.user, /on tab 20 now/)
+  }
+  await assert.rejects(commands.open_tab({ ...params, windowId: 3 }), /agentsWindow and windowId/)
+  const text = await commands.list_tabs({ query: 'EXAMPLE', windowId: 3, limit: 1 })
+  assert.match(text, /agents' window is w3, minimized/)
+  assert.match(text, /2 of 2 tabs match/)
+  assert.equal(text.match(/^\d+ w3 /gm).length, 1)
+})
+
+test('closing a navigating tab rejects and removes temporary listeners', async () => {
+  const api = mock([win(1)])
+  const tab = await api.tabs.get(10)
+  tab.url = 'https://example.org/'
+  api.tabs.update = async () => tab
+  const commands = createTabCommands(api)
+  const task = commands.navigate({ tabId: 10, url: 'https://example.org/new' })
+  await tick()
+  assert.equal(api.webNavigation.onCompleted.count(), 1)
+  api.tabs.onRemoved.fire(10)
+  await assert.rejects(task, /closed while it loaded/)
+  assert.equal(api.webNavigation.onCompleted.count(), 0)
+  assert.equal(api.tabs.onRemoved.count(), 1)
+})
+
+test('background requires ready, expires queued work and drops the old generation on re-enable', async (t) => {
+  const api = mock([win(1)])
+  const states = []
+  const ports = []
+  const closed = []
+  api.tabs.remove = async (id) => {
+    closed.push(id)
+  }
+  const tab = await api.tabs.get(10)
+  tab.url = 'https://example.org/'
+  api.tabs.update = async () => tab
+  api.action = {
+    onClicked: event(),
+    setTitle() {},
+    setIcon() {},
+    setBadgeText() {},
+    setBadgeBackgroundColor() {},
+  }
+  Object.assign(api.storage, {
+    local: {
+      get: async (defaults) => defaults,
+      set: async ({ enabled }) => states.push(enabled),
+    },
+  })
+  api.runtime = {
+    getManifest: () => ({ version: '1.0.0' }),
+    onStartup: event(),
+    connectNative(name) {
+      assert.equal(name, 'agent_bridge')
+      const port = {
+        onMessage: event(),
+        onDisconnect: event(),
+        messages: [],
+        postMessage(msg) {
+          this.messages.push(msg)
+        },
+        disconnect() {
+          this.closed = true
+        },
+      }
+      ports.push(port)
+      return port
+    },
+  }
+  globalThis.browser = api
+  t.after(() => {
+    delete globalThis.browser
+  })
+  await import('../../extension/background.js')
+  await tick()
+  const [first] = ports
+  const send = first.onMessage.fire
+  const close = { method: 'close_tab', params: { tabId: 10 } }
+  const ready = { type: 'ready', protocol: 1, version: '1.0.0' }
+  assert.deepEqual(first.messages, [{ type: 'hello', protocol: 1, version: '1.0.0' }])
+  send({ id: 1, ...close })
+  await tick()
+  assert.deepEqual(closed, [])
+  send(ready)
+  send({ id: 2, ...close, deadline: Date.now() - 1 })
+  await tick()
+  assert.equal(first.messages.at(-1).error.code, 'EXPIRED')
+  send({ id: 3, method: 'navigate', params: { tabId: 10, url: tab.url } })
+  send({ id: 4, ...close })
+  await tick()
+  assert.equal(api.webNavigation.onCompleted.count(), 1)
+  api.action.onClicked.fire()
+  await tick()
+  assert.ok(first.closed)
+  api.action.onClicked.fire()
+  await tick()
+  const second = ports[1]
+  second.onMessage.fire(ready)
+  assert.deepEqual(states, [false, true])
+  const top = { tabId: 10, frameId: 0, documentId: 'final', url: tab.url }
+  api.webNavigation.onCommitted.fire(top)
+  api.webNavigation.onCompleted.fire(top)
+  await tick()
+  assert.deepEqual(closed, [])
+  assert.equal(first.messages.length, 2)
+  second.onMessage.fire({ id: 5, ...close })
+  await tick()
+  assert.deepEqual(closed, [10])
+  assert.equal(second.messages.at(-1).id, 5)
+})

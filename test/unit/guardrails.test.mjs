@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -194,7 +196,7 @@ with zipfile.ZipFile(sys.argv[1]) as xpi:
     assert xpi.testzip() is None
     print(*xpi.namelist(), sep="\\n")
 `, archive]).trim().split('\n')
-  for (const file of ['manifest.json', 'background.js', 'protocol.js', 'icons/on.svg', 'icons/off.svg']) {
+  for (const file of ['manifest.json', 'background.js', 'protocol.js', 'tabs.js', 'icons/on.svg', 'icons/off.svg']) {
     assert.ok(entries.includes(file), file)
   }
   assert.doesNotMatch(entries.join(' '), /old\.js|\.local|\.DS_Store|\.env|\.swp|~$|\.orig|\.git|node_modules|__pycache__|test/)
@@ -244,4 +246,33 @@ test('install and uninstall use only a temporary HOME and checkout', t => {
   assert.deepEqual(reg.allowed_extensions, ['agent-bridge@local'])
   run('sh', [install, '--uninstall'], null, { env })
   assert.ok(!existsSync(file))
+})
+
+test('missing explicit hygiene terms are an error for either configuration', t => {
+  const root = fixture(t)
+  const missing = join(root, 'missing')
+  const error = /Hygiene terms file does not exist: .*missing/
+  check('hygiene', root, error, ['--terms', missing])
+  check('hygiene', root, error, [], { env: { ...process.env, AGENT_BRIDGE_HYGIENE_TERMS: missing } })
+})
+
+test('doctor distinguishes a listener with and without matching registration', async t => {
+  const root = fixture(t, { 'host/host.mjs': '', 'mcp/server.mjs': '' })
+  for (const file of ['doctor.sh', 'install.sh']) cpSync(join(repo, 'scripts', file), join(root, 'scripts', file))
+  const env = { ...process.env, HOME: root, XDG_RUNTIME_DIR: root, AGENT_BRIDGE_SOCKET: '', ZEN_BIN: process.execPath }
+  const server = createServer().listen(join(root, 'agent-bridge.sock'))
+  await once(server, 'listening')
+  try {
+    const doctor = () => {
+      const result = spawnSync('sh', [join(root, 'scripts/doctor.sh')], { encoding: 'utf8', env })
+      assert.ifError(result.error)
+      assert.ok(result.status === 0 || result.status === 1, result.stderr + result.stdout)
+      return result.stdout
+    }
+    assert.match(doctor(), /WARN {2}Bridge socket listening, but native host is not registered to this checkout/)
+    run('sh', [join(root, 'scripts/install.sh')], null, { env })
+    assert.match(doctor(), /OK {4}Bridge socket listening \(registered to this checkout\)/)
+  } finally {
+    server.close()
+  }
 })
