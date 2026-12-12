@@ -263,7 +263,12 @@ test('doctor distinguishes a listener with and without matching registration', a
   const server = createServer().listen(join(root, 'agent-bridge.sock'))
   await once(server, 'listening')
   try {
-    const doctor = () => run('sh', [join(root, 'scripts/doctor.sh')], null, { env })
+    const doctor = () => {
+      const result = spawnSync('sh', [join(root, 'scripts/doctor.sh')], { encoding: 'utf8', env })
+      assert.ifError(result.error)
+      assert.ok(result.status === 0 || result.status === 1, result.stderr + result.stdout)
+      return result.stdout
+    }
     assert.match(doctor(), /WARN {2}Bridge socket listening, but native host is not registered to this checkout/)
     run('sh', [join(root, 'scripts/install.sh')], null, { env })
     assert.match(doctor(), /OK {4}Bridge socket listening \(registered to this checkout\)/)
