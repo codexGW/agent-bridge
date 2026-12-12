@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Framework form</title>
+<style>body{font:14px sans-serif;margin:20px} label{display:block;margin:6px 0}</style>
+</head>
+<body>
+<form id="fw" aria-label="Signup">
+  <h1>Sign up</h1>
+  <label>Your name <input id="name"></label>
+  <label>Bio <textarea id="bio"></textarea></label>
+  <label>Shout <input id="shout"></label>
+  <label>Plan <select id="plan"><option value="free">Free</option><option value="pro">Pro</option><option value="team">Team</option></select></label>
+  <label><input id="terms" type="checkbox"> Accept terms</label>
+  <button id="create">Create account</button>
+</form>
+<script>
+  // A stand-in for a framework that controls its fields, as the popular ones
+  // do: it keeps each value in its own state, and tracks the value it last
+  // put in each field through the field's own value property. An input
+  // event counts as a change only when the field's value differs from that;
+  // the framework then takes it into its state and renders the state back
+  // into the field. A value set through the field's own property moves the
+  // tracker too, so the framework misses that change and puts its old
+  // state back.
+  window.state = { name: "", bio: "hello", shout: "", plan: "free", terms: false };
+  function control(id, key, prop, map = (v) => v) {
+    const el = document.getElementById(id);
+    const proto = el.localName === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const native = Object.getOwnPropertyDescriptor(proto, prop);
+    let tracked;
+    Object.defineProperty(el, prop, { configurable: true, get() { return native.get.call(this); }, set(v) { tracked = String(v); native.set.call(this, v); } });
+    const render = () => (el[prop] = state[key]);
+    el.addEventListener(prop === "checked" ? "click" : "input", () => {
+      const now = String(native.get.call(el));
+      if (now === tracked) return;
+      tracked = now;
+      state[key] = map(prop === "checked" ? el.checked : now);
+      render();
+    });
+    render();
+  }
+  control("name", "name", "value");
+  control("bio", "bio", "value");
+  control("shout", "shout", "value", (v) => v.toUpperCase());
+  control("terms", "terms", "checked");
+  const plan = document.getElementById("plan");
+  plan.value = state.plan;
+  plan.addEventListener("change", () => (state.plan = plan.value));
+  // Its own submission: the state, sent with fetch.
+  document.getElementById("fw").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await fetch("/receipt?form=framework", { method: "POST", body: new URLSearchParams(state) });
+    document.body.append(Object.assign(document.createElement("p"), { id: "sent", textContent: "Sent" }));
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Uploads</title></head>
+<body>
+<h1>Uploads</h1>
+<!-- The form sends its files to the fixture server, with each file's
+     modification time as the page saw it (the browser doesn't send that). -->
+<form id="up" method="post" action="/receipt?form=upload" enctype="multipart/form-data">
+  <label>Single <input id="single" name="single" type="file"></label>
+  <label>Several <input id="several" name="several" type="file" multiple></label>
+  <div id="byLabel">
+    <input id="hidden1" name="byLabel" type="file" style="display:none">
+    <label for="hidden1" id="pickLabel" style="border:1px solid; padding:4px">Choose a photo</label>
+  </div>
+  <div id="byButton">
+    <input id="hidden2" name="byButton" type="file" style="display:none">
+    <button id="pickButton" type="button" onclick="window.events.push(['click', 'pickButton']); document.getElementById('hidden2').click()">Attach file</button>
+  </div>
+  <div id="twoInputs">
+    <input id="hidden3" type="file" style="display:none">
+    <input id="hidden4" type="file" style="display:none">
+    <button id="ambiguous" type="button">Add attachment</button>
+  </div>
+  <label>Disabled <input id="off" type="file" disabled></label>
+  <label>Name <input id="name" name="name"></label>
+  <input id="times" name="times" type="hidden" value="{}">
+  <button id="send">Send files</button>
+</form>
+<script>
+  window.events = [];
+  const times = {};
+  for (const el of document.querySelectorAll("input[type=file]")) {
+    el.addEventListener("input", () => window.events.push(["input", el.id]));
+    el.addEventListener("change", () => {
+      window.events.push(["change", el.id]);
+      for (const f of el.files) times[f.name] = f.lastModified;
+      document.getElementById("times").value = JSON.stringify(times);
+    });
+  }
+</script>
+</body>
+</html>

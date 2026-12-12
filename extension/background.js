@@ -1,5 +1,8 @@
 import { ERRORS, PROTOCOL_VERSION as protocol } from './protocol.js'
 import { dialogs } from './dialogs.js'
+import { createActions } from './actions.js'
+import { startCapture, stopCapture, networkRequests } from './network.js'
+import { browserApi } from './api.js'
 import { createPages } from './pages.js'
 import { createTabCommands } from './tabs.js'
 
@@ -10,6 +13,11 @@ const tabs = createTabCommands(browser, {
 const { list_tabs, open_tab, navigate, close_tab } = tabs
 const commands = { list_tabs, open_tab, navigate, close_tab }
 const pages = createPages(browser, dialogs)
+const { commands: actions, where } = createActions(browser, pages, tabs)
+const independent = {
+  network_requests: (params) => networkRequests(params, tabs),
+  browser_api: (params) => browserApi(params),
+}
 const reads = { snapshot: pages.snapshot, screenshot: pages.screenshot }
 const { local } = browser.storage
 const queues = new Map()
@@ -42,6 +50,33 @@ function inQueue(tabId, run) {
 }
 
 const failure = (code, message) => Object.assign(Error(message), { code })
+// An ask belongs to the native port that started it. Its id space is
+// independent of relayed commands, even when both messages are in flight.
+function askHost(source, op, args, deadline) {
+  if (source !== connection || !source.ready)
+    return Promise.reject(failure(ERRORS.DISCONNECTED, 'The native host stopped'))
+  const id = ++source.nextAsk
+  const ms = Number.isFinite(deadline) ? Math.min(10_000, deadline - Date.now()) : 10_000
+  return new Promise((resolve, reject) => {
+    const finish = (error, result) => {
+      clearTimeout(timer)
+      source.pending.delete(id)
+      if (error) reject(error)
+      else resolve(result)
+    }
+    const timer = setTimeout(
+      () => finish(failure(ERRORS.TIMEOUT, `The native host did not answer ${op} within ${ms} ms`)),
+      ms,
+    )
+    source.pending.set(id, finish)
+    try {
+      source.port.postMessage({ type: 'ask', id, op, ...args })
+    } catch (error) {
+      finish(error)
+    }
+  })
+}
+
 async function handle(source, { id, method, params, deadline }) {
   const wanted = () => {
     if (!enabled || source !== connection || !source.ready) {
@@ -54,8 +89,24 @@ async function handle(source, { id, method, params, deadline }) {
       throw failure(ERRORS.EXPIRED, `${method} expired before its turn. Nothing was done.`)
   }
   const reading = Object.hasOwn(reads, method)
+  const acting = Object.hasOwn(actions, method)
+  const direct = Object.hasOwn(independent, method)
   const run = async () => {
     wanted()
+    if (direct) return independent[method](params)
+    if (acting) {
+      return dialogs.acting(
+        params.tabId,
+        () => {
+          wanted()
+          return actions[method](params, {
+            deadline,
+            askHost: (op, args) => askHost(source, op, args, deadline),
+          })
+        },
+        { where },
+      )
+    }
     if (reading) {
       const maybe = await dialogs.beforeRead(params.tabId)
       wanted()
@@ -68,7 +119,8 @@ async function handle(source, { id, method, params, deadline }) {
   let reply
   try {
     if (reading) params.tabId = await pages.tabFor(params, tabs.currentTabId)
-    const result = await (Number.isInteger(params.tabId) ? inQueue(params.tabId, run) : run())
+    if (acting) params.tabId = await pages.tabFor(params, null)
+    const result = await (!direct && Number.isInteger(params.tabId) ? inQueue(params.tabId, run) : run())
     reply = { id, result }
   } catch (e) {
     reply = { id, error: { code: e.code ?? ERRORS.INTERNAL_ERROR, message: String(e.message ?? e) } }
@@ -82,6 +134,7 @@ function disconnect() {
   connection = null
   if (old) {
     clearTimeout(old.timer)
+    for (const finish of old.pending.values()) finish(failure(ERRORS.DISCONNECTED, 'The native host stopped'))
     old.port.disconnect()
   }
 }
@@ -100,7 +153,7 @@ function connect() {
   if (!enabled || connection) return
   try {
     const port = browser.runtime.connectNative('agent_bridge')
-    const source = (connection = { port, ready: false })
+    const source = (connection = { port, ready: false, pending: new Map(), nextAsk: 0 })
     source.timer = setTimeout(
       () => failed(`No ready message for protocol ${protocol}. Reinstall the native host and restart Zen.`),
       5000,
@@ -110,6 +163,11 @@ function connect() {
     })
     port.onMessage.addListener((msg) => {
       if (source !== connection) return
+      if (msg?.type === 'answer') {
+        const error = msg.error
+        source.pending.get(msg.id)?.(error && failure(error.code, error.message), msg.result)
+        return
+      }
       if (msg?.type === 'fatal') return failed(msg.message)
       if (msg?.type === 'ready') {
         if (msg.protocol !== protocol) {
@@ -136,6 +194,7 @@ browser.runtime.onStartup.addListener(() => {})
 const ready = local.get({ enabled: true }).then((state) => {
   enabled = state.enabled !== false
   showState()
+  if (enabled) startCapture()
   connect()
 })
 
@@ -144,8 +203,13 @@ browser.action.onClicked.addListener(async () => {
   enabled = !enabled
   problem = null
   backoff = 1000
-  if (enabled) connect()
-  else disconnect()
+  if (enabled) {
+    startCapture()
+    connect()
+  } else {
+    stopCapture()
+    disconnect()
+  }
   showState()
   await local.set({ enabled })
 })

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Many requests</title></head>
+<body>
+<h1>Many requests</h1>
+<script>
+  // ?n=N requests, one after another; the title says when they're done.
+  addEventListener("load", async () => {
+    const n = Number(new URLSearchParams(location.search).get("n"));
+    for (let i = 0; i < n; i++) await fetch("/nothing?i=" + i);
+    document.title = "Many done";
+  });
+</script>
+</body>
+</html>

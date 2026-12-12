@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Service worker</title></head>
+<body>
+<h1>Service worker</h1>
+<script>
+  // Registers /sw.js, which fetches as it activates; the title says when it's active.
+  navigator.serviceWorker.register("/sw.js").then(async () => {
+    await navigator.serviceWorker.ready;
+    document.title = "Worker active";
+  }, (e) => (document.title = "Worker failed: " + e.message));
+</script>
+</body>
+</html>

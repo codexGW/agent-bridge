@@ -16,7 +16,13 @@ function event() {
 }
 
 function win(id, extra = {}) {
-  return { id, type: 'normal', state: 'normal', tabs: [{ id: id * 10, windowId: id, active: true }], ...extra }
+  return {
+    id,
+    type: 'normal',
+    state: 'normal',
+    tabs: [{ id: id * 10, windowId: id, active: true }],
+    ...extra,
+  }
 }
 
 function mock(open, state = {}) {
@@ -173,6 +179,17 @@ test('background requires ready, expires queued work and drops the old generatio
   const states = []
   const ports = []
   const closed = []
+  api.tabs.onUpdated = event()
+  api.webRequest = Object.fromEntries(
+    [
+      'onBeforeRequest',
+      'onSendHeaders',
+      'onResponseStarted',
+      'onBeforeRedirect',
+      'onCompleted',
+      'onErrorOccurred',
+    ].map((key) => [key, event()]),
+  )
   api.tabs.remove = async (id) => {
     closed.push(id)
   }
@@ -238,8 +255,10 @@ test('background requires ready, expires queued work and drops the old generatio
   api.action.onClicked.fire()
   await tick()
   assert.ok(first.closed)
+  assert.equal(api.webRequest.onBeforeRequest.count(), 0)
   api.action.onClicked.fire()
   await tick()
+  assert.equal(api.webRequest.onBeforeRequest.count(), 1)
   const second = ports[1]
   second.onMessage.fire(ready)
   assert.deepEqual(states, [false, true])
@@ -259,7 +278,14 @@ test('background requires ready, expires queued work and drops the old generatio
       return [{ result: { receiverId: 'receiver' } }]
     },
   }
-  api.tabs.sendMessage = async () => ({ value: { records: [{ role: 'RootWebArea', d: 0 }] } })
+  api.tabs.sendMessage = async () => ({
+    value: {
+      records: [
+        { role: 'RootWebArea', d: 0 },
+        { role: 'button', d: 1, id: 5, name: 'Upload' },
+      ],
+    },
+  })
   second.onMessage.fire({ id: 6, method: 'navigate', params: { tabId: 10, url: tab.url } })
   second.onMessage.fire({ id: 7, method: 'snapshot', params: {} })
   await tick()
@@ -268,8 +294,76 @@ test('background requires ready, expires queued work and drops the old generatio
   api.webNavigation.onCompleted.fire(top)
   await tick()
   assert.equal(injections, 1)
-  assert.deepEqual(second.messages.slice(-2).map((msg) => msg.id), [6, 7])
+  assert.deepEqual(
+    second.messages.slice(-2).map((msg) => msg.id),
+    [6, 7],
+  )
   assert.match(second.messages.at(-1).result, /Dialogs can't be read just now .*\n\n- RootWebArea/)
+  // Hold a file read open. Another action on this ref must wait, but
+  // request history and API queries can answer immediately.
+  const ref = /\[ref=(e\d+)\]/.exec(second.messages.at(-1).result)[1]
+  const steps = []
+  api.tabs.sendMessage = async (tabId, { op, args }, target) => {
+    assert.equal(tabId, 10)
+    assert.deepEqual(target, { frameId: 0, documentId: 'final' })
+    if (op === 'preflight') return { value: { inputId: 5 } }
+    if (op === 'step') steps.push(args)
+    if (op === 'fileState') return { value: { file: true, files: [{ name: 'sample.txt', size: 1 }] } }
+    return { value: {} }
+  }
+  // The extension runs in Firefox, which provides this typed array method.
+  if (!Uint8Array.fromBase64) {
+    Uint8Array.fromBase64 = (data) => new Uint8Array(Buffer.from(data, 'base64'))
+    t.after(() => {
+      delete Uint8Array.fromBase64
+    })
+  }
+  const sendCommand = (id, method, params) => second.onMessage.fire({ id, method, params })
+  const upload = { ref, paths: ['/tmp/sample.txt'] }
+  sendCommand(8, 'upload_file', upload)
+  await tick()
+  const ask = second.messages.at(-1)
+  assert.deepEqual(ask, { type: 'ask', id: 1, op: 'readFile', path: upload.paths[0], offset: 0 })
+  sendCommand(9, 'evaluate', { ref, expression: '1' })
+  sendCommand(10, 'network_requests', { tabId: 10 })
+  sendCommand(11, 'browser_api', { method: 'runtime.getManifest' })
+  await tick()
+  assert.ok(!second.messages.some((x) => x.id === 9))
+  assert.match(second.messages.find((x) => x.id === 10).result, /Tab 10:/)
+  assert.equal(JSON.parse(second.messages.find((x) => x.id === 11).result).version, '1.0.0')
+  const file = { name: 'sample.txt', type: 'text/plain', size: 1, mtimeMs: 0, data: 'YQ==', eof: true }
+  second.onMessage.fire({ type: 'answer', id: ask.id, result: file })
+  await tick()
+  assert.deepEqual(
+    steps.map((x) => x.name),
+    ['setFiles', 'input', 'change'],
+  )
+  assert.equal(steps[0].files[0].bytes[0], 97)
+  assert.equal(steps[0].files[0].lastModified, 0)
+  const [uploaded, evaluated] = second.messages.slice(-2)
+  assert.equal(uploaded.id, 8)
+  assert.equal(uploaded.result.verified, true)
+  assert.match(uploaded.result.dialogCheck, /not connected/)
+  assert.equal(evaluated.id, 9)
+  assert.equal(evaluated.error.code, 'NO_PERMISSION')
+
+  sendCommand(12, 'upload_file', upload)
+  await tick()
+  second.onMessage.fire({
+    type: 'answer',
+    id: second.messages.at(-1).id,
+    result: { ...file, size: 2, eof: false },
+  })
+  await tick()
+  assert.equal(second.messages.at(-1).offset, 1)
+  second.onMessage.fire({
+    type: 'answer',
+    id: second.messages.at(-1).id,
+    result: { ...file, size: 2, mtimeMs: 1 },
+  })
+  await tick()
+  assert.match(second.messages.at(-1).error.message, /changed while it was read; nothing was uploaded/)
+  assert.equal(steps.length, 3)
   second.onMessage.fire({ id: 5, ...close })
   await tick()
   assert.deepEqual(closed, [10])

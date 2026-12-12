@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Order form</title>
+<style>body{font:14px sans-serif;margin:20px} label{display:block;margin:6px 0} #cover{position:fixed;right:10px;bottom:10px;width:160px;height:60px;background:#fc0} #covered{position:fixed;right:30px;bottom:30px}</style>
+</head>
+<body>
+<h1>Order form</h1>
+<form id="f" method="post" action="/receipt?form=order" enctype="multipart/form-data">
+  <label>Full name <input id="name" name="name"></label>
+  <label>Email <input id="email" name="email" type="email"></label>
+  <label>Password <input id="pw" name="pw" type="password"></label>
+  <label>Quantity <input id="qty" name="qty" type="number" min="1" max="10"></label>
+  <label>Notes <textarea id="notes" name="notes">abc</textarea></label>
+  <label>Short <input id="short" name="short" maxlength="3"></label>
+  <label>Date <input id="date" name="date" type="date"></label>
+  <label>Time <input id="time" name="time" type="time"></label>
+  <label>Color <input id="color" name="color" type="color" value="#000000"></label>
+  <label>Volume <input id="range" name="range" type="range" min="0" max="10" step="1" value="5"></label>
+  <label>Shout <input id="shout" name="shout"></label>
+  <label>Fruit
+    <select id="fruit" name="fruit">
+      <option value="">Choose…</option>
+      <option value="a">Apple</option>
+      <option value="b">Banana</option>
+      <option value="c" disabled>Cherry</option>
+      <option value="e1">Elder berry</option>
+      <option value="e2">elder  BERRY</option>
+    </select>
+  </label>
+  <label>Toppings
+    <select id="tops" name="tops" multiple size="3">
+      <option value="x">Cheese</option><option value="y">Ham</option><option value="z">Olives</option>
+    </select>
+  </label>
+  <label><input id="agree" name="agree" type="checkbox"> I agree</label>
+  <fieldset><legend>Size</legend>
+    <label><input type="radio" name="size" value="s" id="rs"> Small</label>
+    <label><input type="radio" name="size" value="l" id="rl" checked> Large</label>
+  </fieldset>
+  <div id="ariaBox" role="checkbox" aria-checked="false" tabindex="0" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked')==='true'?'false':'true'); this.nextElementSibling.value = this.getAttribute('aria-checked')">Gift wrap</div><input type="hidden" name="gift" value="false">
+  <div id="ariaRadio" role="radio" aria-checked="false" tabindex="0" onclick="this.setAttribute('aria-checked', 'true')">Express delivery</div>
+  <fieldset disabled><legend>Locked</legend><input id="locked" aria-label="Locked field"></fieldset>
+  <input id="ro" aria-label="Read only" readonly value="fixed">
+  <label>Receipt file <input id="file" name="receipt" type="file"></label>
+  <div contenteditable="true" id="ce" aria-label="Editable note">edit me</div>
+  <div contenteditable="true" id="rich" aria-label="Rich editor" style="min-height:1.5em;border:1px solid #888"></div>
+  <input id="cancelBI" aria-label="Cancels beforeinput">
+  <button id="submit" type="submit">Place order</button>
+</form>
+<!-- Enter in other forms: one with a single field and no button, one whose
+     submit handler cancels, a field in no form, a field that cancels Enter. -->
+<form id="search" action="/receipt" method="get"><input name="q" aria-label="Search"></form>
+<form id="cancelling" action="/receipt" method="get"><input name="c" aria-label="Cancelled search"><button>Go</button></form>
+<input id="loose" aria-label="No form field">
+<form id="keyless" action="/receipt" method="get"><input name="k" aria-label="Enter refused"><button>Send</button></form>
+<form id="checked" action="/receipt" method="get"><input name="v" aria-label="Digits only" required pattern="[0-9]+"><button>Check</button></form>
+<!-- How Enter picks a form's default button: a disabled image button before
+     an ordinary one; two fields and only an image button; a button tied to
+     the form from outside it. Colour and range inputs, whose Enter submits
+     nothing. A key handler that submits the form itself and cancels the key. -->
+<form id="imgFirst" action="/receipt" method="get"><input type="image" name="img" alt="Image first" disabled><input name="i1" aria-label="Behind a disabled image"><button name="b">Plain</button></form>
+<form id="imgOnly" action="/receipt" method="get"><input name="i2" aria-label="Two fields one"><input name="i3" aria-label="Two fields two"><input type="image" name="go" alt="Go image"></form>
+<form id="outside" action="/receipt" method="get"><input name="o" aria-label="Button outside"></form><button form="outside" name="ob" value="yes">Outside</button>
+<form id="colours" action="/receipt" method="get"><input type="color" name="col" aria-label="Colour in form" value="#000000"><input type="range" name="rng" aria-label="Range in form"><button>Send colours</button></form>
+<form id="selfSubmit" action="/receipt" method="get"><input name="s" aria-label="Submits itself"><button>Self</button></form>
+<!-- A key handler that moves the field to another form, and a form inside a
+     shadow root whose submit handler cancels. -->
+<form id="formF" action="/receipt" method="get"><input name="mv" aria-label="Moves to another form"><button name="which" value="F">F</button></form>
+<form id="formG" action="/receipt" method="get"><button name="which" value="G">G</button></form>
+<div id="shadowForm"></div>
+<button id="covered">Covered button</button><div id="cover">banner</div>
+<script>
+  window.ev = { input: 0, change: 0, beforeinput: 0, click: 0, submit: 0, focus: 0, log: [], keys: [] };
+  for (const el of document.querySelectorAll("input,textarea,select,button,[role=checkbox],[contenteditable]")) {
+    for (const t of ["input", "change", "beforeinput", "click", "focus"]) el.addEventListener(t, (e) => { ev[t]++; ev.log.push(t + ":" + (el.id || el.name) + ":" + e.isTrusted); });
+    for (const t of ["keydown", "keypress", "keyup"]) el.addEventListener(t, (e) => ev.keys.push(`${t}:${el.id || el.name}:${e.key}:${e.keyCode}`));
+  }
+  document.getElementById("cancelBI").addEventListener("beforeinput", (e) => e.preventDefault());
+  // A field that rewrites what is typed into it.
+  const shout = document.getElementById("shout");
+  shout.addEventListener("input", () => (shout.value = shout.value.toUpperCase()));
+  document.getElementById("f").addEventListener("submit", () => ev.submit++);
+  document.getElementById("cancelling").addEventListener("submit", (e) => { e.preventDefault(); ev.cancelled = (ev.cancelled || 0) + 1; });
+  document.querySelector("[name=k]").addEventListener("keydown", (e) => e.key === "Enter" && e.preventDefault());
+  document.querySelector("[name=s]").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.form.requestSubmit(); } });
+  document.querySelector("[name=mv]").addEventListener("keydown", (e) => e.key === "Enter" && e.target.setAttribute("form", "formG"));
+  const shadowRoot = document.getElementById("shadowForm").attachShadow({ mode: "open" });
+  shadowRoot.innerHTML = '<form action="/receipt" method="get"><input name="sh" aria-label="Shadow field"><button>Shadow go</button></form>';
+  shadowRoot.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); ev.shadowCancelled = (ev.shadowCancelled || 0) + 1; });
+  // An editor that, like many rich-text editors, keeps its own model and
+  // handles typing itself from beforeinput.
+  window.richModel = "";
+  const rich = document.getElementById("rich");
+  rich.addEventListener("beforeinput", (e) => {
+    if (e.inputType === "insertText") window.richModel += e.data;
+    else if (e.inputType.startsWith("delete")) window.richModel = "";
+    else return;
+    e.preventDefault();
+    rich.textContent = window.richModel;
+  });
+</script>
+</body>
+</html>

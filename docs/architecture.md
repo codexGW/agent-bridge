@@ -1,7 +1,7 @@
 # Architecture
 
-Milestone 2 connects the MCP server, relay, tab commands and page readers. The desktop
-helper shown below is reserved for a later milestone.
+Milestone 3 connects 14 MCP tools through the local host. The desktop
+connection shown below is planned for Milestone 4.
 
 ```text
 Agent ↔ mcp/server.mjs ↔ host/host.mjs ↔ extension/background.js
@@ -36,12 +36,12 @@ The numbers describe dependency order. `background.js` is the entry point.
 calls, and skips ESM graph parsing for classic scripts under
 `extension/receiver/`. ESLint also forbids dynamic `import()` in runtime code.
 Extension modules cannot import Node, host or MCP code. The shared protocol
-imports nothing and uses no environment globals. Layers 4 and 5
-and the desktop module in layer 1 are planned.
+imports nothing and uses no environment globals. Layers 0 through 6 are active
+except for `desktop.js` in layer 1.
 
 ## Page reads
 
-Layer 6 resolves a read's tab before entering its queue. Layer 3 checks the
+Layer 6 resolves a read or action's tab before entering its queue. Layer 3 checks the
 ref's tab against any explicit id. Layer 2 supplies the current tab, reports
 where the user is and tracks the background reload of a discarded tab.
 
@@ -52,16 +52,18 @@ has a five-second deadline. A timeout reports the last probe result or
 uncertainty if the probe has stalled. Tab navigation and closure share this
 hook.
 
-Layer 3 lists frames and injects two ordered classic scripts into each exact
+Layer 3 lists frames and injects four ordered classic scripts into each exact
 document id in the isolated world. Subsequent reads address that frame and
 document. No page resource or module loader is needed.
 
 1. `receiver/outline.js` installs a frozen, non-enumerable namespace for
    DOM and ARIA traversal, shadow roots, slots, viewport and box geometry.
-2. `receiver/entry.js` owns the receiver id and up to 10,000 weak element
-   references. It dispatches snapshot, viewport and rectangle requests from
-   the background. Future action and watch scripts can register operations
-   through factories injected between the two scripts.
+2. `receiver/actions.js` supplies preflight checks, action steps and state reads.
+3. `receiver/watch.js` observes mutations in the document and shadow roots
+   during an action. A bounded walk can leave the outcome unknown.
+4. `receiver/entry.js` owns the receiver id and up to 10,000 weak element
+   references. It binds both operation factories to the same registry and
+   dispatches messages from the background.
 
 Layer 0 associates each public ref with the tab, frame, document, receiver
 and local id. It reserves blocks of 4,096 numbers in local extension storage
@@ -77,6 +79,27 @@ before trimming whole lines for display. Screenshots map element boxes through
 clipping ancestors and scaled frames, then compensate for tab zoom. Both
 reads recheck document ids before returning. MCP emits an image block followed
 by a text note for captures.
+
+## Actions and browser data
+
+Layer 1 checks dialogs before and after actions. A definite or possible
+match prevents dispatch. An interruption returns the dialog and progress
+so far. Unavailable inspection produces a `dialogCheck` note.
+
+Layer 4 rechecks the current document and receiver before sending steps.
+Clicks and Enter submissions watch browser events and DOM changes for
+about 500 ms. A double click checks for navigation or new tabs after 50 ms.
+Uploads use `ask` and `answer` messages on the originating port. Each read
+returns up to 512 KiB in base64 with file metadata. A disconnect, timeout
+or changed file stops the transfer. Evaluation uses `userScripts.execute`
+in the target document's MAIN world with a 30-second wait.
+
+Layer 5 bypasses the page queues and dialog checks. While enabled, passive
+`webRequest` listeners retain up to 500 rows and about 4 MiB per tab, keeping
+the newest row whole. A session marker reveals capture loss on background
+restart. Closing or discarding a tab drops its history. Switching off clears
+all rows. Browser API calls resolve paths under `browser` or `navigator`,
+preserve the method receiver and describe non-JSON values with `$type`.
 
 ## Key decisions
 

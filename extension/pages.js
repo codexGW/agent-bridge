@@ -3,7 +3,7 @@
 // How a page is read:
 // 1. Firefox lists the tab's frames (webNavigation.getAllFrames): each
 //    document's frame id, parent, document id and address.
-// 2. The first time a document is read, outline.js and entry.js are injected
+// 2. The first time a document is read, the four receiver scripts are injected
 //    into exactly that document (by its document id), in the add-on's
 //    isolated world. Later reads ask that receiver over tabs.sendMessage,
 //    addressed to the same frame and document.
@@ -14,8 +14,13 @@ import { createRefs } from './refs.js'
 import { dialogs as defaultDialogs } from './dialogs.js'
 import { ERRORS } from './protocol.js'
 
-const RECEIVER_FILES = ['receiver/outline.js', 'receiver/entry.js']
-const PAGE_MS = 5_000 // the longest a page may take to answer
+const RECEIVER_FILES = [
+  'receiver/outline.js',
+  'receiver/actions.js',
+  'receiver/watch.js',
+  'receiver/entry.js',
+]
+export const PAGE_MS = 5_000 // the longest a page may take to answer
 // A snapshot's budgets: documents, nodes, the walker's time (all of it well
 // under the time a page has to answer), outline size and work for names and
 // values per document.
@@ -31,7 +36,7 @@ const MAX_SIDE = 8_000
 const failure = (message, code, more = {}) => Object.assign(new Error(message), code ? { code } : {}, more)
 const reason = (e) => String(e?.message || e).slice(0, 300)
 const invalid = (message) => failure(message, ERRORS.INVALID_REQUEST)
-const stale = (ref, why = 'its element or page is gone') =>
+export const stale = (ref, why = 'its element or page is gone') =>
   failure(`ref ${ref} is stale: ${why}; take a new snapshot`, ERRORS.STALE_REF)
 
 // ---------- text ----------
@@ -239,7 +244,18 @@ export function createPages(browser, dialogs = defaultDialogs) {
     return rec
   }
 
-  // One read in a page. A document that went away throws { gone: true }.
+  // Act only on the document and receiver that issued the ref.
+  async function targetOf(ref) {
+    const b = await resolveRef(ref)
+    const { byId } = await framesOf(b.tabId)
+    if (byId.get(b.frameId)?.documentId !== b.documentId)
+      throw stale(ref, `tab ${b.tabId} no longer shows the page it came from`)
+    const rec = receivers.get(b.documentId)
+    if (rec?.receiverId !== b.receiverId) throw stale(ref)
+    return { b, rec }
+  }
+
+  // One operation in a page. A document that went away throws { gone: true }.
   async function ask(rec, op, args = {}) {
     let reply
     try {
@@ -705,5 +721,17 @@ export function createPages(browser, dialogs = defaultDialogs) {
     return { mimeType: `image/${format}`, data: url.slice(url.indexOf(',') + 1), note }
   }
 
-  return { tabFor, snapshot, screenshot, framesOf, receiverIn, ask, loadIfUnloaded, assertSame, resolveRef }
+  return {
+    tabFor,
+    snapshot,
+    screenshot,
+    framesOf,
+    receiverIn,
+    ask,
+    loadIfUnloaded,
+    assertSame,
+    resolveRef,
+    targetOf,
+    noAccess,
+  }
 }

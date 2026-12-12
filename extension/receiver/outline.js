@@ -1,7 +1,7 @@
 // The page outline: a bounded DOM/ARIA walker (not Firefox's accessibility
 // tree), the roles, names and states it reports, and the page measurements
 // screenshots need. A classic script injected into one exact document, in the
-// add-on's isolated world, right before entry.js. It installs one namespace
+// add-on's isolated world, before the other receiver scripts. It installs one namespace
 // there (invisible to the page's own scripts) and touches nothing in the
 // page: no attributes, no listeners, no changes.
 //
@@ -855,7 +855,36 @@
     return out
   }
 
+  function budgeted(fn) {
+    work = 50_000
+    cut = false
+    labelIndex = null
+    try {
+      return fn()
+    } finally {
+      work = Infinity
+      labelIndex = null
+    }
+  }
+
   Object.defineProperty(globalThis, '__agentBridgeOutline', {
-    value: Object.freeze({ snapshot, hiddenNow, viewport, rectOf }),
+    value: Object.freeze({
+      snapshot,
+      hiddenNow,
+      viewport,
+      rectOf,
+      budgeted,
+      spend,
+      labelsOf,
+      skipTag: (tag) => SKIP_TAGS.has(tag),
+      parentOf,
+      shadowOf,
+      isHidden,
+      isDisabled,
+      deepActive,
+      textContentOf,
+      collapse,
+      clip,
+    }),
   })
 })()

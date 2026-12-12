@@ -1,6 +1,8 @@
 export const INSTRUCTIONS = `These are the user's real Zen tabs. Use list_tabs to find tab and window ids.
 Open tabs in the background unless asked to show them. Check loaded, the final URL and the user's current tab before continuing.
-Use snapshot for text and element refs, including frames. Use interactive or ref to narrow it, diff to compare, and screenshot for pixels. A ref carries its tab. Take a new snapshot after STALE_REF.`
+Use snapshot for text and element refs, including frames. Use interactive or ref to narrow it, diff to compare, and screenshot for pixels. A ref carries its tab. Take a new snapshot after STALE_REF.
+Actions use synthetic input. Check verified and observed, then snapshot again before relying on an effect or repeating an action. Dialog inspection is unavailable.
+Use evaluate for page JavaScript, network_requests for recent traffic, and browser_api for Firefox APIs.`
 
 const schema = (properties, required = []) => ({
   type: 'object',
@@ -11,6 +13,8 @@ const schema = (properties, required = []) => ({
 const tabId = { type: 'integer', description: 'Tab id from list_tabs or open_tab' }
 const windowId = { type: 'integer', description: 'Window id from list_tabs' }
 const url = { type: 'string', description: 'Full address including the scheme' }
+
+const ref = { type: 'string', description: "The element's ref, from a snapshot (it carries its tab)" }
 
 const optionalTab = {
   type: 'integer',
@@ -95,5 +99,183 @@ export const TOOLS = [
       fullPage: { type: 'boolean', description: 'The whole page, not only the visible part' },
       ref: { type: 'string', description: 'Only this element (a ref from a snapshot)' },
     }),
+  },
+  {
+    name: 'click',
+    description:
+      'Scroll to an element and send synthetic pointer and mouse events. Pages may ignore untrusted events. Check the reported observations.',
+    inputSchema: schema(
+      {
+        ref,
+        force: {
+          type: 'boolean',
+          description:
+            "Click even if something covers the element or it's hidden, sending the events to the element itself (default false)",
+        },
+        button: {
+          type: 'string',
+          enum: ['left', 'middle', 'right'],
+          description: "Default left. A synthetic right click can't open the browser's own menu",
+        },
+        modifiers: {
+          type: 'array',
+          items: { type: 'string', enum: ['Alt', 'Control', 'Meta', 'Shift'] },
+          description: 'Keys held, as flags on the events only',
+        },
+        count: {
+          type: 'integer',
+          enum: [1, 2],
+          description:
+            '2: a double click, left only. It may stop after one click, e.g. if the first replaces the page; the second goes to whatever is at the point by then',
+        },
+      },
+      ['ref'],
+    ),
+  },
+  {
+    name: 'type',
+    description:
+      'Type text into a text field or textarea, a date, time, colour or range input (in its value format, such as 2026-11-02, 14:30 or #ff0000), or a content-editable area or an editor built on one.',
+    inputSchema: schema(
+      {
+        ref,
+        text: { type: 'string', description: 'The text to type' },
+        clear: {
+          type: 'boolean',
+          description: 'Replace what the field holds (default true); false inserts at the caret',
+        },
+        submit: {
+          type: 'boolean',
+          description:
+            "Press Enter afterwards (synthetic key events), submitting the field's form as Enter does (default false)",
+        },
+      },
+      ['ref', 'text'],
+    ),
+  },
+  {
+    name: 'select_option',
+    description:
+      'Choose options in a native <select>, by value or label; the ref can be the select or one of its options. For a custom dropdown, click it and then its option.',
+    inputSchema: schema(
+      {
+        ref,
+        option: { type: 'string', description: "One option's value or label" },
+        options: {
+          type: 'array',
+          items: { type: 'string' },
+          minItems: 1,
+          maxItems: 100,
+          description:
+            "Several options' values or labels, for a multi-select, which then has exactly those selected",
+        },
+      },
+      ['ref'],
+    ),
+  },
+  {
+    name: 'set_checked',
+    description:
+      "Check or uncheck a checkbox, radio button or switch (native or ARIA), by clicking it once if it isn't so already.",
+    inputSchema: schema(
+      { ref, checked: { type: 'boolean', description: 'true to check it, false to uncheck it' } },
+      ['ref', 'checked'],
+    ),
+  },
+  {
+    name: 'upload_file',
+    description:
+      "Put files from this computer on a file input, as if the user had picked them. The ref can be the file input, its label, or a button next to a hidden one (the button isn't clicked).",
+    inputSchema: schema(
+      {
+        ref,
+        paths: {
+          type: 'array',
+          items: { type: 'string' },
+          minItems: 1,
+          description: 'Absolute paths of the files',
+        },
+      },
+      ['ref', 'paths'],
+    ),
+  },
+  {
+    name: 'evaluate',
+    description:
+      "Run JavaScript in a page's own world, as its scripts run, strict content security policies included. The value of its last expression, or of the promise it gives, comes back as JSON, its first 50,000 characters: return plain data, not DOM nodes or functions. Waits up to 30 s. " +
+      'Needs a permission only the user can turn on (about:addons > Agent Bridge > Permissions); without it the error says so.',
+    inputSchema: schema(
+      {
+        tabId: { type: 'integer', description: 'Tab id, from list_tabs or open_tab (or give ref)' },
+        ref: {
+          type: 'string',
+          description: 'Run in the frame this element is in, in its tab (a ref from a snapshot)',
+        },
+        expression: { type: 'string', description: "The code; its last expression's value is returned" },
+      },
+      ['expression'],
+    ),
+  },
+  {
+    name: 'network_requests',
+    description:
+      "List the requests a tab made, oldest first, from the browser's own record: method, status, type, timing, address and redirects, one line each. " +
+      "Capture runs while the add-on is on. Each tab keeps up to 500 recent requests (about 4 MiB) until closed or unloaded. Bodies and WebSocket messages aren't kept. A request that ended a moment ago may not show yet.",
+    inputSchema: schema(
+      {
+        tabId: {
+          type: 'integer',
+          description:
+            "Tab id, from list_tabs or open_tab; -1 for requests tied to no tab, such as a service worker's",
+        },
+        urlPattern: {
+          type: 'string',
+          description: 'Only requests whose address matches this regular expression (ignoring case)',
+        },
+        failedOnly: { type: 'boolean', description: 'Only requests that failed or got status 400 and up' },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 500,
+          description: 'Show the newest this many matching requests (default 50, or 10 with headers)',
+        },
+        clear: {
+          type: 'boolean',
+          description: "Forget the tab's finished requests after this result (default false)",
+        },
+        headers: {
+          type: 'boolean',
+          description:
+            'Add every request and response header, values whole, cookies and tokens included (default false)',
+        },
+      },
+      ['tabId'],
+    ),
+  },
+  {
+    name: 'browser_api',
+    description:
+      'Call a Firefox extension API or list a namespace. For example, tabs.query with args [{}] lists tabs. Returns JSON for method results. Event listeners are unavailable.',
+    inputSchema: schema(
+      {
+        method: {
+          type: 'string',
+          description:
+            'A path under browser, such as cookies.getAll, or navigator.clipboard.readText or writeText; a namespace such as tabs lists what it holds ("" lists every namespace)',
+        },
+        args: {
+          type: 'array',
+          items: {},
+          description: "The method's arguments, in order, as JSON values (default none)",
+        },
+        maxChars: {
+          type: 'integer',
+          minimum: 1000,
+          maximum: 1000000,
+          description: 'Cut the result at this many characters (default 30000)',
+        },
+      },
+      ['method'],
+    ),
   },
 ]

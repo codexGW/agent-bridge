@@ -1,10 +1,5 @@
-// The page receiver: one per document the add-on reads, injected (with outline.js
-// just before it) into that exact document in the add-on's isolated world,
-// the first time the document is read. It keeps the private element ids
-// behind refs (a WeakMap, nothing written into the page) and answers a closed
-// set of reads, only to the add-on's own background
-// (messages are addressed to this document, so they are this receiver's). It
-// takes no code or function arguments and runs nothing on its own.
+// One receiver per document in the isolated world. Each operation uses the
+// same registry. No element ids are written to the page.
 ;(() => {
   'use strict'
   const NS = '__agentBridgeReceiver'
@@ -87,7 +82,7 @@
     return el ? fn(el) : { stale: true }
   }
 
-  const READ = {
+  const operations = {
     snapshot: ({ rootId = null, interactive = false, maxNodes, cpuMs, maxBytes, maxWork }) => {
       reading++
       const root = rootId == null ? null : reg.elementOf(rootId)
@@ -106,17 +101,16 @@
     viewport: () => dom.viewport(),
     rect: ({ id, content = false }) => withElement(id, (el) => dom.rectOf(el, !!content)),
   }
-  // Additional classic scripts injected before entry can supply operation
-  // factories. All operations share the same document-local registry.
+  // Register only the fixed operations supplied by the isolated scripts.
   for (const factory of [globalThis.__agentBridgeActions, globalThis.__agentBridgeWatch]) {
-    if (factory) Object.assign(READ, factory({ reg, withElement, outline: dom }))
+    if (factory) Object.assign(operations, factory({ reg, withElement, outline: dom }))
   }
   Object.defineProperty(globalThis, NS, { value: Object.freeze({ receiverId }) })
 
   browser.runtime.onMessage.addListener((msg, sender) => {
     // Only the add-on's own background, not a content script.
     if (sender.id !== browser.runtime.id || sender.tab || typeof msg?.op !== 'string') return
-    const fn = Object.hasOwn(READ, msg.op) ? READ[msg.op] : null
+    const fn = Object.hasOwn(operations, msg.op) ? operations[msg.op] : null
     if (!fn) return Promise.resolve({ error: `unknown operation ${String(msg.op).slice(0, 40)}` })
     const failed = (e) => ({ error: String(e?.message || e).slice(0, 300) })
     try {

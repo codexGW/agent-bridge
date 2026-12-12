@@ -16,3 +16,9 @@
 - Report unavailable dialog inspection on reads and timeouts. Distinguish
   connection failures before dispatch from lost replies after dispatch.
 - Extend unit tests and the headless suite with reading and image checks.
+- Add synthetic clicks and gestures, typing, selection, checking and uploads
+  through four ordered receiver scripts. Report observed effects and dialog
+  uncertainty. Read upload files in 512 KiB chunks through the native host.
+- Run page JavaScript with the optional user scripts permission.
+- Add bounded request capture and Firefox API calls, bringing the MCP catalog
+  to 14 tools. Extend unit tests and the isolated browser suite for Milestone 3.

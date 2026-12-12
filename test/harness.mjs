@@ -178,6 +178,13 @@ export class McpClient {
     }
     return { isError: !!r.isError, text, json, image: r.content.find((c) => c.type === 'image') }
   }
+  // A separate agents' window adds an extra header to list_tabs.
+  async tabIdFor(url) {
+    const { text } = await this.call('list_tabs', { query: url })
+    const match = /^(\d+) w\d+ /m.exec(text)
+    if (!match) throw Error(`No tab for ${url} in ${text}`)
+    return Number(match[1])
+  }
   close() {
     this.proc.kill()
   }
@@ -401,6 +408,15 @@ export function setup() {
       await this.chromeEval(`(async () => {
         const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
         await ExtensionPermissions.add(${JSON.stringify(ADDON_ID)}, { permissions: ["internal:fileSchemeAllowed"], origins: [] }, WebExtensionPolicy.getByID(${JSON.stringify(ADDON_ID)}).extension);
+        return true;
+      })()`)
+    },
+    // What about:addons > Agent Bridge > Permissions does for the optional
+    // user scripts permission (evaluate needs it).
+    async allowUserScripts() {
+      await this.chromeEval(`(async () => {
+        const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
+        await ExtensionPermissions.add(${JSON.stringify(ADDON_ID)}, { permissions: ["userScripts"], origins: [] }, WebExtensionPolicy.getByID(${JSON.stringify(ADDON_ID)}).extension);
         return true;
       })()`)
     },

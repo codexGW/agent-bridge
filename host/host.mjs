@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // stdout is the native messaging port. All diagnostics go to stderr.
-import { chmodSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
+import { constants, chmodSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
-import { dirname } from 'node:path'
+import { open } from 'node:fs/promises'
+import { basename, dirname, isAbsolute } from 'node:path'
 import { ERRORS, PROTOCOL_VERSION as protocol } from '../extension/protocol.js'
 import { createNativeDecoder, encodeNative, lines, socketPath } from './framing.mjs'
 
@@ -43,18 +44,139 @@ function fromBrowser(msg) {
   }
   if (!ready) return
   if (msg?.type === 'ask') {
-    // Host operations are added alongside the tools that need them.
-    send({
-      type: 'answer',
-      id: msg.id,
-      error: { code: ERRORS.UNKNOWN_COMMAND, message: `Unknown host operation: ${msg.op}` },
-    })
+    void answer(msg)
     return
   }
   const call = pending.get(msg?.id)
   if (!call) return
   pending.delete(msg.id)
   reply(call.socket, call.id, msg.error ? { error: msg.error } : { result: msg.result })
+}
+
+async function answer({ id, op, ...args }) {
+  let body
+  if (op !== 'readFile') {
+    body = { error: { code: ERRORS.UNKNOWN_COMMAND, message: `Unknown host operation: ${op}` } }
+  } else {
+    try {
+      body = { result: await readFile(args) }
+    } catch (e) {
+      body = { error: { code: ERRORS.INVALID_REQUEST, message: String(e.message ?? e).slice(0, 500) } }
+    }
+  }
+  if (!stopping) send({ type: 'answer', id, ...body })
+}
+
+// One chunk of a file, for upload_file: the add-on can't read files, so it
+// asks for each chunk in turn and builds the file in the page. A message to
+// the browser is at most 1 MB, so a chunk is 512 KiB (about 700 KB in
+// base64). Each chunk also gives the file's name, type, size and
+// modification time, so the add-on can tell a file that changed between
+// chunks. Any file the user can read.
+const CHUNK_BYTES = 512 * 1024
+async function readFile({ path: p, offset = 0 }) {
+  if (typeof p !== 'string' || !isAbsolute(p))
+    throw new Error(`${JSON.stringify(p)} isn't an absolute path: give the file's full path, starting with /`)
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('bad offset')
+  let fh
+  try {
+    fh = await open(p, constants.O_RDONLY | constants.O_NONBLOCK)
+  } catch (e) {
+    throw new Error(
+      e.code === 'ENOENT'
+        ? `there is no file at ${p}`
+        : e.code === 'EACCES'
+          ? `${p} can't be read: permission denied`
+          : `${p} can't be opened: ${e.message}`,
+      { cause: e },
+    )
+  }
+  try {
+    const st = await fh.stat()
+    if (st.isDirectory()) throw new Error(`${p} is a folder, not a file`)
+    if (!st.isFile()) throw new Error(`${p} isn't a regular file`)
+    if (offset > st.size) throw new Error('bad offset')
+    const want = Math.min(CHUNK_BYTES, st.size - offset)
+    const buf = Buffer.alloc(want)
+    let got = 0
+    while (got < want) {
+      const { bytesRead } = await fh.read(buf, got, want - got, offset + got)
+      if (!bytesRead) break
+      got += bytesRead
+    }
+    const after = await fh.stat()
+    if (got !== want || after.size !== st.size || after.mtimeMs !== st.mtimeMs)
+      throw new Error(`${p} changed while it was read`)
+    return {
+      name: basename(p),
+      type: typeOf(p),
+      size: st.size,
+      mtimeMs: Math.floor(st.mtimeMs),
+      data: buf.toString('base64'),
+      eof: offset + got >= st.size,
+    }
+  } finally {
+    await fh.close()
+  }
+}
+
+// A file's type from its extension, as browsers give a picked file one; "" if unknown.
+const TYPES = {
+  txt: 'text/plain',
+  csv: 'text/csv',
+  tsv: 'text/tab-separated-values',
+  md: 'text/markdown',
+  html: 'text/html',
+  htm: 'text/html',
+  css: 'text/css',
+  js: 'text/javascript',
+  mjs: 'text/javascript',
+  json: 'application/json',
+  xml: 'text/xml',
+  pdf: 'application/pdf',
+  zip: 'application/zip',
+  gz: 'application/gzip',
+  tar: 'application/x-tar',
+  '7z': 'application/x-7z-compressed',
+  rtf: 'application/rtf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  odt: 'application/vnd.oasis.opendocument.text',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  odp: 'application/vnd.oasis.opendocument.presentation',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  bmp: 'image/bmp',
+  ico: 'image/vnd.microsoft.icon',
+  avif: 'image/avif',
+  heic: 'image/heic',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  flac: 'audio/flac',
+  m4a: 'audio/mp4',
+  opus: 'audio/ogg',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska',
+  avi: 'video/x-msvideo',
+  ogv: 'video/ogg',
+}
+function typeOf(name) {
+  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(name)?.[1].toLowerCase()
+  return (ext && Object.hasOwn(TYPES, ext) && TYPES[ext]) || ''
 }
 
 function forward(call) {

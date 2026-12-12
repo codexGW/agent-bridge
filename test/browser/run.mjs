@@ -4,6 +4,9 @@ import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { PROTOCOL_VERSION as protocol } from '../../extension/protocol.js'
 import { setup, sleep, until } from '../harness.mjs'
+import { actions, gestures } from './actions.mjs'
+import { network } from './network.mjs'
+import { browserApi } from './browser-api.mjs'
 import { reading } from './reading.mjs'
 import { startSite } from '../fixtures/server.mjs'
 
@@ -156,7 +159,10 @@ async function popup() {
   const login = page('Login popup')
   const count = (await t.windows()).length
   assert.ok(
-    await t.evaluate(opener, `!!window.open(${JSON.stringify(login)}, "login", "popup,width=400,height=500")`),
+    await t.evaluate(
+      opener,
+      `!!window.open(${JSON.stringify(login)}, "login", "popup,width=400,height=500")`,
+    ),
   )
   const line = await currentAt(login)
   assert.equal((await t.windows()).length, count + 1)
@@ -223,7 +229,9 @@ async function killSwitch() {
     assert.ok(result.isError)
     assert.match(result.text, /^DISCONNECTED: .*may have taken effect/)
   }
-  assert.ok(await until(async () => (await t.onTab(tabId, 'return tab.linkedBrowser.contentTitle')) === 'Started'))
+  assert.ok(
+    await until(async () => (await t.onTab(tabId, 'return tab.linkedBrowser.contentTitle')) === 'Started'),
+  )
   await sleep(500)
   assert.ok(!site.hits.includes('/page?title=Never'))
   assert.equal(await t.onTab(tabId, 'return tab.linkedBrowser.currentURI.spec'), site.url(path))
@@ -273,7 +281,17 @@ try {
   await popup()
   await windows()
   await killSwitch()
-  await reading(t, m, site)
+  // The reading suite restarts Zen and returns the new MCP client.
+  m = await reading(t, m, site)
+  const ok = (label, condition, detail) => {
+    assert.ok(condition, label + '\n' + String(detail).slice(0, 2000))
+    console.log('ok  ' + label)
+  }
+  const ctx = { t, m, site, ok, snap: (args) => m.call('snapshot', args) }
+  await actions(ctx)
+  await gestures(ctx)
+  await network(ctx)
+  await browserApi(ctx)
 } finally {
   site?.close()
   await t.teardown()

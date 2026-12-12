@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dropdowns</title>
+<style>
+  body{font:14px sans-serif;margin:20px}
+  .control{display:inline-flex;border:1px solid #888;padding:4px;width:220px}
+  .control input{border:0;width:100px}
+  .menu{border:1px solid #888;width:220px;background:#fff}
+  .menu [role=option]{padding:4px}
+  #backdrop{position:fixed;inset:0;z-index:10}
+  #sizeList{position:fixed;top:120px;left:20px;z-index:11;background:#fff;border:1px solid #888;margin:0;padding:0;list-style:none;width:200px}
+  #sizeList li{padding:6px}
+</style></head>
+<body>
+<h1>Dropdowns</h1>
+<!-- A select built like react-select: a press on the control focuses its
+     input (keeping the press from moving the focus), and the menu opens
+     when the input gets focus and closes when it loses it. -->
+<div class="control" id="flavourControl"><input id="flavour" role="combobox" aria-label="Flavour" aria-expanded="false" aria-controls="flavourMenu" autocomplete="off"><span id="flavourValue">Select…</span></div>
+<div class="menu" id="flavourMenu" role="listbox" aria-label="Flavours" hidden>
+  <div role="option" id="vanilla">Vanilla</div><div role="option" id="chocolate">Chocolate</div><div role="option" id="mint">Mint</div>
+</div>
+<!-- A select built like MUI's: it opens on mousedown, putting a backdrop
+     under the pointer and the list above it; a click on the backdrop closes it. -->
+<p><div id="size" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-label="Size" style="display:inline-block;border:1px solid #888;padding:4px;width:200px">Medium</div></p>
+<!-- What interactive snapshots walk into, and what they don't. -->
+<div role="listbox" aria-label="Colours"><div role="option" tabindex="-1">Red</div><div role="option" tabindex="-1">Blue</div></div>
+<div role="combobox" aria-label="City picker" aria-expanded="true"><input aria-label="City"><div role="listbox" aria-label="Cities"><div role="option">Paris</div><div role="option">Rome</div></div></div>
+<ul role="tree" aria-label="Files"><li role="treeitem" aria-expanded="true">src<ul role="group"><li role="treeitem">main.js</li><li role="treeitem">util.js</li></ul></li></ul>
+<select aria-label="Native pick"><option>Native one</option><option>Native two</option></select>
+<script>
+  window.picked = { flavour: "", size: "Medium", flavourOpens: 0, sizeOpens: 0 };
+  const flavour = document.getElementById("flavour");
+  const menu = document.getElementById("flavourMenu");
+  document.getElementById("flavourControl").addEventListener("mousedown", (e) => {
+    if (e.target !== flavour) e.preventDefault();
+    if (document.activeElement !== flavour) { e.preventDefault(); flavour.focus(); }
+  });
+  flavour.addEventListener("focus", () => { menu.hidden = false; flavour.setAttribute("aria-expanded", "true"); picked.flavourOpens++; });
+  flavour.addEventListener("blur", () => { menu.hidden = true; flavour.setAttribute("aria-expanded", "false"); });
+  for (const o of menu.querySelectorAll("[role=option]")) {
+    o.addEventListener("mousedown", (e) => e.preventDefault()); // keeps the input focused
+    o.addEventListener("click", () => {
+      picked.flavour = o.textContent;
+      document.getElementById("flavourValue").textContent = o.textContent;
+      menu.hidden = true;
+      flavour.setAttribute("aria-expanded", "false");
+    });
+  }
+  const size = document.getElementById("size");
+  const closeSize = () => { document.getElementById("backdrop")?.remove(); document.getElementById("sizeList")?.remove(); size.setAttribute("aria-expanded", "false"); };
+  size.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    picked.sizeOpens++;
+    const backdrop = Object.assign(document.createElement("div"), { id: "backdrop" });
+    backdrop.addEventListener("click", closeSize);
+    const list = Object.assign(document.createElement("ul"), { id: "sizeList", tabIndex: -1 });
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", "Sizes");
+    for (const name of ["Small", "Medium", "Large"]) {
+      const li = Object.assign(document.createElement("li"), { textContent: name, tabIndex: -1 });
+      li.setAttribute("role", "option");
+      li.addEventListener("click", () => { picked.size = name; size.textContent = name; closeSize(); });
+      list.append(li);
+    }
+    document.body.append(backdrop, list);
+    size.setAttribute("aria-expanded", "true");
+    list.focus();
+  });
+</script>
+</body></html>

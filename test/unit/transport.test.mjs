@@ -1,19 +1,15 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
-import { connect, createServer } from 'node:net'
-import { dirname, join, resolve } from 'node:path'
-import { PassThrough } from 'node:stream'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { dirname } from 'node:path'
 import { test } from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { createNativeDecoder, encodeNative, lines, socketPath } from '../../host/framing.mjs'
 import { PROTOCOL_VERSION as protocol, ERRORS } from '../../extension/protocol.js'
 
-const root = resolve(import.meta.dirname, '../..')
-const hello = { type: 'hello', protocol, version: '1.0.0' }
+import { hello, jsonLine, inbox, fixture, handshake } from './transport.mjs'
+
 const request = { id: 'same', protocol, method: 'list_tabs', params: {} }
-const jsonLine = (msg) => JSON.stringify(msg) + '\n'
 
 test('UTF-8 lines and native frames survive split headers, code points, batches and 5 MB bodies', () => {
   const values = [{ name: '☀️' }, { text: 'x'.repeat(5_000_000) + '🦊' }, { id: 2 }]
@@ -48,60 +44,6 @@ test('socket path respects override, runtime directory and uid fallback', () => 
     process.env = old
   }
 })
-
-function inbox(stream, native = false) {
-  const queue = new PassThrough({ objectMode: true })
-  const push = (msg) => queue.write(msg)
-  stream.on('data', native ? createNativeDecoder(push) : lines((line) => push(JSON.parse(line))))
-  stream.on('end', () => queue.end())
-  const messages = queue[Symbol.asyncIterator]()
-  return async () => {
-    const { value, done } = await messages.next()
-    assert.ok(!done, 'Stream ended without a reply')
-    return value
-  }
-}
-
-function fixture(t, socketOverride) {
-  const home = mkdtempSync('/tmp/ab-unit-')
-  const path = join(home, 'run', 'agent-bridge.sock')
-  const env = { PATH: process.env.PATH, HOME: home, AGENT_BRIDGE_SOCKET: socketOverride ?? path }
-  const children = []
-  const sockets = []
-  t.after(async () => {
-    for (const socket of sockets) socket.destroy()
-    for (const { proc, exit } of children) {
-      proc.kill()
-      await exit
-    }
-    rmSync(home, { recursive: true, force: true })
-  })
-  function start(native, args = []) {
-    const file = native ? 'host/host.mjs' : 'mcp/server.mjs'
-    const proc = spawn(join(root, file), args, { env, stdio: ['pipe', 'pipe', 'pipe'] })
-    const child = {
-      proc,
-      exit: once(proc, 'exit'),
-      read: inbox(proc.stdout, native),
-      send: (msg) => proc.stdin.write(native ? encodeNative(msg) : jsonLine({ jsonrpc: '2.0', ...msg })),
-    }
-    children.push(child)
-    return child
-  }
-  async function client() {
-    for (let i = 0; !existsSync(path) && i < 200; i++) await sleep(10)
-    const socket = connect(path)
-    sockets.push(socket)
-    await once(socket, 'connect')
-    return { socket, read: inbox(socket), send: (msg) => socket.write(jsonLine(msg)) }
-  }
-  return { path, host: () => start(true), mcp: (args) => start(false, args), client }
-}
-
-async function handshake(host) {
-  host.send(hello)
-  assert.deepEqual(await host.read(), { ...hello, type: 'ready' })
-}
 
 const integration = (name, fn) => test(name, { timeout: 8000 }, fn)
 
@@ -215,7 +157,7 @@ for (const how of ['EOF', 'SIGTERM', 'SIGINT']) {
 }
 
 integration(
-  'MCP negotiates, lists six tools, validates before connecting and reports NOT_RUNNING',
+  'MCP negotiates, lists 14 tools, validates before connecting and reports NOT_RUNNING',
   async (t) => {
     const f = fixture(t)
     const m = f.mcp()
@@ -236,8 +178,24 @@ integration(
     const { tools } = await rpc('tools/list')
     assert.deepEqual(
       tools.map((tool) => tool.name),
-      ['list_tabs', 'open_tab', 'navigate', 'close_tab', 'snapshot', 'screenshot'],
+      [
+        'list_tabs',
+        'open_tab',
+        'navigate',
+        'close_tab',
+        'snapshot',
+        'screenshot',
+        'click',
+        'type',
+        'select_option',
+        'set_checked',
+        'upload_file',
+        'evaluate',
+        'network_requests',
+        'browser_api',
+      ],
     )
+    assert.ok(!Object.hasOwn(tools.find((tool) => tool.name === 'click').inputSchema.properties, 'real'))
     assert.equal(tools[0].inputSchema.properties.limit.default, 50)
     const call = (name, args) => rpc('tools/call', { name, arguments: args })
     for (const args of [
@@ -255,6 +213,19 @@ integration(
       assert.match((await call('list_tabs', args)).content[0].text, /^INVALID_REQUEST:/)
     }
     for (const [name, args] of [
+      ['click', { ref: 'e1', real: true }],
+      ['click', { ref: 'e1', button: 'back' }],
+      ['click', { ref: 'e1', count: 3 }],
+      ['click', { ref: 'e1', modifiers: ['Ctrl'] }],
+      ['click', { ref: 'e1', modifiers: 'Shift' }],
+      ['upload_file', { ref: 'e1', paths: [] }],
+      ['upload_file', { ref: 'e1', paths: [1] }],
+      ['select_option', { ref: 'e1', options: [] }],
+      ['select_option', { ref: 'e1', options: ['x', null] }],
+      ['select_option', { ref: 'e1', options: Array(101).fill('a') }],
+      ['browser_api', { method: 'tabs.query', args: {} }],
+      ['browser_api', { args: [] }],
+      ['network_requests', { tabId: 1, limit: 501 }],
       ['navigate', { tabId: 1 }],
       ['snapshot', { maxChars: 999 }],
       ['snapshot', { maxChars: 200001 }],
@@ -289,6 +260,14 @@ integration(
     const m = f.mcp(['--no-activate'])
     for (const [name, args] of [
       ['open_tab', { url: 'https://example.org/', agentsWindow: true, active: true }],
+      ['click', { ref: 'e1', button: 'left', modifiers: ['Control', 'Meta', 'Alt', 'Shift'], count: 2 }],
+      ['type', { ref: 'e1', text: 'values', clear: false, submit: true }],
+      ['select_option', { ref: 'e1', options: Array(100).fill('x') }],
+      ['set_checked', { ref: 'e1', checked: false }],
+      ['upload_file', { ref: 'e1', paths: ['/tmp/file'] }],
+      ['evaluate', { ref: 'e1', expression: '1 + 1' }],
+      ['network_requests', { tabId: -1, limit: 500, headers: true }],
+      ['browser_api', { method: 'example', args: [null, true, 1, 'x', [1], { nested: [false] }] }],
       ['list_tabs', { windowId: 2, limit: 1000 }],
       ['navigate', { tabId: 3, url: 'https://example.org/' }],
       ['close_tab', { tabId: 3 }],

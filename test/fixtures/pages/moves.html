@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Moves</title></head>
+<body>
+<h1>Moves</h1>
+<!-- Lines that only change places: controls swapped (as a sort does), and a card moved to another list. -->
+<div role="toolbar" aria-label="Sort"><button id="first">First</button> <button id="second">Second</button></div>
+<ul id="todo" aria-label="To do"><li>Write tests</li><li id="card">Card to move</li></ul>
+<ul id="done" aria-label="Done"><li>Read the code</li></ul>
+<!-- A box its change handler leaves mixed, as a "select all" does when only some rows are chosen. -->
+<label><input type="checkbox" id="all" onchange="this.indeterminate = true; window.changes = (window.changes || 0) + 1"> Select all</label>
+</body>
+</html>
