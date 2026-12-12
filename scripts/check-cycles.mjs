@@ -1,0 +1,66 @@
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+import vm from 'node:vm'
+
+// Ask V8 for static imports and re-exports without executing any project code.
+if (!vm.SourceTextModule) {
+  const result = spawnSync(process.execPath, [
+    '--experimental-vm-modules', '--disable-warning=ExperimentalWarning', ...process.argv.slice(1),
+  ], { stdio: 'inherit' })
+  process.exit(result.status ?? 1)
+}
+
+const { values } = parseArgs({ options: { root: { type: 'string' } } })
+const root = resolve(values.root ?? '.')
+const layers = new Map([
+  ['protocol.js', 'refs.js'], ['desktop.js', 'dialogs.js'], ['tabs.js'],
+  ['pages.js'], ['actions.js'], ['network.js', 'api.js'], ['background.js'],
+].flatMap((names, layer) => names.map(name => ['extension/' + name, layer])))
+
+const graph = new Map()
+for (const dir of ['extension', 'host', 'mcp']) {
+  const base = join(root, dir)
+  if (!existsSync(base)) continue
+  for (const name of readdirSync(base, { recursive: true })) {
+    if (!/\.m?js$/.test(name)) continue
+    const file = join(dir, name)
+    const path = join(root, file)
+    const mod = new vm.SourceTextModule(readFileSync(path, 'utf8'), { identifier: file })
+    const imports = mod.moduleRequests?.map(request => request.specifier) ?? mod.dependencySpecifiers
+    const edges = []
+    for (const spec of imports) {
+      if (file === 'extension/protocol.js') throw Error('protocol.js may import nothing')
+      const local = /^(?:\.{1,2}\/|\/|file:)/.test(spec)
+      const target = local ? relative(root, fileURLToPath(new URL(spec, pathToFileURL(path)))) : spec
+      if (dir === 'extension') {
+        if (!target.startsWith('extension/')) {
+          throw Error(`${file} cannot import ${spec}`)
+        }
+        if (!layers.has(file) || !layers.has(target)) {
+          throw Error(`Unmapped extension layer in ${file} -> ${target}`)
+        }
+        if (layers.get(target) > layers.get(file)) {
+          throw Error(`Upward import ${file} -> ${target}`)
+        }
+      }
+      if (local) edges.push(target)
+    }
+    graph.set(file, edges)
+  }
+}
+
+const done = new Set()
+const visiting = new Set()
+function visit(file) {
+  if (done.has(file)) return
+  if (visiting.has(file)) throw Error('Import cycle ' + [...visiting, file].join(' -> '))
+  visiting.add(file)
+  for (const target of graph.get(file) ?? []) visit(target)
+  visiting.delete(file)
+  done.add(file)
+}
+for (const file of graph.keys()) visit(file)
+console.log(`Import graph OK (${graph.size} modules)`)

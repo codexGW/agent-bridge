@@ -1,0 +1,24 @@
+{
+  "name": "agent-bridge",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=20.18"
+  },
+  "scripts": {
+    "check": "sh scripts/check.sh",
+    "test:unit": "node --test test/unit/*.test.mjs && python3 -m unittest discover -s test/unit -p 'test_*.py'",
+    "test:browser": "node test/browser/run.mjs",
+    "test:desktop": "node test/desktop/run.mjs",
+    "test": "npm run check && npm run test:unit",
+    "build": "sh scripts/build.sh",
+    "doctor": "sh scripts/doctor.sh"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0"
+  }
+}
