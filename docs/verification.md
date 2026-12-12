@@ -57,8 +57,8 @@ profile after verifying the permission error. The network suite compares
 rows with loopback requests, including redirects, streams, a WebSocket
 handshake and service worker traffic. It stops the test browser's extension
 process by PID to verify restart loss reporting. The API suite checks browser
-state, downloaded bytes and clipboard text. Run on the isolated test machine.
-These Milestone 3 browser checks await VM execution.
+state, downloaded bytes and clipboard text. Run on the isolated test machine;
+local unit tests do not establish these Zen results.
 
 Desktop tests on a private Xvfb display and D-Bus session arrive in Milestone 4.
 
