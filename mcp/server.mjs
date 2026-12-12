@@ -17,6 +17,8 @@ const running = new Map()
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const failure = (code, message) => Object.assign(Error(message), { code })
 
+const list = (choices) => choices.map((x) => JSON.stringify(x)).join(', ')
+
 function validate({ properties, required }, args) {
   if (!object(args)) throw Error('arguments must be an object')
   for (const key of required) {
@@ -24,11 +26,20 @@ function validate({ properties, required }, args) {
   }
   for (const [key, value] of Object.entries(args)) {
     if (!Object.hasOwn(properties, key)) throw Error(`unknown argument "${key}"`)
-    const { type, minimum, maximum, enum: choices } = properties[key]
+    const { type, minimum, maximum, enum: choices, items, minItems, maxItems } = properties[key]
+    if (type === 'array') {
+      if (!Array.isArray(value) || (items.type && !value.every((item) => typeof item === items.type)))
+        throw Error(`"${key}" must be a list${items.type ? ' of ' + items.type + 's' : ''}`)
+      if (value.length < minItems) throw Error(`"${key}" must have at least ${minItems} item`)
+      if (value.length > maxItems) throw Error(`"${key}" must have at most ${maxItems} items`)
+      if (items.enum && !value.every((item) => items.enum.includes(item)))
+        throw Error(`"${key}" must be a list of ${list(items.enum)}`)
+      continue
+    }
     if (type === 'integer' ? !Number.isInteger(value) : typeof value !== type) {
       throw Error(`"${key}" must be ${type === 'integer' ? 'an integer' : 'a ' + type}`)
     }
-    if (choices && !choices.includes(value)) throw Error(`"${key}" must be one of ${choices.join(', ')}`)
+    if (choices && !choices.includes(value)) throw Error(`"${key}" must be one of ${list(choices)}`)
     if (value < minimum || value > maximum) throw Error(`"${key}" must be from ${minimum} to ${maximum}`)
   }
   if (args.agentsWindow && args.windowId !== undefined)
@@ -100,6 +111,11 @@ async function callTool({ name, arguments: args = {} }, signal) {
   const tool = TOOLS.find((tool) => tool.name === name)
   if (!tool) return text(`${ERRORS.UNKNOWN_COMMAND}: Unknown tool "${name}"`, true)
   try {
+    if (name === 'click' && object(args)) {
+      // A null gesture option is the same as leaving it out.
+      for (const key of ['button', 'modifiers', 'count']) if (args[key] === null) delete args[key]
+      if (args.real === true) throw Error('Real clicks arrive in Milestone 4. Nothing was done.')
+    }
     validate(tool.inputSchema, args)
   } catch (error) {
     return text(`${ERRORS.INVALID_REQUEST}: Invalid arguments for ${name}: ${error.message}`, true)

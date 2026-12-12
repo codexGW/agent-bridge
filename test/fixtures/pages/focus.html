@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Focus events</title></head>
+<body>
+<h1>Focus events</h1>
+<label>First <input id="first"></label>
+<label>Second <input id="second"></label>
+<button id="go">Go</button>
+<p id="plain" role="button">Plain content</p>
+<!-- Handlers that move the focus again: a focus handler that passes it on,
+     a blur handler that takes it elsewhere (when armed), an input handler
+     that moves it from a queued microtask, and one that moves it into a
+     frame. -->
+<label>Passes it on <input id="passer"></label>
+<label>Target <input id="target"></label>
+<label>Moves it later <input id="later"></label>
+<label>Moves it into the frame <input id="toFrame"></label>
+<iframe id="fr" title="Inner frame" srcdoc="<input id=inner aria-label=Inner>"></iframe>
+<script>
+  // The page's own record of focus events: type, target, relatedTarget, and
+  // which element was document.activeElement when the event came.
+  window.focusLog = [];
+  for (const type of ["focus", "blur", "focusin", "focusout"]) {
+    document.addEventListener(type, (e) => focusLog.push(`${type}:${e.target.id}:${e.relatedTarget?.id ?? ""}@${document.activeElement?.id ?? ""}`), true);
+  }
+  const $ = (id) => document.getElementById(id);
+  $("passer").addEventListener("focus", () => $("target").focus());
+  window.bounce = false;
+  $("first").addEventListener("blur", () => { if (window.bounce) { window.bounce = false; $("target").focus(); } });
+  // (A few promise steps deep, as framework updates often are.)
+  $("later").addEventListener("input", () => Promise.resolve().then(() => 1).then(() => 2).then(() => 3).then(() => $("target").focus()));
+  $("toFrame").addEventListener("input", () => $("fr").contentDocument.getElementById("inner").focus());
+</script>
+</body></html>

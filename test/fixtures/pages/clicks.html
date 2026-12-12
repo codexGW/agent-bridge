@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Click targets</title>
+<style>body{font:14px sans-serif;margin:20px;height:2600px} #menu{display:none;border:1px solid #888;padding:4px} #far{position:absolute;top:2200px}</style>
+</head>
+<body>
+<h1>Clicks</h1>
+<button id="plain" onclick="window.c.plain++; this.textContent='Plain ' + c.plain">Plain button</button>
+<button id="mdOnly">Menu (opens on mousedown)</button>
+<div id="menu" role="menu"><div role="menuitem" id="mi">Item one</div></div>
+<input id="fmd" aria-label="Focus on mousedown target">
+<button id="fmdBtn">Focus field (mousedown)</button>
+<div role="button" id="pair" tabindex="0" style="display:inline-block"><span id="pairIcon">Trash</span></div>
+<div role="button" id="noFocus">Plain div button</div>
+<div role="button" id="ptrCancel">Pointer cancels</div>
+<input id="before" aria-label="Field focused before">
+<button id="gone">Removed on press</button>
+<button id="off">Disabled on press</button>
+<div style="height:32px"><button id="mover">Moves on press</button></div>
+<div style="height:32px"><button id="swap"><span id="swapIn">Swaps on release</span></button></div>
+<div style="height:32px"><button id="hover">Disabled on pointerover</button></div>
+<div style="height:32px"><button id="rep"><span id="repIn">Replaced on release</span></button></div>
+<div style="height:32px"><button id="hmove">Moves on hover</button></div>
+<div style="height:32px"><button id="hgone">Leaves on hover</button></div>
+<div style="height:32px"><button id="pdrm" style="width:240px;height:24px"><span id="pdrmIn">Inner removed on pointerdown</span></button></div>
+<div id="reHost" style="height:32px"><button id="reBtn" style="width:240px;height:24px"><span>Reinserted on release</span></button></div>
+<div style="height:32px"><button id="mvA" style="width:240px;height:24px"><span id="mvSpan">Inner moved away on release</span></button> <button id="mvB">Other button</button></div>
+<form id="subForm" onsubmit="event.preventDefault(); window.c.submits[this.dataset.last] = (window.c.submits[this.dataset.last] || 0) + 1">
+<div style="height:32px"><button id="mdRe" style="width:240px;height:24px" onmousedown="this.form.dataset.last='mdRe'; const p = this.parentNode; this.remove(); p.append(this)">Re-added on mousedown</button></div>
+<div style="height:32px"><button id="muRe" style="width:240px;height:24px" onmousedown="this.form.dataset.last='muRe'" onmouseup="const p = this.parentNode; this.remove(); p.append(this)">Re-added on mouseup</button></div>
+<div style="height:32px"><button id="qRm" style="width:240px;height:24px" onmousedown="this.form.dataset.last='qRm'" onpointerup="queueMicrotask(() => this.remove())">Removed in a microtask on release</button></div>
+<div style="height:32px"><button id="inertUp" style="width:240px;height:24px" onmousedown="this.form.dataset.last='inertUp'" onpointerup="this.inert = true">Inert on release</button></div>
+<div style="height:32px"><button id="muRestore" style="width:240px;height:24px" onmousedown="this.form.dataset.last='muRestore'"><span id="muRestoreIn">Inner restored on mouseup</span></button></div>
+</form>
+<div style="height:32px"><input id="pwFlip" aria-label="Becomes a password on mouseup" onmouseup="this.type = 'password'; setTimeout(() => (this.type = 'text'), 50)" oninput="this.value = this.value.toUpperCase()"></div>
+<div style="height:32px"><button id="typed">Pointer-typed click</button></div>
+<fieldset disabled><legend><button id="leg">Legend button</button></legend><input aria-label="Inside fieldset"></fieldset>
+<a id="blank" href="/page?title=Opened&h=Opened" target="_blank">Open in new tab</a>
+<button id="winOpen" onclick="window.open('/page?title=Popup&h=Popup')">window.open</button>
+<a id="samedoc" href="#section2">Jump</a>
+<button id="pushState" onclick="history.pushState({}, '', '/clicks.html?route=2'); document.getElementById('route').textContent='route 2'">Route</button>
+<p id="route">route 1</p>
+<a id="nav" href="/page?title=Next&h=Next">Go next</a>
+<button id="closeMe" onclick="window.close()">Close window</button>
+<label id="cbLabel"><input type="checkbox" id="cb"> Label toggles</label>
+<div id="openHost"></div>
+<div id="closedHost"><span>Closed slotted</span></div>
+<div style="position:relative;height:40px"><button id="under" style="position:absolute;top:4px;left:0" onclick="window.c.under++">Under an overlay</button><div id="overlay" style="position:absolute;top:0;left:0;width:300px;height:40px;background:rgba(0,0,0,.2)"></div></div>
+<button id="toHide" onclick="window.c.hidden++">Hidden later</button>
+<button id="grow">Grows a shadow root</button><div id="growHost"></div>
+<svg width="120" height="40"><rect id="svgBtn" role="button" aria-label="Svg button" x="0" y="0" width="120" height="40" fill="#8cf"></rect></svg>
+<button id="far" onclick="window.c.far++">Far button</button>
+<h2 id="section2">Section 2</h2>
+<script>
+  window.c = { plain: 0, md: 0, far: 0, fmd: 0, clicks: 0, pair: 0, pairTarget: "", ptrMouse: 0, ptrClick: 0, order: [] };
+  // A toolbar button that acts on a left mousedown then mouseup on it, and ignores click.
+  const pair = document.getElementById("pair");
+  let down = false;
+  pair.addEventListener("mousedown", (e) => { down = e.button === 0; c.order.push("mousedown"); });
+  pair.addEventListener("mouseup", (e) => { if (down && e.button === 0) { c.pair++; c.pairTarget = e.target.id; } down = false; c.order.push("mouseup"); });
+  for (const t of ["pointerdown", "pointerup", "click", "focus"]) pair.addEventListener(t, () => c.order.push(t));
+  c.goneClick = 0; c.offClick = 0; c.ups = []; c.mouseups = [];
+  document.addEventListener("pointerup", (e) => c.ups.push(e.target.id || e.target.localName), true);
+  document.addEventListener("mouseup", (e) => c.mouseups.push(e.target.id || e.target.localName), true);
+  const gone = document.getElementById("gone");
+  gone.addEventListener("mousedown", () => gone.remove());
+  gone.addEventListener("click", () => c.goneClick++);
+  const off = document.getElementById("off");
+  off.addEventListener("mousedown", () => (off.disabled = true));
+  off.addEventListener("click", () => c.offClick++);
+  c.moverClick = 0; c.swapUp = 0; c.hoverClick = 0; c.legClick = 0;
+  const mover = document.getElementById("mover");
+  mover.addEventListener("mousedown", () => { mover.style.position = "absolute"; mover.style.top = "2450px"; });
+  mover.addEventListener("click", () => c.moverClick++);
+  const swap = document.getElementById("swap");
+  swap.addEventListener("pointerup", () => { const n = document.createElement("span"); n.textContent = "Swapped"; swap.replaceChildren(n); });
+  swap.addEventListener("mouseup", () => c.swapUp++);
+  const hov = document.getElementById("hover");
+  hov.addEventListener("pointerover", () => (hov.disabled = true));
+  hov.addEventListener("mouseover", () => (hov.disabled = false));
+  hov.addEventListener("click", () => c.hoverClick++);
+  document.getElementById("leg").addEventListener("click", () => c.legClick++);
+  c.repNewUp = 0; c.repUp = 0; c.hmoveDown = 0; c.hgoneDown = 0; c.pdrmClick = 0; c.pdrmDown = 0;
+  const rep = document.getElementById("rep");
+  document.getElementById("repIn").addEventListener("pointerup", (e) => {
+    const n = document.createElement("span");
+    n.textContent = "Replacement";
+    n.addEventListener("mouseup", () => c.repNewUp++);
+    e.target.replaceWith(n);
+  });
+  rep.addEventListener("mouseup", () => c.repUp++);
+  const hm = document.getElementById("hmove");
+  hm.addEventListener("pointerover", () => { hm.style.position = "absolute"; hm.style.top = "2500px"; });
+  hm.addEventListener("mousedown", () => c.hmoveDown++);
+  const hg = document.getElementById("hgone");
+  hg.addEventListener("pointerover", () => hg.remove());
+  hg.addEventListener("pointerdown", () => c.hgoneDown++);
+  const pdrm = document.getElementById("pdrm");
+  document.getElementById("pdrmIn").addEventListener("pointerdown", (e) => e.target.remove());
+  pdrm.addEventListener("mousedown", () => c.pdrmDown++);
+  pdrm.addEventListener("click", () => c.pdrmClick++);
+  c.reBtnClick = 0; c.reHostClick = 0; c.mvAClick = 0; c.mvBClick = 0; c.typed = 0; c.submits = {};
+  const reHost = document.getElementById("reHost");
+  const reBtn = document.getElementById("reBtn");
+  reBtn.addEventListener("pointerup", () => { reBtn.remove(); reHost.append(reBtn); });
+  reBtn.addEventListener("click", () => c.reBtnClick++);
+  reHost.addEventListener("click", () => c.reHostClick++);
+  const mvB = document.getElementById("mvB");
+  document.getElementById("mvSpan").addEventListener("pointerup", (e) => mvB.append(e.target));
+  document.getElementById("mvA").addEventListener("click", () => c.mvAClick++);
+  mvB.addEventListener("click", () => c.mvBClick++);
+  document.getElementById("typed").addEventListener("click", (e) => { if (e instanceof PointerEvent && e.pointerType === "mouse") c.typed++; });
+  const muR = document.getElementById("muRestore");
+  const muRIn = document.getElementById("muRestoreIn");
+  muRIn.addEventListener("pointerup", () => muRIn.remove(), { once: true });
+  muR.addEventListener("mouseup", () => muR.append(muRIn), { once: true });
+  const pc = document.getElementById("ptrCancel");
+  pc.addEventListener("pointerdown", (e) => e.preventDefault());
+  pc.addEventListener("mousedown", () => c.ptrMouse++);
+  pc.addEventListener("click", () => c.ptrClick++);
+  document.getElementById("mdOnly").addEventListener("mousedown", () => { c.md++; document.getElementById("menu").style.display = "block"; });
+  document.getElementById("fmdBtn").addEventListener("mousedown", (e) => { e.preventDefault(); c.fmd++; document.getElementById("fmd").focus(); });
+  document.addEventListener("click", () => c.clicks++, true);
+  // Buttons in an open and a closed shadow root; the closed one shows
+  // slotted text, which is what the pointer lands on.
+  // A click changes only something inside each shadow root.
+  c.under = 0; c.hidden = 0; c.openClick = 0; c.closedClick = 0; c.svg = 0;
+  const open = document.getElementById("openHost").attachShadow({ mode: "open" });
+  open.innerHTML = "<button>Open shadow button</button><span></span>";
+  open.querySelector("button").addEventListener("click", () => (open.querySelector("span").textContent = ++c.openClick));
+  const closed = document.getElementById("closedHost").attachShadow({ mode: "closed" });
+  closed.innerHTML = "<button><slot></slot></button><span></span>";
+  closed.querySelector("button").addEventListener("click", () => (closed.querySelector("span").textContent = ++c.closedClick));
+  // A component that sets itself up on first use: a shadow root attached
+  // to an element already there, and filled.
+  document.getElementById("grow").addEventListener("click", () => (document.getElementById("growHost").attachShadow({ mode: "closed" }).innerHTML = "<p>Grown</p>"), { once: true });
+  document.getElementById("svgBtn").addEventListener("click", (e) => c.svg += e instanceof PointerEvent ? 1 : 100);
+</script>
+</body>
+</html>

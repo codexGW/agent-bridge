@@ -24,6 +24,9 @@ checks, the package build, temporary registration, helper arguments, framing,
 the host and MCP processes, focus recovery and tab commands with mock events.
 They also check ref allocation and eviction, dialog probes, ordered receiver
 scripts, exact frame targeting, diffs, screenshot blocks and pre-send failures.
+Milestone 3 adds gesture validation, editor text checks, dialog outcomes,
+chunked file reads, request retention and API serialization. The transport
+tests check all 14 tool names and validate array arguments.
 Stage new files first so the tracked-file hygiene check includes them.
 To also guard against private host or machine names locally without committing
 them, point `AGENT_BRIDGE_HYGIENE_TERMS` at a private line-separated wordlist
@@ -48,14 +51,24 @@ numbering. The suite decodes PNG pixels and checks JPEG dimensions, clipping,
 scaled frames, zoom and privileged page restrictions. Local unit tests do
 not establish these Zen results.
 
+The action suites compare reported results with page event logs, field
+values and multipart receipts. They grant user scripts only in the disposable
+profile after verifying the permission error. The network suite compares
+rows with loopback requests, including redirects, streams, a WebSocket
+handshake and service worker traffic. It stops the test browser's extension
+process by PID to verify restart loss reporting. The API suite checks browser
+state, downloaded bytes and clipboard text. Run on the isolated test machine.
+These Milestone 3 browser checks await VM execution.
+
 Desktop tests on a private Xvfb display and D-Bus session arrive in Milestone 4.
 
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
 Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.0.0.xpi`.
-Expect `manifest.json`, the background, tabs, protocol, refs, dialogs and
-pages modules, two icons and only `outline.js` and `entry.js` under `receiver/`.
+Expect `manifest.json`, two icons and the background, tabs, protocol, refs,
+dialogs, pages, actions, network and API modules. Under `receiver/` expect
+`outline.js`, `actions.js`, `watch.js` and `entry.js`.
 Keep machine-specific logs outside Git.
 
 ## 5. Cleanup
@@ -73,8 +86,8 @@ browser processes, settings and profile files untouched.
 | 0 | Foundation | Static checks, unit tests and a clean XPI |
 | 1 | Transport and tabs | Browser harness, protocol handshake and tab round trip |
 | 2 | Page reading | Frame outlines, references and screenshot fixtures |
-| 3 | Page actions | Form and click results checked against page state |
+| 3 | Actions, network and browser APIs | Page events, receipts, request logs and browser state |
 | 4 | Desktop | Isolated X11 input and AT-SPI dialog tests |
-| 5 | Integration and release | Network and API coverage, all 16 tools and release checks |
+| 5 | Integration and release | All 16 tools and release checks |
 
-Rows after Milestone 2 describe planned verification.
+Rows after Milestone 3 describe planned verification.

@@ -1,22 +1,132 @@
 // Loopback only. Compare actual requests with the outcome reported by Zen.
-import { existsSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import https from 'node:https'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 
+// What /bytes sends: every byte value, 16 times, in a scrambled order.
+export const BYTES = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 167 + (i >> 8)) & 0xff))
+
+// A form body's fields ({ name: [values] }) and files ([{ field, name, type, bytes }]).
+function parseBody(type = '', body) {
+  const fields = Object.create(null)
+  const files = []
+  const add = (k, v) => (fields[k] ??= []).push(v)
+  const boundary = /multipart\/form-data;.*boundary=("?)([^";]+)\1/.exec(type)?.[2]
+  if (!boundary) {
+    for (const [k, v] of new URLSearchParams(body.toString('utf8'))) add(k, v)
+    return { fields, files }
+  }
+  const sep = Buffer.from(`--${boundary}`)
+  for (let at = body.indexOf(sep); at >= 0;) {
+    const next = body.indexOf(sep, at + sep.length)
+    if (next < 0) break
+    const part = body.subarray(at + sep.length + 2, next - 2) // between CRLFs
+    const split = part.indexOf('\r\n\r\n')
+    const head = part.subarray(0, split).toString('utf8')
+    const data = part.subarray(split + 4)
+    const name = /name="([^"]*)"/.exec(head)?.[1]
+    const filename = /filename="([^"]*)"/.exec(head)?.[1]
+    if (filename !== undefined)
+      files.push({
+        field: name,
+        name: filename,
+        type: /content-type: *([^\r\n]*)/i.exec(head)?.[1] ?? '',
+        bytes: data,
+      })
+    else add(name, data.toString('utf8'))
+    at = next
+  }
+  return { fields, files }
+}
+
 export async function startSite() {
   const hits = []
+  const receipts = []
+  const netHeaders = [] // [{ url, headers }] as /net/json got them
+  const streams = [] // /net/stream responses still going
+
   const server = createServer((req, res) => {
-    const { pathname, searchParams } = new URL(req.url, 'http://localhost')
+    const u = new URL(req.url, 'http://localhost')
+    const { pathname, searchParams } = u
     hits.push(req.url)
     res.setHeader('cache-control', 'no-store')
+    if (pathname === '/receipt') {
+      const parts = []
+      req.on('data', (d) => parts.push(d))
+      req.on('end', () => {
+        receipts.push({
+          method: req.method,
+          query: u.search,
+          ...parseBody(req.headers['content-type'], Buffer.concat(parts)),
+        })
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(`<!doctype html><title>Received</title><h1>Received ${receipts.length}</h1>`)
+      })
+      return
+    }
+    if (pathname === '/data.json') {
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      return res.end('{"shown": "in the JSON viewer"}')
+    }
+    if (pathname === '/net/json') {
+      netHeaders.push({ url: pathname + u.search, headers: req.headers })
+      const body = '{"answer": "response-body-text"}'
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'content-length': String(body.length),
+        ...(searchParams.has('cookies') && { 'set-cookie': ['first=one; Path=/', 'second=two; Path=/'] }),
+      })
+      return res.end(body)
+    }
+    if (pathname === '/net/cut') {
+      res.writeHead(200, {
+        'content-type': 'text/plain',
+        'cache-control': 'no-store',
+        'x-observed': 'cut-short',
+      })
+      return res.write('the start of a body that never ends')
+    }
+    if (pathname === '/net/stream') {
+      res.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-store',
+        'x-observed': 'streaming',
+      })
+      res.write('data: one\n\n')
+      return streams.push(res)
+    }
+    if (pathname === '/net/cached') {
+      res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'max-age=3600' })
+      return res.end('kept')
+    }
+    if (pathname === '/sw.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' })
+      return res.end(
+        'self.addEventListener("install", () => self.skipWaiting());\nself.addEventListener("activate", (e) => e.waitUntil(fetch("/net/json?from=sw")));\n',
+      )
+    }
+    if (pathname === '/bytes') {
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-disposition': 'attachment; filename=bytes.bin',
+        'cache-control': 'no-store',
+      })
+      return res.end(BYTES)
+    }
     const file = /^\/pages\/([\w-]+\.html)$/.exec(pathname)?.[1]
     if (file) {
       const path = new URL('./pages/' + file, import.meta.url)
-      if (existsSync(path)) {
+      if (fs.existsSync(path)) {
         if (searchParams.has('cache')) res.removeHeader('cache-control')
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
         return res.end(
-          readFileSync(path, 'utf8')
+          fs
+            .readFileSync(path, 'utf8')
             .replaceAll('{{SAME}}', base)
             .replaceAll('{{CROSS}}', base.replace('127.0.0.1', 'localhost'))
             .replaceAll('{{BUSY}}', base.replace('127.0.0.1', 'busy.test')),
@@ -60,15 +170,89 @@ export async function startSite() {
         res.end()
     }
   })
+  const sockets = new Set() // upgraded to WebSocket, so the server no longer counts them
+  server.on('upgrade', (req, socket) => {
+    if (req.url !== '/ws') return socket.destroy()
+    sockets.add(socket)
+    const accept = crypto
+      .createHash('sha1')
+      .update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64')
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    )
+    socket.on('close', () => sockets.delete(socket))
+    socket.on('error', () => {})
+  })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const base = `http://127.0.0.1:${server.address().port}`
   return {
     hits,
+    receipts,
+    netHeaders,
+    endStreams: () => streams.splice(0).forEach((s) => s.end('data: two\n\n')),
+    cross: (p) => base.replace('127.0.0.1', 'localhost') + p,
     url: (path) => base + path,
     close() {
+      for (const socket of sockets) socket.destroy()
       server.close()
       server.closeAllConnections()
+    },
+  }
+}
+
+// Loopback TLS fixture with a fresh certificate for tls.test.
+export async function startTlsSite() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bridge-tls-'))
+  const [key, cert] = ['key.pem', 'cert.pem'].map((f) => path.join(dir, f))
+  let credentials
+  try {
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'ec',
+        '-pkeyopt',
+        'ec_paramgen_curve:prime256v1',
+        '-nodes',
+        '-days',
+        '1',
+        '-subj',
+        '/CN=tls.test',
+        '-addext',
+        'subjectAltName=DNS:tls.test',
+        '-keyout',
+        key,
+        '-out',
+        cert,
+      ],
+      { env: { PATH: process.env.PATH }, stdio: 'ignore' },
+    )
+    credentials = { key: fs.readFileSync(key), cert: fs.readFileSync(cert) }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+  const hits = []
+  const server = https.createServer(credentials, (req, res) => {
+    const u = new URL(req.url, 'https://localhost')
+    hits.push(u.pathname + u.search)
+    const title = (u.searchParams.get('title') || 'Page').replace(/[<&]/g, '')
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(`<!doctype html><title>${title}</title><h1>${title}</h1>`)
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const port = server.address().port
+  return {
+    hits,
+    http: (p) => `http://tls.test:${port}${p}`,
+    https: (p) => `https://tls.test:${port}${p}`,
+    close() {
+      server.closeAllConnections()
+      server.close()
     },
   }
 }

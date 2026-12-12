@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Editors</title>
+<style>[contenteditable]{border:1px solid #888;min-height:1.5em;margin:6px 0}</style></head>
+<body>
+<h1>Editors</h1>
+<div contenteditable="true" id="rewrite" aria-label="Rewriting editor">abc</div>
+<div contenteditable="true" id="plain" aria-label="Plain editor"></div>
+<div contenteditable="true" id="paras" aria-label="Paragraph editor"><p>start</p></div>
+<div contenteditable="true" id="sel" aria-label="Selection editor">abc</div>
+<div contenteditable="true" id="dropper" aria-label="Dropping editor">abc</div>
+<script>
+  // An editor that rewrites its text in its own way on every input.
+  const rewrite = document.getElementById("rewrite");
+  rewrite.addEventListener("input", () => (rewrite.textContent = rewrite.textContent.toUpperCase() + "!"));
+  // An editor that keeps only what was just typed, losing the rest.
+  const dropper = document.getElementById("dropper");
+  dropper.addEventListener("input", (e) => (dropper.textContent = e.data ?? ""));
+  // An editor that keeps one paragraph per line, as many rich-text editors do.
+  document.execCommand("defaultParagraphSeparator", false, "p");
+</script>
+</body></html>

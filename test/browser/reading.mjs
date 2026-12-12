@@ -52,6 +52,7 @@ export async function reading(t, m, site) {
     !after.isError && numbers.length && Math.min(...numbers) > maxRef,
     after.text,
   )
+  return next
 }
 
 async function outline({ t, m, site, snap }) {

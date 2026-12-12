@@ -199,6 +199,7 @@ with zipfile.ZipFile(sys.argv[1]) as xpi:
   for (const file of [
     'manifest.json', 'background.js', 'protocol.js', 'tabs.js', 'icons/on.svg', 'icons/off.svg',
     'dialogs.js', 'refs.js', 'pages.js', 'receiver/outline.js', 'receiver/entry.js',
+    'actions.js', 'network.js', 'api.js', 'receiver/actions.js', 'receiver/watch.js',
   ]) {
     assert.ok(entries.includes(file), file)
   }

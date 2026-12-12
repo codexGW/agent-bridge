@@ -193,7 +193,7 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
     },
   })
   function inject() {
-    for (const file of ['outline', 'entry']) {
+    for (const file of ['outline', 'actions', 'watch', 'entry']) {
       const script = readFileSync(
         new URL('../../extension/receiver/' + file + '.js', import.meta.url),
         'utf8',
@@ -205,6 +205,11 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
   const first = inject()
   assert.ok(Object.isFrozen(world.__agentBridgeOutline))
   assert.equal(Object.getOwnPropertyDescriptor(world, '__agentBridgeOutline').enumerable, false)
+  for (const name of ['__agentBridgeActions', '__agentBridgeWatch']) {
+    assert.equal(typeof world[name], 'function')
+    assert.ok(Object.isFrozen(world[name]))
+    assert.equal(Object.getOwnPropertyDescriptor(world, name).enumerable, false)
+  }
   assert.equal(first.existing, false)
   assert.ok(first.receiverId)
   assert.equal(inject().receiverId, first.receiverId)
@@ -215,6 +220,9 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
   assert.equal(read(msg, { id: 'test', tab: {} }), undefined)
   assert.equal((await read(msg, runtime)).value.pageWidth, 800)
   assert.equal((await read({ op: 'rect', args: { id: 1 } }, runtime)).value.stale, true)
+  assert.equal((await read({ op: 'preflight', args: { id: 1 } }, runtime)).value.stale, true)
+  assert.equal((await read({ op: 'settleNow' }, runtime)).value, true)
+  assert.match((await read({ op: 'step', args: { name: 'constructor' } }, runtime)).error, /unknown step/)
   assert.match((await read({ op: 'constructor' }, runtime)).error, /unknown operation/)
   events.pagehide({ persisted: true })
   events.pageshow({ persisted: true })
@@ -266,7 +274,7 @@ test('frame reads target exact documents, honor ref ownership, and discard incom
     injections,
     ['doc', 'child'].map((documentId) => ({
       target: { tabId: 1, documentIds: [documentId] },
-      files: ['receiver/outline.js', 'receiver/entry.js'],
+      files: ['receiver/outline.js', 'receiver/actions.js', 'receiver/watch.js', 'receiver/entry.js'],
     })),
   )
   assert.equal(await pages.tabFor({ ref: 'e2' }, async () => 4), 1)

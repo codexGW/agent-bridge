@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Gestures</title>
+<style>body{font:14px sans-serif;margin:20px;height:2600px} button,a,[role]{display:block;margin:4px 0} #ownMenu{display:none;border:1px solid #888;padding:4px} #far{position:absolute;top:2200px}</style>
+</head>
+<body>
+<h1>Gestures</h1>
+<button id="btn" ondblclick="window.c.dbl++">Gesture button</button>
+<button id="own">Own menu button</button>
+<div id="ownMenu" role="menu"><div role="menuitem" id="ownItem" onclick="window.c.ownItem++">Own menu item</div></div>
+<div id="cellRow"><div role="button" id="cell" style="width:200px;height:24px;background:#cfc">Redrawn cell</div></div>
+<a id="link" href="/page?title=Gesture+target">Gesture link</a>
+<a id="blank" href="/page?title=Gesture+blank" target="_blank">Gesture blank link</a>
+<button id="winOpen" onclick="window.c.winOpen++; window.open('/page?title=Gesture+popup')">Gesture window.open</button>
+<button id="alert" onclick="window.c.alerts++; alert('First click')">Gesture alert</button>
+<button id="leaves" onclick="this.remove()">Leaves on click</button>
+<div style="position:relative;height:40px"><button id="under" style="position:absolute;top:4px;left:0" ondblclick="window.c.underDbl++">Gesture under an overlay</button><div style="position:absolute;top:0;left:0;width:300px;height:40px;background:rgba(0,0,0,.2)"></div></div>
+<button id="far">Far gesture button</button>
+<script>
+  window.c = { dbl: 0, ownItem: 0, winOpen: 0, alerts: 0, underDbl: 0, cellNewDbl: 0 };
+  // Every pointer, mouse and key event, as the page sees it.
+  window.log = [];
+  const TYPES = ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointermove", "mousemove", "pointerdown", "mousedown", "contextmenu", "pointerup", "mouseup", "click", "auxclick", "dblclick", "keydown", "keyup"];
+  for (const type of TYPES)
+    document.addEventListener(type, (e) => log.push({ type, target: e.target.id || e.target.localName, trusted: e.isTrusted, button: e.button, buttons: e.buttons, detail: e.detail, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey, cls: e.constructor.name }), true);
+  // A button that shows a menu of its own on a right click.
+  const own = document.getElementById("own");
+  own.addEventListener("contextmenu", (e) => { e.preventDefault(); document.getElementById("ownMenu").style.display = "block"; });
+  // A cell its page redraws on a click: the new one is put in its place.
+  document.getElementById("cell").addEventListener("click", (e) => {
+    const n = document.createElement("div");
+    n.id = "cellNew";
+    n.setAttribute("role", "button");
+    n.style.cssText = e.target.style.cssText;
+    n.textContent = "Redrawn cell";
+    n.addEventListener("dblclick", () => c.cellNewDbl++);
+    e.target.replaceWith(n);
+  });
+  // Clicks on the links, kept across the page they open in this tab.
+  for (const id of ["link", "blank"]) document.getElementById(id).addEventListener("click", () => (sessionStorage[id] = (+sessionStorage[id] || 0) + 1));
+</script>
+</body>
+</html>

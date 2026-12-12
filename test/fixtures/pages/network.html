@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Network</title></head>
+<body>
+<h1>Network</h1>
+<iframe title="Frame" src="{{CROSS}}/pages/network-frame.html"></iframe>
+<script>
+  // On load: a JSON fetch with a header of the page's own (its answer sets
+  // two cookies), one that sends those cookies, a 404, a redirect chain, a
+  // port nothing listens on (?closed=PORT), a POST, a cached text fetched
+  // twice and a WebSocket opened. The title says when they're done.
+  addEventListener("load", async () => {
+    await fetch("/net/json?cookies", { headers: { "X-Agent-Test": "set by the page" } });
+    await fetch("/net/json?again");
+    await fetch("/no-such-thing");
+    await fetch("/redirect?to=" + encodeURIComponent("/redirect?to=" + encodeURIComponent("/net/json?chain")));
+    await fetch("http://127.0.0.1:" + new URLSearchParams(location.search).get("closed") + "/refused").catch(() => {});
+    await fetch("/receipt?posted", { method: "POST", body: new URLSearchParams({ note: "posted-body-text" }) });
+    await fetch("/net/cached");
+    await fetch("/net/cached");
+    await new Promise((done) => Object.assign(new WebSocket("ws://" + location.host + "/ws"), { onopen: done, onerror: done }));
+    document.title = "Network done";
+  });
+</script>
+</body>
+</html>
