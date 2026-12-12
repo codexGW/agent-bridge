@@ -214,7 +214,9 @@ test('doctor warns on tilde Zen wrapper and unregistered socket', t => {
     'bin/zen-tilde': '#!/bin/sh\nexec ~/' + ['.local', 'opt', 'zen', 'zen'].join('/') + ' "$@"\n',
   })
   chmodSync(join(root, 'bin/zen-tilde'), 0o755)
-  const out = run('sh', [join(repo, 'scripts/doctor.sh')], null, {
+  // Headless CI runners lack desktop packages (xdotool, metacity, AT-SPI), so doctor may exit 1.
+  const result = spawnSync('sh', [join(repo, 'scripts/doctor.sh')], {
+    encoding: 'utf8',
     env: {
       ...process.env,
       HOME: root,
@@ -223,9 +225,11 @@ test('doctor warns on tilde Zen wrapper and unregistered socket', t => {
       ZEN_BIN: join(root, 'bin/zen-tilde'),
     },
   })
-  assert.match(out, /WARN {2}Zen is a shell wrapper using \$HOME or ~\//)
-  assert.match(out, /WARN {2}Native host registration absent/)
-  assert.match(out, /WARN {2}Bridge socket absent/)
+  assert.ifError(result.error)
+  assert.ok(result.status === 0 || result.status === 1, result.stderr + result.stdout)
+  assert.match(result.stdout, /WARN {2}Zen is a shell wrapper using \$HOME or ~\//)
+  assert.match(result.stdout, /WARN {2}Native host registration absent/)
+  assert.match(result.stdout, /WARN {2}Bridge socket absent/)
 })
 
 test('install and uninstall use only a temporary HOME and checkout', t => {
