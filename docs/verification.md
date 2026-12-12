@@ -22,6 +22,9 @@ belong to another checkout. Its presence does not prove a working handshake.
 Run `npm run check` and `npm run test:unit`. These exercise the repository
 checks, the package build, temporary registration and helper arguments.
 Stage new files first so the tracked-file hygiene check includes them.
+To also guard against private host or machine names locally without committing
+them, point `AGENT_BRIDGE_HYGIENE_TERMS` at a private line-separated wordlist
+(or place a `hygiene-terms` file in the gitignored local folder).
 
 When implemented, use `npm run test:browser` for headless Zen and
 `npm run test:desktop` for headed Zen on a private Xvfb display and D-Bus

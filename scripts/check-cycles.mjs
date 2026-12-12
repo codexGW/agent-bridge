@@ -20,21 +20,40 @@ const layers = new Map([
   ['pages.js'], ['actions.js'], ['network.js', 'api.js'], ['background.js'],
 ].flatMap((names, layer) => names.map(name => ['extension/' + name, layer])))
 
+// Strip comments and quoted strings so dynamic import() checks avoid prose false positives
+// without masking template-literal expressions such as `${import(...)}`.
+function stripCommentsAndStrings(src) {
+  return src.replace(
+    /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,
+    ' ',
+  )
+}
+
 const graph = new Map()
 for (const dir of ['extension', 'host', 'mcp']) {
   const base = join(root, dir)
   if (!existsSync(base)) continue
   for (const name of readdirSync(base, { recursive: true })) {
-    if (!/\.m?js$/.test(name)) continue
-    const file = join(dir, name)
+    const relName = String(name).replaceAll('\\', '/')
+    const file = `${dir}/${relName}`
+    if (/\.cjs$/.test(relName)) {
+      throw Error(`CommonJS module not allowed: ${file}`)
+    }
+    if (!/\.m?js$/.test(relName)) continue
+    // Classic content scripts are not ES modules, but must never use dynamic import().
     const path = join(root, file)
-    const mod = new vm.SourceTextModule(readFileSync(path, 'utf8'), { identifier: file })
+    const source = readFileSync(path, 'utf8')
+    if (/\bimport\s*\(/.test(stripCommentsAndStrings(source))) {
+      throw Error(`Dynamic import() is disallowed in ${file}`)
+    }
+    if (file.startsWith('extension/receiver/')) continue
+    const mod = new vm.SourceTextModule(source, { identifier: file })
     const imports = mod.moduleRequests?.map(request => request.specifier) ?? mod.dependencySpecifiers
     const edges = []
     for (const spec of imports) {
       if (file === 'extension/protocol.js') throw Error('protocol.js may import nothing')
       const local = /^(?:\.{1,2}\/|\/|file:)/.test(spec)
-      const target = local ? relative(root, fileURLToPath(new URL(spec, pathToFileURL(path)))) : spec
+      const target = local ? relative(root, fileURLToPath(new URL(spec, pathToFileURL(path)))).replaceAll('\\', '/') : spec
       if (dir === 'extension') {
         if (!target.startsWith('extension/')) {
           throw Error(`${file} cannot import ${spec}`)

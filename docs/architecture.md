@@ -32,9 +32,12 @@ The numbers describe dependency order. `background.js` is the entry point.
 | 6 | `background.js` | Add-on lifecycle, connection and dispatch |
 
 `scripts/check-cycles.mjs` checks static imports and re-exports across
-`extension/`, `host/` and `mcp/`. Extension modules cannot import Node,
-host or MCP code. The shared protocol imports nothing and uses no environment
-globals. Only layers 0 and 6 have files in this milestone.
+`extension/`, `host/` and `mcp/`, rejects `.cjs` files and dynamic `import()`
+calls, and skips ESM graph parsing for classic scripts under
+`extension/receiver/`. ESLint also forbids dynamic `import()` in runtime code.
+Extension modules cannot import Node, host or MCP code. The shared protocol
+imports nothing and uses no environment globals. Only layers 0 and 6 have files
+in this milestone.
 
 ## Page receiver
 

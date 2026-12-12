@@ -11,7 +11,7 @@ Installing this build will not give an agent browser access.
 ## Build
 
 Use Node.js 20.18 or newer for the runtime. For development use Node.js 24
-(or 22.13+ on the 22 line for ESLint), npm, Git, Python 3 and `zip`.
+(or 22.13+ on the 22 line for ESLint), npm, Git and Python 3.
 The runtime has no npm dependencies.
 
 ```sh
