@@ -50,9 +50,12 @@ add-on and MCP client entry separately.
 | `close_tab` | Closes the given `tabId` and reports whether it is gone and which tab is current. |
 
 Open and navigate wait up to 20 seconds. Check `loaded`, the final URL and any
-error or note. A download can succeed without a new page. The server accepts
-`--no-activate` for compatibility with desktop input. Explicit `active: true`
-still selects a tab. Firefox limits access to privileged pages.
+error or note. A download can succeed without a new page. By default Zen syncs
+tabs across normal windows, so `agentsWindow: true` can show synced unloaded
+copies in `list_tabs` unless `zen.window-sync.enabled` is turned off in
+`about:config`. The server accepts `--no-activate` for compatibility with
+desktop input. Explicit `active: true` still selects a tab. Firefox limits
+access to privileged pages.
 
 ## Development
 

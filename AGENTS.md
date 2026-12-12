@@ -15,7 +15,9 @@ Zen runs the host and agents run the MCP server from the registered checkout.
 Keep it live. Develop in a separate worktree on a branch from `main`.
 Open a pull request and merge with a merge commit.
 Change `package.json`, `extension/manifest.json` and `CHANGELOG.md` together
-on every version bump. Keep personal paths and hostnames out of Git.
+on every version bump. Review `README.md` and `docs/` before every push or
+pull request so documentation stays accurate. Keep personal paths and hostnames
+out of Git.
 
 ## Repository map
 
@@ -43,5 +45,5 @@ Stop only harness-owned PIDs or process groups. Never kill browsers by name.
 - `npm run build` packages the unsigned XPI under `dist/`.
 - `scripts/install.sh` registers this checkout. `--uninstall` removes the entry.
   Test registration only with a disposable HOME.
-- `npm run test:browser` and `npm run test:desktop` require a real Zen binary
-  in `ZEN_BIN`. Until their milestones land, both commands exit nonzero.
+- `npm run test:browser` runs the isolated headless Zen suite (`ZEN_BIN` set
+  to Zen's executable). `npm run test:desktop` exits nonzero until Milestone 4.
