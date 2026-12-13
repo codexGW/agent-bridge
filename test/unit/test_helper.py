@@ -231,6 +231,40 @@ class KeyboardTests(unittest.TestCase):
             self.lib.XChangeKeyboardMapping.assert_not_called()
             self.assertEqual(x11.BOUND, {})
 
+    def test_unbind_clears_case_expanded_uppercase_letter_bindings(self):
+        # XKB expands a single-symbol uppercase Latin/Latin-1 bind (e.g. É or Q)
+        # into [lower, UPPER], so unbind must inspect both columns 0 and 1.
+        self.rows = [(11, 0), (0, 0), (0, 0)]
+        symbols = {b"Shift_L": 11, b"U00C9": 0xC9, b"U0051": 0x51}
+        expanded = {0xC9: (0xE9, 0xC9), 0x51: (0x71, 0x51)}
+        self.lib.XStringToKeysym.side_effect = lambda name: symbols.get(name, 0)
+
+        def mapping(_display, start, n, width):
+            width._obj.value = 2
+            return [ks for row in self.rows[start - 20:start - 20 + n] for ks in row]
+
+        def change(_display, code, _width, values, _n):
+            val = values[0]
+            self.rows[code - 20] = (0, 0) if val == 0 else expanded.get(val, (val, 0))
+
+        self.lib.XGetKeyboardMapping.side_effect = mapping
+        self.lib.XChangeKeyboardMapping.side_effect = change
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(x11, "BOUND", {}), mock.patch.object(x11, "journal", Path(root) / "keys.json"):
+            bound = x11.handle({"op": "bind", "keysyms": ["U00C9", "U0051"]})
+            self.assertEqual(bound, {"ok": True, "codes": [22, 21], "bound": ["U00C9", "U0051"]})
+            self.assertEqual(self.rows[1:], [(0x71, 0x51), (0xE9, 0xC9)])
+            with mock.patch.object(x11.time, "sleep"):
+                typed = x11.handle({"op": "type", "wid": 42, "text": "ÉQ"})
+            self.assertEqual(typed, {"ok": True})
+            self.assertEqual(self.events, [
+                (2, 20, 0), (2, 22, 1), (3, 22, 1), (3, 20, 1),
+                (2, 20, 0), (2, 21, 1), (3, 21, 1), (3, 20, 1),
+            ])
+            unbound = x11.handle({"op": "unbind", "codes": bound["codes"]})
+            self.assertEqual(unbound["ok"], True)
+            self.assertEqual(self.rows[1:], [(0, 0), (0, 0)])
+            self.assertEqual(x11.BOUND, {})
+
     def test_unmapped_keysym_stops_before_typing(self):
         result = x11.handle({"op": "type", "wid": 42, "text": "aé"})
         self.assertEqual(result["code"], "NOT_SENT")

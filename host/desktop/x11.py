@@ -137,13 +137,15 @@ def unbind(x, dpy, codes):
         if type(kc) is not int or kc not in BOUND:
             continue
         # A new display or another program may have repurposed this key.
+        # XKB expands a single-symbol uppercase letter binding to [lower, UPPER],
+        # placing the recorded keysym in column 1 rather than column 0.
         width = c.c_int()
         mapping = x.XGetKeyboardMapping(dpy, kc, 1, c.byref(width))
         if not mapping:
             raise Failure("NO_KEYS", "couldn't check a spare key")
-        current = mapping[0]
+        levels = [mapping[i] for i in range(min(width.value, 2))]
         x.XFree(mapping)
-        if current == BOUND[kc]:
+        if BOUND[kc] in levels:
             x.XChangeKeyboardMapping(dpy, kc, 1, (c.c_ulong * 1)(0), 1)
     x.XSync(dpy, 0)
     for kc in codes:
