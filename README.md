@@ -7,25 +7,42 @@ The add-on talks to a local native host. There are no runtime npm dependencies.
 
 ## Build
 
-Use Node.js 20.18 or newer for the runtime. For development use Node.js 24
-(or 22.13+ on the 22 line for ESLint), npm, Git and Python 3.
+**Runtime and packaging:** requires **Node.js 20.18+** and **Python 3**.
+Because both the runtime and XPI packaging have zero npm dependencies, build
+directly without running `npm ci`:
+
+```sh
+npm run build
+```
+
+The unsigned package is `dist/agent-bridge-1.0.0.xpi`.
+
+**Development and automated checks:** requires **Node.js 24** (or **22.13+**
+for ESLint v10), npm, Git and Python 3:
 
 ```sh
 npm ci
-npm run build
+npm test
 npm run doctor
 ```
 
-The unsigned package is `dist/agent-bridge-1.0.0.xpi`. Doctor checks the
-environment without starting Zen. It also checks OpenSSL and the prerequisites
-for the desktop suite, including Python GI with AT-SPI, Xvfb and Metacity.
+`npm run doctor` inspects the environment without starting Zen. It checks both
+runtime requirements and test-only prerequisites (Node.js 22+ plus `openssl`,
+`Xvfb`, `metacity`, `dbus-run-session`, `xprop`, `xev` and `xmodmap`), so a
+runtime-only machine without test packages will report `FAIL` on those
+test-only entries even when the bridge itself can run.
 
 ## Install and configure MCP
 
 Keep this checkout at a stable path. Run `scripts/install.sh` to register
 `host/host.mjs` with Zen. This replaces any existing Agent Bridge registration
-for your account. Open the built XPI in a Zen profile that permits unsigned
-add-ons. Make sure Zen can find `node` on its PATH.
+for your account. Make sure Zen can find `node` on its PATH.
+
+To install the unsigned add-on in Zen:
+
+1. Open `about:config` and set `xpinstall.signatures.required` to `false`.
+2. Open `about:addons`, click the gear icon, choose **Install Add-on From
+   File…** and select `dist/agent-bridge-1.0.0.xpi`.
 
 Configure your MCP client to start this stdio server as `agent-bridge`.
 Substitute the absolute path to the checkout for `$PWD` in clients that do
@@ -40,10 +57,12 @@ standing instructions to tell it when to use your signed-in browser.
 
 The toolbar button toggles the bridge. Blue means enabled, a gray slash
 means off and a red **!** signals a connection problem. Hover for the reason.
-Check the registration and Node.js path with `npm run doctor`. For a protocol
-mismatch, install the add-on and host from the same checkout, then restart
-Zen and the MCP server. After a lost reply, check the affected tabs before
-retrying. A command already sent may have taken effect.
+If Zen disconnects the native host after changing add-on permissions in
+`about:addons`, toggle the toolbar button off and on to reconnect. Check the
+registration and Node.js path with `npm run doctor`. For a protocol mismatch,
+install the add-on and host from the same checkout, then restart Zen and the
+MCP server. After a lost reply, check the affected tabs before retrying. A
+command already sent may have taken effect.
 
 Use `scripts/install.sh --uninstall` to remove the registration. Remove the
 add-on and MCP client entry separately.
