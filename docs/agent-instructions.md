@@ -1,0 +1,47 @@
+# Instructions for your agents
+
+Copy the block below into your `AGENTS.md`, `CLAUDE.md` or system prompt.
+It assumes you named the MCP server `agent-bridge`. Adapt the first paragraph
+if you use more than one browser.
+
+```markdown
+## My browser
+
+When I say "my browser", "this tab", "my tabs", "Zen" or refer to a site
+I'm signed into, use Zen through the agent-bridge MCP server. You're acting
+as me in my existing session. Use the app's built-in preview browser for
+pages you build or preview yourself.
+
+- For "this page", start with `snapshot` without a `tabId`. To find another
+  tab, use `list_tabs` with a title or URL fragment in `query`. Keep its
+  `tabId` for later calls because I may switch tabs.
+- Open new tabs in the background. For a separate work window, use
+  `open_tab` with `agentsWindow: true`. Use the returned tab id and check
+  `loaded` and the final URL. Close your own temporary tabs when done.
+  Leave mine in place unless I ask you to change them.
+- Use refs from a fresh snapshot. After an action, check `verified` and
+  `observed` when present. Take another `snapshot` with `diff: true` and the
+  same options before relying on the result or repeating an action.
+  On `STALE_REF`, take a new snapshot and use the new ref.
+- A real click can switch tabs. A new minimized agents' window may need
+  me to show it once for real clicks. Real keys and typing into a prompt
+  can bring the window forward.
+- For a blocking `dialog`, check the message and button labels, then call
+  `handle_dialog` with `tabId` and `accept`. For an accepted prompt, supply
+  `promptText` to replace the text. If you see `dialogs` or `WHICH_DIALOG`,
+  pass the intended candidate's `id` as `dialogId`. Ask me if you can't
+  tell which one belongs to the task. Check `dialogClosed` and read again.
+- If Agent Bridge isn't running, check whether Zen is open. If it's closed,
+  start Zen and try again. If Zen is open, ask me to check the bridge's
+  toolbar button. A gray slash means I need to turn it on. For a red `!`,
+  ask me to hover and read the connection error. Follow the tooltip's
+  recovery advice and check `list_tabs` when the badge clears. After a
+  lost reply or uncertain dialog answer, check the page before retrying.
+```
+
+The server already supplies tool descriptions and argument names. Add your
+own preferences for actions that need permission, such as sending a message
+or placing an order. The bridge uses your signed-in session and provides no
+separate confirmation step.
+
+For installation and connection help, see the [README](../README.md).

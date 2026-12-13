@@ -1,0 +1,335 @@
+# How Agent Bridge works
+
+Agent Bridge 1.0.0 connects an MCP client to a running Zen session on Linux
+with X11. The extension owns browser state. A Node.js native host handles
+local files and desktop operations. Each client starts its own Node.js MCP
+server. Both Node processes use only built-in modules at runtime.
+
+```text
+MCP client
+    ↕ stdio JSON-RPC
+mcp/server.mjs
+    ↕ Unix domain socket
+host/host.mjs  ┬─ host/desktop/helper.py --role atspi
+    ↕          └─ host/desktop/helper.py --role x11
+    ↕ native messaging
+extension/background.js
+    ↕ WebExtension APIs and document messages
+Zen tabs and isolated page receivers
+```
+
+## Connection and protocol
+
+The toolbar switch persists in local extension storage and defaults to on.
+When enabled, the background starts request capture and calls
+`runtime.connectNative('agent_bridge')`. Zen launches the executable
+registered by `scripts/install.sh`. The native host runs from that checkout,
+so moving it requires registration again.
+
+The two ends of the native port exchange UTF-8 JSON with a four-byte
+little-endian byte count before each message. The host reserves stdout
+for these frames. The socket and helper pipes use newline-delimited JSON.
+
+1. The extension sends `hello` with its package version and protocol.
+2. The host checks the integer from `extension/protocol.js`, currently
+   `PROTOCOL_VERSION = 1`. On agreement it returns `ready` with its own
+   version and protocol. The extension checks the reply within five seconds.
+3. The host checks the same protocol on every socket request. It can buffer
+   an early request for up to three seconds while waiting for `hello`.
+   Incompatibility produces `VERSION_MISMATCH`. A native mismatch also
+   ends the connection. MCP's negotiated protocol date is independent.
+
+Both Node processes use `AGENT_BRIDGE_SOCKET` if set, otherwise
+`$XDG_RUNTIME_DIR/agent-bridge.sock`, with `/run/user/<uid>` as the
+fallback runtime directory. The host checks an existing socket for a live
+listener. A second browser trying to use the same endpoint gets an error.
+
+On a connection failure the enabled icon stays blue and shows a red `!`.
+Its tooltip gives the reason. Reconnect attempts start one second apart
+and back off to 20 seconds. A successful handshake resets the delay.
+Switching off cancels retries, disconnects the port and clears capture.
+The gray slashed icon marks this state.
+
+## Following a tool call
+
+`mcp/tools.mjs` defines the 16 schemas. The server handles initialization,
+ping and tool discovery locally. It validates a call and opens a fresh
+socket so cancellation can close that call's connection independently.
+
+A request carries `id`, `protocol`, `method`, `params` and an absolute
+`deadline`. The MCP server gives the command 55 seconds to reach its turn
+and waits up to 60 seconds for a reply. The host assigns a unique id for
+the native port and remembers the socket and original id for the return
+trip. Two clients can use the same id without sharing a reply.
+
+The extension resolves the target tab before queueing reads and actions.
+Commands for one tab run in order. A failed command releases the next one.
+The connection and deadline are checked when the turn arrives. Calls for
+different tabs can overlap. `handle_dialog` bypasses this queue so it can
+unblock a page. `network_requests` and `browser_api` also run directly.
+
+The extension can send an `ask` back to the host while a tool is running.
+These operations have separate ids and return as `answer` on the same port.
+They time out after ten seconds at most. Upload reads also respect the
+remaining command deadline. Disconnecting rejects outstanding asks.
+
+The server returns text or formatted JSON as MCP text content. A screenshot
+has an image block followed by a text note. A connection failure before
+sending leaves the browser untouched. Once sent, cancellation, timeout or a
+lost reply can leave an operation in progress. Inspect the page before
+repeating it.
+
+## Extension modules
+
+The flat ES modules in `extension/` form seven layers. Imports may go down
+or stay within a layer as long as the graph remains acyclic.
+
+| Layer | Modules | Responsibility |
+| --- | --- | --- |
+| 0 | `protocol.js`, `refs.js` | Shared constants, ref allocation and lookup |
+| 1 | `desktop.js`, `dialogs.js` | Host requests, input turns, focus and dialog checks |
+| 2 | `tabs.js` | Window selection, tab lifecycle and load outcomes |
+| 3 | `pages.js` | Document access, page reads and geometry |
+| 4 | `actions.js` | Action steps, desktop gestures and observations |
+| 5 | `network.js`, `api.js` | Request history and Firefox API calls |
+| 6 | `background.js` | Toolbar, native connection, queues and dispatch |
+
+The shared protocol imports nothing. The host and MCP server import its
+constants directly. `scripts/check-cycles.mjs` checks the runtime graph,
+including same-layer imports, and rejects upward edges and dynamic imports.
+
+## Which tab receives a call?
+
+The focus tracker keeps normal and popup windows in recent focus order.
+It saves this order in session storage and accounts for changes during
+startup. Losing desktop focus to another application preserves the last
+browser selection. `list_tabs` puts the current tab first among matches,
+then sorts by recent access. Its `query` searches titles and URLs.
+
+`open_tab` defaults to a background tab. With `agentsWindow: true` it
+finds a normal window marked through the sessions API or creates one
+minimized. Creation can briefly take focus. Even after it has been shown,
+this window supplies the default tab only if no other eligible window has
+a selected tab. Use the returned `tabId` to keep working there.
+
+Open and navigate wait up to 20 seconds for a load outcome. Check `loaded`,
+the final URL and any reported error. A download can leave the page in
+place. Reading a discarded tab reloads it in the background. A ref supplies
+its own tab and must agree with any explicit `tabId`.
+
+## Reading an exact document
+
+Frames can navigate between listing and injection. `pages.js` enumerates
+the frame tree and targets a particular `documentId` in
+`scripting.executeScript`. It supplies four classic scripts in order from
+`extension/receiver/`, in the extension's isolated world.
+
+1. `outline.js` provides the DOM and ARIA walk, shadow and slot handling,
+   viewport measurements and box geometry.
+2. `actions.js` provides checks, individual action steps and state reads.
+3. `watch.js` provides short-lived mutation observation and the trusted
+   pointer event recorder used during real clicks.
+4. `entry.js` creates or reuses a receiver, gives the operations a common
+   element registry and dispatches messages from the background.
+
+One ordered file list gives the entry script its dependencies before it
+runs. No asynchronous `import()` needs to finish before the first message.
+The packaged scripts need no page-visible URLs or
+`web_accessible_resources` declaration. The page receives no ref attributes.
+
+Messages target both the frame and the document. Injection and receiver
+calls each have a five-second deadline with dialog checks. Reads recheck
+the document ids before returning. A frame id alone could point at a new
+document by then.
+
+## Ref lifetime and the back/forward cache
+
+A receiver assigns local ids to elements with a weak map and keeps weak
+references for lookup. At 10,000 entries it releases disconnected elements
+and older entries outside the current read. It reports released ids or,
+on overflow, the ids it still holds. Released ids are never reassigned.
+
+A public ref such as `e12` maps to the tab, frame, document, receiver and
+local id. Repeated reads of the same live element reuse the binding.
+Before issuing numbers, `refs.js` advances `refHighWater` by 4,096 in
+local extension storage. Concurrent requests share a reservation.
+Forgetting a document or tab invalidates its waiting requests, so a late
+write cannot recreate a binding after closure.
+
+Only the counter persists. A background restart skips any unused numbers
+in the last block. Old refs become unknown. A corrupt or exhausted counter
+stops allocation. Clearing the extension's data resets the counter.
+
+A persisted `pagehide` suspends a document in the back/forward cache
+(BFCache). Its refs fail with `STALE_REF` while away and can work again
+when that document returns. At most 30 suspended documents per tab are
+retained. Eviction, ordinary page exit and tab closure forget bindings.
+
+## Outlines and images
+
+Snapshots place child documents beneath their frame elements. The walk
+allows up to 30 documents, 100,000 nodes and three seconds of walker time.
+Each document also has limits of one second, 16 MiB of outline data and
+one million work units. Inaccessible frames and gaps are reported.
+
+The last complete outline per tab is the basis for `diff: true`. The
+documents, `interactive` setting and subtree ref must match. Comparison
+counts duplicate lines and distinguishes reordering from an unchanged
+outline. The display limit applies after comparison. A shortened full
+display retains its baseline. A partial read or cut diff clears it.
+
+Screenshots cover a viewport, full page or one ref. Element captures map
+boxes through clipping ancestors and scaled frames and account for tab
+zoom. The output scales to fit `maxWidth` and 8,000 pixels per side.
+Browser chrome, native menus and desktop dialogs lie outside this image.
+
+## What an action establishes
+
+Page actions check the element and its document before sending steps.
+Synthetic input works in background tabs. A page may ignore untrusted
+events. `force` directs synthetic clicks to an element even if covered.
+It cannot be combined with `real`.
+
+- `done` describes the steps taken, including interruptions.
+- `verified` reports a state readback where available. For example,
+  `upload_file` checks names and sizes on the file input. Server receipt
+  is a separate question. A click returns `verified: false` even when
+  the expected click event arrived.
+- `observed` records evidence such as navigation, an address change, tab
+  closure, child tabs and DOM changes. The watch starts before the step
+  and usually covers about half a second. Background timers can extend
+  it. If the document disappears or shadow coverage is incomplete,
+  `domChanged` can be unknown.
+- `dialogCheck` explains a gap in dialog inspection. A successful action
+  with this warning can still leave a dialog open.
+- `mayHaveReached` gives the id of another selected tab that could have
+  received input during a switch. Check both tabs before retrying.
+
+For uploads the host reads absolute paths in chunks of up to 512 KiB and
+returns base64 data and metadata. A detected file change stops the read.
+`evaluate` uses the optional `userScripts` permission to run in the MAIN
+world of the chosen document. It waits up to 30 seconds and returns plain
+JSON, with a marked string prefix for values over 50,000 JSON characters.
+
+## Desktop helpers
+
+The host starts two independent Python processes on demand, each with
+`python3 -I`, the helper script, a role and `--parent PID`.
+`--role atspi` loads accessibility support. `--role x11` loads the input
+code. A missing GI binding leaves X11 available. Each process reads only
+its own operations and requests a Linux parent-death signal.
+
+AT-SPI uses library timeouts of two and five seconds when supported.
+A host request that reaches six seconds fails pending requests for that
+role with `HELPER_TIMEOUT`. The host sends SIGTERM to that helper and
+escalates to SIGKILL after 300 ms if necessary. Unexpected exit yields
+`HELPER_STOPPED`. The next request waits for exit before starting a
+replacement. A blocked accessibility call cannot stall X11 cleanup.
+
+## Targeting input on X11
+
+Real clicks, keys and prompt typing share a turn queue. The extension
+marks the window title temporarily with a random prefix. The host uses
+`xdotool` with the browser PID and mark to find the X window. The extension
+tracks tab switches, including a switch away and back during input.
+
+The helper sends both pointer and keyboard events with `XSendEvent` and
+a zero event mask. This targets the window owner even with XInput2-only
+event selection, as on Zen 1.26b / Firefox 162. Event timestamps come
+from the X server. The physical pointer stays where the user left it.
+
+Keys need the selected tab and keyboard focus. The host checks desktop
+focus around delivery. The extension checks browser focus and can use
+up to eight F6 presses to reach the page. An open browser menu can take
+the key, including Escape. With `--no-activate`, desktop input that needs
+implicit tab selection or window activation is refused. Explicit
+`open_tab` with `active: true` still selects a tab.
+
+The X11 helper searches keyboard level 0 first and level 1 second,
+adding Shift for level 1. Symbols found only in higher columns may need
+AltGr or another group. It binds missing symbols to spare keycodes and
+resolves the sequence before typing. Modifier events surround each key
+and carry the state immediately before each transition.
+
+Before changing the map it journals each keycode and keysym per display.
+The host schedules unbinding after two seconds of inactivity. Orderly
+exit also releases bindings. On restart the helper reclaims matching
+entries and leaves repurposed keys alone. XKB can expand an uppercase
+binding to a lowercase and uppercase pair, so cleanup checks both levels.
+A malformed journal produces a stderr diagnostic and is discarded without
+guessing which bindings to clear.
+
+## Real clicks and gestures
+
+A real click selects its tab without asking to raise the window. A window
+created minimized may need to be shown once. The extension maps the point
+through the frame chain to screen pixels and arms a recorder on the
+element. It waits up to 1.5 seconds for trusted hover at that point.
+If hover fails, no press follows. Cleanup restores hover to the physical
+pointer or sends a leave event. Recorder listeners expire on disarm,
+page exit or after 15 seconds.
+
+Button presses and releases carry modifier flags. Hover carries none and
+no modifier key is pressed. The result lists `received` events and notes
+discrepancies in observed flags. A right click tracks the page's handling
+of `contextmenu` and browser menu events separately. The bridge leaves
+an open menu for the user or `press_key` to close.
+
+A real double click requests two left press/release pairs. At least 50 ms
+after the first, the extension checks for tab switches, new tabs, navigation,
+address changes and closure. It skips the second pair at 200 ms or later.
+The second targets the same point, even if a different element occupies it.
+Two pairs sent and a `dblclick` received are separate observations.
+
+If a completed first click opens and selects a child tab, the observed
+child belongs in `observed.newTabs`. With the terminal event recorded on
+the original target, this switch alone does not trigger `mayHaveReached`.
+A stopped second pair and an uncertain send are reported separately.
+
+## Finding and answering dialogs
+
+The AT-SPI helper locates the browser by PID and reads dialog text,
+button labels, field state and the containing panel. Its first request
+can enable session accessibility. The extension compares panel visibility
+with tab selection, excludes discarded tabs and compares known window
+titles after removing its own marks. It checks the exact page URL when
+available.
+
+In windows with 30+ tabs, Firefox can omit `DocURL` on background panels.
+Every otherwise matching tab stays eligible. A match is certain only for
+one unshared dialog in a known window. A changing tab set prompts up to
+two retries. Even a single candidate can be ambiguous.
+
+A definite match blocks page reads. Possible matches warn on reads and
+stop page actions before dispatch. Navigation and close watch for
+leave-page warnings. If a page call stalls, candidates at the deadline
+produce `DIALOG_OPEN`. Unavailable inspection pauses automatic checks
+for a minute. `handle_dialog` always requests a fresh list.
+
+For ambiguity, pass a listed `id` as `dialogId`. Without it the command
+returns `WHICH_DIALOG` and presses nothing. An accepted prompt with
+`promptText` gets Control+A followed by replacement text or Backspace.
+The helper checks exact readback before pressing the button.
+
+`dialogClosed` records whether the dialog disappeared within 1.5 seconds
+after the press. A helper timeout or exit during the answer can occur
+during this check. The button may already have been pressed. Inspect the
+page and any follow-up dialog before deciding what to do next.
+
+## Network history and browser APIs
+
+Passive `webRequest` listeners retain up to 500 rows and about 4 MiB per
+tab, keeping the newest row whole. Redirect hops have separate rows.
+Tab `-1` holds traffic without a tab. Headers can include cookies and
+tokens. Bodies and WebSocket messages are absent. Clearing drops finished
+rows for that tab, including rows outside the filter. Closing or discarding
+a tab removes its history. A session marker reveals capture loss after
+a background restart.
+
+`browser_api` resolves a path under `browser` or `navigator`, lists
+namespace members or calls a method on its owning object with JSON
+arguments. It describes non-JSON values with `$type` where possible.
+A single request cannot subscribe to an event stream.
+
+See the [architecture map](architecture.md), [verification guide](verification.md)
+and [manual release check](release-check.md) for code boundaries and tests.

@@ -1,0 +1,133 @@
+# Manual release check for Agent Bridge 1.0.0
+
+Run this after the [automated suites](verification.md). Use a real X11
+desktop with Cinnamon and Muffin, a disposable account and Zen profile,
+and the release XPI, host and MCP server from the same commit. Keep the
+usual Glance shortcut for this run. Record the commit, Zen and Firefox
+versions, keyboard layout, display scale and any unexpected focus change.
+
+## Set up
+
+- [ ] Follow the [installation steps](../README.md#install-and-configure-mcp)
+  in the test account. Check that the button is blue with no badge and
+  the MCP client lists 16 tools. Start without `--no-activate`.
+- [ ] From the checkout, serve the test pages on loopback. Keep this
+  terminal open. Use the printed URL followed by each filename below.
+
+```sh
+node --input-type=module -e '
+  import { startSite } from "./test/fixtures/server.mjs"
+  console.log((await startSite()).url("/pages/"))
+'
+```
+
+Keep a record of the test tab ids. On each new page, use `snapshot` to
+get fresh refs. Compare the results with the actual page and browser UI.
+
+## Tabs, forms and captures
+
+- [ ] With two normal windows open, select a tab. Call `list_tabs` and
+  check the current tab comes first. Use `open_tab` with the full URL for
+  `forms.html` and the numeric `windowId` from the other window. Check
+  `loaded`, title and URL. The original selection should stay put.
+- [ ] Filter `list_tabs` by that `windowId` and `query: "ORDER"`, then by
+  `query: "forms.html"`. Confirm the new tab appears in both. Try
+  `limit: 1` on an unfiltered list and check the omitted count.
+- [ ] Compare `snapshot` without arguments to the current tab. Read the
+  form by `tabId`, then with `interactive: true`. Check headings, controls
+  and readable labels. Capture it with `screenshot` in the background,
+  then try `fullPage: true` and a separate PNG using the Full name ref.
+  Compare the image bounds with the dimensions in the note.
+- [ ] Use `type` to fill Full name with `Ada`, `select_option` to set Fruit
+  with `option: "Banana"`, and `set_checked` with `checked: true` on
+  I agree twice. Check `verified`, including the second call leaving it
+  checked. Repeat the interactive snapshot with `diff: true` and inspect
+  the changed lines. Repeat once more without edits.
+- [ ] Use `upload_file` on Receipt file with `paths` containing the absolute
+  path to the checkout's `LICENSE`. Verify the filename and size. Use a
+  default `click` on Place order. Inspect `observed` and read the Received
+  page. Check that a ref from the old page gives `STALE_REF`.
+
+## Windows, gestures and keys
+
+- [ ] Open `real-gestures.html` with `agentsWindow: true`, omitting
+  `windowId`. Expect a new minimized window. Note any brief focus change.
+  Open `keys.html` the same way and check that it reuses the window.
+  Confirm the user's current tab remains the default for reads. Account
+  for any discarded copies created by Zen window sync.
+- [ ] Before showing that window, try `click` with `real: true` on Plain
+  button. If hover cannot reach the element, expect a first-show hint
+  and no press. Show the window once, minimize it again and repeat.
+  Check `received` against the fixture's `window.log` and make sure the
+  physical pointer stayed put. Show the window for the following checks.
+- [ ] Use `evaluate` with the gestures tab's `tabId` and
+  `expression: "window.log.slice(-12)"`. With user scripts disabled,
+  expect a permission explanation. Grant the permission in this test
+  profile and retry. Compare the `trusted` flags for default and real
+  clicks. Also read `document.title` using a ref inside a frame.
+- [ ] Use real middle-click and Control+Click on Gesture link. Compare
+  modifier flags, `auxclick` or `click` and `observed.newTabs` with what
+  opened. Try Shift+Click. Zen Glance can use Shift+Click by default to
+  show a preview. Record whether you got Glance or a new window.
+- [ ] Real double-click Stable button with `count: 2` and check
+  `window.c.stableDbl` and `dblclick`. Repeat on Gesture blank link.
+  If the first press opens a child, check that the second pair stops.
+  A child selected after a confirmed first click should appear as a new
+  tab without a spurious `mayHaveReached` warning.
+- [ ] Real right-click Own menu button, then Plain button. Compare the
+  page menu with the browser context menu and check `contextMenu`.
+  Call `press_key` with that `tabId` and `key: "Escape"`. Confirm the
+  browser menu closes. Browser menus are outside page screenshots.
+- [ ] On `keys.html`, type into Notes, switch away and use `press_key`
+  with `Control+A` and then `É`. Check selection, window focus, the
+  resulting text and `window.keys`. Type into Query and press Enter.
+  Confirm the receipt page and query string.
+- [ ] Start a second MCP server with `node mcp/server.mjs --no-activate`.
+  Target a nonselected tab with a real click and a real key. Expect
+  `NOT_IN_FRONT` and no tab switch. Check that a selected tab in an
+  unfocused window cannot take keys through this server. Focus it
+  yourself and repeat. Use the original server for the remaining steps.
+
+## Dialogs and compact mode
+
+- [ ] Use `navigate` to load `dialogs.html` in a test tab. Check the
+  final URL. Click Show alert, Ask confirm and Ask prompt in turn.
+  For each, inspect the dialog and use `handle_dialog` with its `tabId`.
+  Accept the alert, dismiss the confirm with `accept: false` and accept
+  the prompt with `promptText: "Ada"`. Compare `dialogClosed` and the
+  text on the page. Check a prompt with an empty replacement too.
+- [ ] Real-click Arm leave check, then navigate away. Choose the stay
+  button by its reported label and confirm the original page remains.
+  Repeat and leave. Check the destination before retrying any navigation.
+- [ ] In a window with 30+ loaded tabs, open `dialogs.html` in the
+  background. Use a default click on Ask confirm. Look for “Delete it?”
+  and an id in `dialog` or `dialogs`. Pass its string `id` as `dialogId`
+  with `accept: true`. Verify the result on the intended page without
+  switching tabs. Firefox can omit `DocURL` on these background panels.
+- [ ] To force an ambiguous match, load two background tabs at that same
+  URL in one window. Trigger Ask confirm in just one. Check the candidate
+  list and verify `handle_dialog` without an id returns `WHICH_DIALOG`
+  and leaves the dialog open. Answer by `dialogId` and check both pages.
+- [ ] Repeat the prompt, confirm, Enter and real click with Zen in compact
+  mode, toolbar and tab strip hidden. Move the physical pointer away from
+  the reveal edges. Check the target, focus and actual result each time.
+
+## Browser data and kill switch
+
+- [ ] Navigate to `network.html` and wait for “Network done”. Check
+  `network_requests` for redirects, `urlPattern: "net/json"` for fetches
+  and `failedOnly: true` for the 404. Check `headers: true` against
+  `X-Agent-Test`. Use `clear: true` and verify finished requests disappear.
+- [ ] Call `browser_api` with `method: "tabs"`, then `method: "tabs.get"`
+  and `args` containing the numeric test tab id. Compare the title, URL
+  and window id with `list_tabs`.
+- [ ] Reload the network fixture to repopulate the history. Toggle the
+  bridge off. Check the gray slashed icon and that `list_tabs` fails
+  after disconnection. Restart Zen and confirm the off state persists.
+  Turn it on and check reconnection. Repeat off/on without restarting
+  and verify earlier requests have gone. If a red `!` appears, record the
+  tooltip and resolve the connection problem before continuing.
+- [ ] Refresh the tab list after restart. Use `close_tab` on test tabs,
+  check `gone` and the current tab, and close test windows. Stop the
+  fixture server with Ctrl+C. Record pass, fail or untested for each
+  section and keep session logs out of Git.

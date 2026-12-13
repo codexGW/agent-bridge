@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import runpy
@@ -62,6 +63,20 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(atspi["handle"]({"op": "list", "pid": 1})["code"], "UNAVAILABLE")
             with mock.patch.object(x11, "on_display", return_value="free"):
                 self.assertEqual(x11.handle({"op": "resync"}), {"ok": True, "grab": "free"})
+
+    def test_reclaim_discards_corrupt_journal_before_touching_display(self):
+        corrupt = ['{"20":', '[]', '{"bad": 1}', '{"20": 1, "21": "2"}', '{"20": true}', '{"20": 1.5}']
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(x11, "BOUND", {}), \
+                mock.patch.object(x11, "journal", None), mock.patch.object(x11, "on_display") as display:
+            file = Path(root) / "keys.json"
+            for data in corrupt:
+                with self.subTest(data=data), mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                    file.write_text(data)
+                    x11.reclaim(file)
+                    self.assertIn("corrupt X11 key journal", err.getvalue())
+                    self.assertFalse(file.exists())
+                    self.assertEqual(x11.BOUND, {})
+                    display.assert_not_called()
 
     def test_pointer_restores_error_handler(self):
         for failure in (None, "send", "sync"):

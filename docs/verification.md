@@ -24,13 +24,15 @@ checks, the package build, temporary registration, helper arguments, framing,
 the host and MCP processes, focus recovery and tab commands with mock events.
 They also check ref allocation and eviction, dialog probes, ordered receiver
 scripts, exact frame targeting, diffs, screenshot blocks and pre-send failures.
-Milestone 3 adds gesture validation, editor text checks, dialog outcomes,
+The action tests cover gesture validation, editor text checks, dialog outcomes,
 chunked file reads, request retention and API serialization. The transport
 tests check all 16 tool names, array arguments and `--no-activate`. A stalled
 helper fixture checks process isolation. Fake Xlib, clocks and event targets
 exercise keycode recovery, modifier order, Unicode typing, window targeting,
 X error handler restoration, trusted-event filtering and cleanup. Check modifier
-discrepancies and combined click and cleanup errors.
+discrepancies and combined click and cleanup errors. Regression tests cover
+lost dialog answers, interrupted prompt typing, corrupt X11 journals and
+document or tab removal while reserving refs.
 Stage new files first so the tracked-file hygiene check includes them.
 To also guard against private host or machine names locally without committing
 them, point `AGENT_BRIDGE_HYGIENE_TERMS` at a private line-separated wordlist
@@ -76,15 +78,24 @@ The throwaway profile disables Zen's developer callout and Glance shortcut
 so the test controls stay visible and Shift+Click opens a window. The
 `xdotool` and Python fixtures share a log and can pause a window command
 or a key or text request to test focus changes and ordering.
-A passing Xvfb run leaves real Cinnamon qualification for Milestone 5.
+
+### Real desktop qualification
+
+Use the [release checklist](release-check.md) in a disposable Zen session on
+a real Cinnamon desktop with Muffin under X11. Compare all 16 tools with
+visible outcomes, including compact mode, Glance, window focus, first show
+of a minimized window, menus and dialog selection in a large tab set.
+Record this result separately from Xvfb with Metacity. Each window manager
+can handle activation and minimized windows differently.
 
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
 Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.0.0.xpi`.
-Expect `manifest.json`, two icons and the background, tabs, protocol, refs,
-desktop, dialogs, pages, actions, network and API modules. Under `receiver/` expect
-`outline.js`, `actions.js`, `watch.js` and `entry.js`.
+Expect 17 entries in total, including `manifest.json`, two icons and the
+background, tabs, protocol, refs, desktop, dialogs, pages, actions, network
+and API modules. Under `receiver/` expect `outline.js`, `actions.js`,
+`watch.js` and `entry.js`.
 Keep machine-specific logs outside Git.
 
 ## 5. Cleanup
@@ -104,6 +115,4 @@ browser processes, settings and profile files untouched.
 | 2 | Page reading | Frame outlines, references and screenshot fixtures |
 | 3 | Actions, network and browser APIs | Page events, receipts, request logs and browser state |
 | 4 | Desktop | Isolated X11 input and AT-SPI dialog tests |
-| 5 | Integration and release | All 16 tools and release checks |
-
-Milestone 5 describes planned verification.
+| 5 | Integration and release | 17-file XPI, automated suites and [all 16 tools on Cinnamon/Muffin](release-check.md) |

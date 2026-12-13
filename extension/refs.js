@@ -27,6 +27,7 @@ export function createRefs(storage) {
   let next = null // the next number to issue
   let limit = null // the last number of the reserved range
   let reserving = null
+  const pending = new Set() // issues waiting for storage, invalidated on document or tab removal
   const byRef = new Map() // n -> what ref n points at
   const byKey = new Map() // `${documentId}|${receiverId}|${localId}` -> n
   const suspended = new Map() // documentId -> tabId
@@ -47,14 +48,6 @@ export function createRefs(storage) {
     limit = hw + BLOCK
   }
 
-  async function number() {
-    while (next === null || next > limit) {
-      reserving ??= reserve().finally(() => (reserving = null))
-      await reserving
-    }
-    return next++
-  }
-
   function forget(n) {
     const b = byRef.get(n)
     if (!b) return
@@ -69,8 +62,20 @@ export function createRefs(storage) {
       const k = key(b)
       let n = byKey.get(k)
       if (n === undefined) {
-        n = await number()
-        if (byKey.has(k)) return `e${byKey.get(k)}` // issued meanwhile
+        while (next === null || next > limit) {
+          const request = { tabId: b.tabId, documentId: b.documentId }
+          pending.add(request)
+          try {
+            reserving ??= reserve().finally(() => (reserving = null))
+            await reserving
+          } finally {
+            pending.delete(request)
+          }
+          if (request.forgotten)
+            throw new RefError(ERRORS.STALE_REF, 'the page went away while issuing a ref; take a new snapshot')
+          if (byKey.has(k)) return `e${byKey.get(k)}` // issued meanwhile
+        }
+        n = next++
         byKey.set(k, n)
         byRef.set(n, {
           tabId: b.tabId,
@@ -112,6 +117,7 @@ export function createRefs(storage) {
       suspended.delete(documentId)
     },
     forgetDocument(documentId) {
+      for (const r of pending) if (r.documentId === documentId) r.forgotten = true
       suspended.delete(documentId)
       for (const [n, b] of byRef) if (b.documentId === documentId) forget(n)
     },
@@ -131,6 +137,7 @@ export function createRefs(storage) {
         if (b.documentId === documentId && b.receiverId === receiverId && !keep.has(b.localId)) forget(n)
     },
     forgetTab(tabId) {
+      for (const r of pending) if (r.tabId === tabId) r.forgotten = true
       for (const [d, t] of suspended) if (t === tabId) suspended.delete(d)
       for (const [n, b] of byRef) if (b.tabId === tabId) forget(n)
     },

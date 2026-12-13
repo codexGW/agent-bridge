@@ -461,6 +461,68 @@ test('missing DocURL retains candidates, with certainty only for a unique non-di
   useHost(null)
 })
 
+function promptFixture(t, fail) {
+  state.tabs = [{ id: 2, windowId: 1, active: true }]
+  state.windows = [{ id: 1, title: 'Test', focused: true }]
+  browser.windows.get = async () => state.windows[0]
+  browser.windows.update = async () => {}
+  const prompt = {
+    id: '8',
+    kind: 'prompt',
+    front: true,
+    window: 'Test',
+    buttons: [{ label: 'OK', default: true }],
+  }
+  const calls = []
+  useHost(async (op, args) => {
+    calls.push([op, args])
+    if (op === 'dialogs') return { ok: true, dialogs: [prompt] }
+    return fail(op, args) ?? { ok: true, focused: true }
+  })
+  t.after(() => useHost(null))
+  return calls
+}
+
+test('dialog helper failures during the answer can follow a button press', async (t) => {
+  let code
+  promptFixture(t, (op) => (op === 'answerDialog' ? { ok: false, code, error: 'answer failed' } : null))
+  for (const [failure, reason] of [['HELPER_TIMEOUT', 'timed out'], ['HELPER_STOPPED', 'stopped']]) {
+    code = failure
+    for (const promptText of [undefined, 'hello']) {
+      await assert.rejects(handleDialog({ tabId: 2, accept: true, promptText }, {}), (e) => {
+        assert.equal(e.code, code)
+        assert.ok(e.message.includes(reason))
+        assert.match(e.message, /button may have been pressed.*Check the page before retrying/)
+        assert.doesNotMatch(e.message, /wasn't answered/)
+        return true
+      })
+    }
+  }
+  for (code of ['NO_DIALOG', 'TEXT_NOT_SET', 'BAD_REQUEST'])
+    await assert.rejects(handleDialog({ tabId: 2, accept: true, promptText: 'hello' }, {}), {
+      code,
+      message: /the dialog wasn't answered: answer failed/,
+    })
+})
+
+test('prompt errors after Control+A report the selection and never attempt a button press', async (t) => {
+  const calls = promptFixture(t, (op, args) => {
+    if (op === 'typeText' || args.key === 'Backspace')
+      return { ok: false, code: 'HELPER_STOPPED', error: 'keyboard helper stopped' }
+  })
+  for (const promptText of ['hello', '']) {
+    await assert.rejects(handleDialog({ tabId: 2, accept: true, promptText }, {}), {
+      code: 'HELPER_STOPPED',
+      message: /Control\+A.*select the field's text.*keyboard helper stopped.*Nothing more was typed.*nothing was pressed/,
+    })
+  }
+  assert.deepEqual(
+    calls.filter(([op]) => op === 'sendKey').map(([, args]) => args.key),
+    ['Control+A', 'Control+A', 'Backspace'],
+  )
+  assert.equal(calls.some(([op]) => op === 'answerDialog'), false)
+})
+
 test('desktop turns recheck wanted after waiting, even after a rejected turn', async () => {
   let current = true
   const first = oneKeyboard(async () => {

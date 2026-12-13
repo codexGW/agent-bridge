@@ -286,6 +286,11 @@ export async function handleDialog(
   wanted?.()
   const typing = text !== undefined && accept
   let front = null
+  let answering = false
+  const answer = () => {
+    answering = true
+    return host('answerDialog', { dialog: d.id, accept, ...(typing && { text }) })
+  }
   let r
   try {
     // The text is typed (the browser's accessibility doesn't take it any
@@ -293,11 +298,19 @@ export async function handleDialog(
     // keys take their turn with press_key's.
     r = typing
       ? await oneKeyboard(
-          async () => (front = await typeIntoPrompt(tabId, d, text, activate)).answered,
+          async () => (front = await typeIntoPrompt(tabId, d, text, activate, answer)).answered,
           wanted,
         )
-      : await host('answerDialog', { dialog: d.id, accept })
+      : await answer()
   } catch (e) {
+    // The helper can disappear during the closure check, after pressing the button.
+    if (answering && (e.code === 'HELPER_TIMEOUT' || e.code === 'HELPER_STOPPED')) {
+      const reason = e.code === 'HELPER_TIMEOUT' ? 'timed out' : 'stopped'
+      throw failure(
+        `The helper ${reason} while answering the dialog (${e.message}). The button may have been pressed. Check the page before retrying.`,
+        e.code,
+      )
+    }
     throw failure(e.typed ? e.message : `the dialog wasn't answered: ${e.message}`, e.code)
   }
   const notes = [
@@ -328,7 +341,7 @@ export async function handleDialog(
 // new text typed over it (Backspace for none), each key sent only while the
 // tab is still its window's selected tab and the field has the focus, and
 // checked again after; then OK, once the field reads back exactly the text.
-async function typeIntoPrompt(tabId, d, text, activate) {
+async function typeIntoPrompt(tabId, d, text, activate, answer) {
   const front = await toFront(tabId, activate, 'nothing was typed or pressed')
   const stop = (message, code) => Object.assign(failure(message, code), { typed: true })
   try {
@@ -359,9 +372,14 @@ async function typeIntoPrompt(tabId, d, text, activate) {
         )
     }
     await send('sendKey', { key: 'Control+A' }, "Control+A (selecting the field's text)")
-    if (text) await send('typeText', { text }, 'the text')
-    else await send('sendKey', { key: 'Backspace' }, 'Backspace (clearing the field)')
-    front.answered = await host('answerDialog', { dialog: d.id, accept: true, text })
+    try {
+      if (text) await send('typeText', { text }, 'the text')
+      else await send('sendKey', { key: 'Backspace' }, 'Backspace (clearing the field)')
+    } catch (e) {
+      const detail = e.typed ? e.message : `${e.message}. Nothing more was typed, and nothing was pressed.`
+      throw stop(`Control+A was already sent to select the field's text. ${detail}`, e.code)
+    }
+    front.answered = await answer()
     return front
   } finally {
     await unmark(front)

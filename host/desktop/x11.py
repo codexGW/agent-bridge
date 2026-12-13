@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import time
 
 
@@ -174,7 +175,18 @@ def reclaim(path=None):
     display = os.environ.get("DISPLAY", "").replace("/", "_")
     journal = Path(path) if path else runtime / f"agent-bridge-keys-{display}.json"
     if journal.exists():
-        BOUND.update({int(k): v for k, v in json.loads(journal.read_text()).items()})
+        try:
+            saved = json.loads(journal.read_text())
+            if not isinstance(saved, dict) or any(
+                not k.isdecimal() or type(v) is not int for k, v in saved.items()
+            ):
+                raise ValueError("expected integer keycodes and keysyms")
+            bindings = {int(k): v for k, v in saved.items()}
+        except ValueError:
+            print("Discarding corrupt X11 key journal", file=sys.stderr)
+            journal.unlink(missing_ok=True)
+            return
+        BOUND.update(bindings)
         on_display(lambda x, d: unbind(x, d, list(BOUND)))
 
 

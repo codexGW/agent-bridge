@@ -1,6 +1,8 @@
 # Architecture
 
-Milestone 4 connects all 16 MCP tools through the local host.
+Agent Bridge 1.0.0 connects all 16 MCP tools through the local host.
+For a walkthrough of a call, including deadlines, input delivery and the
+evidence in each result, see [How it works](how-it-works.md).
 
 ```text
 Agent ↔ mcp/server.mjs ↔ host/host.mjs ↔ extension/background.js
