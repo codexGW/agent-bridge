@@ -486,12 +486,16 @@ function promptFixture(t, fail) {
 test('dialog helper failures during the answer can follow a button press', async (t) => {
   let code
   promptFixture(t, (op) => (op === 'answerDialog' ? { ok: false, code, error: 'answer failed' } : null))
-  for (const [failure, reason] of [['HELPER_TIMEOUT', 'timed out'], ['HELPER_STOPPED', 'stopped']]) {
+  for (const [failure, reason] of [
+    ['HELPER_TIMEOUT', 'the helper timed out'],
+    ['HELPER_STOPPED', 'the helper stopped'],
+    ['TIMEOUT', 'the host timed out'],
+  ]) {
     code = failure
     for (const promptText of [undefined, 'hello']) {
       await assert.rejects(handleDialog({ tabId: 2, accept: true, promptText }, {}), (e) => {
         assert.equal(e.code, code)
-        assert.ok(e.message.includes(reason))
+        assert.ok(e.message.startsWith(reason), e.message)
         assert.match(e.message, /button may have been pressed.*Check the page before retrying/)
         assert.doesNotMatch(e.message, /wasn't answered/)
         return true

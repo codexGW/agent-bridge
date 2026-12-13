@@ -65,7 +65,17 @@ class HelperTests(unittest.TestCase):
                 self.assertEqual(x11.handle({"op": "resync"}), {"ok": True, "grab": "free"})
 
     def test_reclaim_discards_corrupt_journal_before_touching_display(self):
-        corrupt = ['{"20":', '[]', '{"bad": 1}', '{"20": 1, "21": "2"}', '{"20": true}', '{"20": 1.5}']
+        corrupt = [
+            '{"20":',
+            '[]',
+            '{"bad": 1}',
+            '{"20": 1, "21": "2"}',
+            '{"20": true}',
+            '{"20": 1.5}',
+            '{"5": 97}',
+            '{"300": 97}',
+            '{"20": 0}',
+        ]
         with tempfile.TemporaryDirectory() as root, mock.patch.object(x11, "BOUND", {}), \
                 mock.patch.object(x11, "journal", None), mock.patch.object(x11, "on_display") as display:
             file = Path(root) / "keys.json"

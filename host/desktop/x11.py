@@ -178,9 +178,10 @@ def reclaim(path=None):
         try:
             saved = json.loads(journal.read_text())
             if not isinstance(saved, dict) or any(
-                not k.isdecimal() or type(v) is not int for k, v in saved.items()
+                not k.isdecimal() or not (8 <= int(k) <= 255) or type(v) is not int or v <= 0
+                for k, v in saved.items()
             ):
-                raise ValueError("expected integer keycodes and keysyms")
+                raise ValueError("expected X11 keycodes (8-255) and positive keysyms")
             bindings = {int(k): v for k, v in saved.items()}
         except ValueError:
             print("Discarding corrupt X11 key journal", file=sys.stderr)

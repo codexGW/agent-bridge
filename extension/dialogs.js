@@ -303,11 +303,17 @@ export async function handleDialog(
         )
       : await answer()
   } catch (e) {
-    // The helper can disappear during the closure check, after pressing the button.
-    if (answering && (e.code === 'HELPER_TIMEOUT' || e.code === 'HELPER_STOPPED')) {
-      const reason = e.code === 'HELPER_TIMEOUT' ? 'timed out' : 'stopped'
+    // The helper or host wait can end during the closure check, after pressing the button.
+    if (
+      answering &&
+      (e.code === 'HELPER_TIMEOUT' || e.code === 'HELPER_STOPPED' || e.code === ERRORS.TIMEOUT)
+    ) {
+      const what =
+        e.code === ERRORS.TIMEOUT
+          ? 'the host timed out'
+          : `the helper ${e.code === 'HELPER_TIMEOUT' ? 'timed out' : 'stopped'}`
       throw failure(
-        `The helper ${reason} while answering the dialog (${e.message}). The button may have been pressed. Check the page before retrying.`,
+        `${what} while answering the dialog (${e.message}). The button may have been pressed. Check the page before retrying.`,
         e.code,
       )
     }
@@ -377,7 +383,7 @@ async function typeIntoPrompt(tabId, d, text, activate, answer) {
       else await send('sendKey', { key: 'Backspace' }, 'Backspace (clearing the field)')
     } catch (e) {
       const detail = e.typed ? e.message : `${e.message}. Nothing more was typed, and nothing was pressed.`
-      throw stop(`Control+A was already sent to select the field's text. ${detail}`, e.code)
+      throw stop(`Control+A was already sent to select the field's text; ${detail}`, e.code)
     }
     front.answered = await answer()
     return front
