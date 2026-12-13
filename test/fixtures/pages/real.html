@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Real clicks</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  button, .box { display: block; margin: 8px; width: 160px; height: 40px; }
+  .box { background: #ddd; }
+  #cover { position: relative; }
+  #veil { position: absolute; left: 0; top: 0; width: 200px; height: 56px; background: rgba(0, 0, 0, 0.2); }
+  iframe { display: block; width: 300px; height: 70px; margin: 8px; border: 2px solid #888; }
+  #spacer { height: 1600px; }
+</style>
+</head>
+<body>
+<button id="copy">Copy</button>
+<button id="other">Other</button>
+<div id="hover" class="box">Hover me</div>
+<a id="next" href="/page?title=Next">Next page</a>
+<button id="alert" onclick="log('alert', 'click', event.isTrusted); alert('Clicked for real'); log('alert', 'closed')">Alert</button>
+<button id="replace" onclick="location.replace('/page?title=Replaced')">Replace page</button>
+<button id="close" onclick="window.close()">Close tab</button>
+<div id="cover"><button id="covered">Covered</button><div id="veil"></div></div>
+<iframe title="Same-site frame" src="/pages/real-frame.html?same"></iframe>
+<iframe title="Cross-site frame" src="{{CROSS}}/pages/real-frame.html?cross"></iframe>
+<div id="spacer"></div>
+<button id="far">Far</button>
+<script>
+  // What the page got: [element, event, isTrusted, more], in order. Frames post theirs.
+  window.events = [];
+  function log(...x) { window.events.push(x); }
+  // A trusted press or click anywhere in the page: ["page", event, the element's id or name].
+  for (const t of ["pointerdown", "mousedown", "click"]) addEventListener(t, (e) => e.isTrusted && log("page", t, e.target.id || e.target.nodeName), true);
+  for (const id of ["copy", "other", "covered", "far"]) {
+    for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) document.getElementById(id).addEventListener(t, (e) => log(id, t, e.isTrusted, e.detail));
+  }
+  // A button that copies to the clipboard, which the browser allows only on a user gesture.
+  document.getElementById("copy").addEventListener("click", () => {
+    log("copy", "activation", navigator.userActivation.isActive);
+    navigator.clipboard.writeText("copied for real").then(() => log("copy", "clipboard", "written"), (err) => log("copy", "clipboard", String(err?.name ?? err)));
+  });
+  for (const id of ["copy", "other", "hover"]) document.getElementById(id).addEventListener("mouseover", (e) => log(id, "mouseover", e.isTrusted));
+  addEventListener("message", (e) => Array.isArray(e.data) && log(...e.data));
+</script>
+</body>
+</html>

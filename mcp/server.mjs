@@ -8,7 +8,7 @@ import { INSTRUCTIONS, TOOLS } from './tools.mjs'
 
 // --no-activate controls implicit desktop activation. None of the tab or reading
 // commands need it. Explicit open_tab.active still selects the requested tab.
-parseArgs({ options: { 'no-activate': { type: 'boolean' } } })
+const { values } = parseArgs({ options: { 'no-activate': { type: 'boolean' } } })
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const protocols = ['2025-06-18', '2025-03-26', '2024-11-05']
 const CALL_TIMEOUT_MS = 60_000
@@ -114,9 +114,14 @@ async function callTool({ name, arguments: args = {} }, signal) {
     if (name === 'click' && object(args)) {
       // A null gesture option is the same as leaving it out.
       for (const key of ['button', 'modifiers', 'count']) if (args[key] === null) delete args[key]
-      if (args.real === true) throw Error('Real clicks arrive in Milestone 4. Nothing was done.')
+      if (args.real && args.force) throw Error("real and force can't go together. Nothing was done.")
     }
     validate(tool.inputSchema, args)
+    if (
+      values['no-activate'] &&
+      (name === 'press_key' || name === 'handle_dialog' || (name === 'click' && args.real === true))
+    )
+      args.activate = false
   } catch (error) {
     return text(`${ERRORS.INVALID_REQUEST}: Invalid arguments for ${name}: ${error.message}`, true)
   }

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { createNativeDecoder, encodeNative, lines, socketPath } from '../../host/framing.mjs'
 import { PROTOCOL_VERSION as protocol, ERRORS } from '../../extension/protocol.js'
@@ -22,7 +22,7 @@ test('UTF-8 lines and native frames survive split headers, code points, batches 
     const feed = native
       ? createNativeDecoder((m) => found.push(m))
       : lines((line) => found.push(JSON.parse(line)))
-    for (let i = 0; i < chunks.length;) {
+    for (let i = 0; i < chunks.length; ) {
       const size = i < 40 ? 1 : 1009
       feed(chunks.subarray(i, i + size))
       i += size
@@ -157,7 +157,7 @@ for (const how of ['EOF', 'SIGTERM', 'SIGINT']) {
 }
 
 integration(
-  'MCP negotiates, lists 14 tools, validates before connecting and reports NOT_RUNNING',
+  'MCP negotiates, lists 16 tools, validates before connecting and reports NOT_RUNNING',
   async (t) => {
     const f = fixture(t)
     const m = f.mcp()
@@ -190,12 +190,14 @@ integration(
         'select_option',
         'set_checked',
         'upload_file',
+        'press_key',
+        'handle_dialog',
         'evaluate',
         'network_requests',
         'browser_api',
       ],
     )
-    assert.ok(!Object.hasOwn(tools.find((tool) => tool.name === 'click').inputSchema.properties, 'real'))
+    assert.ok(Object.hasOwn(tools.find((tool) => tool.name === 'click').inputSchema.properties, 'real'))
     assert.equal(tools[0].inputSchema.properties.limit.default, 50)
     const call = (name, args) => rpc('tools/call', { name, arguments: args })
     for (const args of [
@@ -213,7 +215,9 @@ integration(
       assert.match((await call('list_tabs', args)).content[0].text, /^INVALID_REQUEST:/)
     }
     for (const [name, args] of [
-      ['click', { ref: 'e1', real: true }],
+      ['click', { ref: 'e1', real: true, force: true }],
+      ['press_key', { tabId: 3 }],
+      ['handle_dialog', { tabId: 3, accept: 'yes' }],
       ['click', { ref: 'e1', button: 'back' }],
       ['click', { ref: 'e1', count: 3 }],
       ['click', { ref: 'e1', modifiers: ['Ctrl'] }],
@@ -259,6 +263,9 @@ integration(
     await handshake(host)
     const m = f.mcp(['--no-activate'])
     for (const [name, args] of [
+      ['click', { ref: 'e1', real: true, button: 'right' }],
+      ['press_key', { tabId: 3, key: 'Enter' }],
+      ['handle_dialog', { tabId: 3, dialogId: '8', accept: true }],
       ['open_tab', { url: 'https://example.org/', agentsWindow: true, active: true }],
       ['click', { ref: 'e1', button: 'left', modifiers: ['Control', 'Meta', 'Alt', 'Shift'], count: 2 }],
       ['type', { ref: 'e1', text: 'values', clear: false, submit: true }],
@@ -279,7 +286,10 @@ integration(
       const forwarded = await host.read()
       assert.equal(forwarded.protocol, protocol)
       assert.equal(forwarded.method, name)
-      assert.deepEqual(forwarded.params, args)
+      assert.deepEqual(
+        forwarded.params,
+        args.real || ['press_key', 'handle_dialog'].includes(name) ? { ...args, activate: false } : args,
+      )
       assert.ok(forwarded.deadline >= before + 55_000 && forwarded.deadline <= Date.now() + 55_000)
       host.send({ id: forwarded.id, error: { code: 'EXPIRED', message: 'too late' } })
       assert.equal((await m.read()).result.content[0].text, 'EXPIRED: too late')
@@ -348,3 +358,51 @@ integration('MCP returns a screenshot as image then text, preserving bytes and n
     ],
   })
 })
+
+test(
+  'host times out only AT-SPI, escalates a stuck process and keeps X11 alive',
+  { timeout: 15000 },
+  async (t) => {
+    // A stand-in on this host's PATH deliberately ignores SIGTERM. No display or bus.
+    const f = fixture(t, undefined, { localBin: true })
+    writeFileSync(
+      join(f.homeDir, 'python3'),
+      `#!/usr/bin/env node
+const role = process.argv[process.argv.indexOf('--role')+1]
+const fs = require('node:fs')
+const log = require('node:os').homedir() + '/signals'
+process.on('SIGTERM',()=> {
+  fs.appendFileSync(log, role + ' TERM\\n')
+  if(role === 'x11') process.exit(0)
+})
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const {id,op}=JSON.parse(line)
+  if(role === 'atspi' && !fs.existsSync(log)) return
+  console.log(JSON.stringify({id,ok:true,pid:process.pid,role,op}))
+})
+`,
+      { mode: 0o755 },
+    )
+    const host = f.host()
+    await handshake(host)
+    const ask = (id, op) => host.send({ type: 'ask', id, op })
+    ask(1, 'dialogs')
+    ask(2, 'resync')
+    const x11 = await host.read()
+    assert.equal(x11.id, 2)
+    assert.equal(x11.result.role, 'x11')
+    const timeout = await host.read()
+    assert.equal(timeout.id, 1)
+    assert.equal(timeout.result.code, 'HELPER_TIMEOUT')
+    ask(3, 'dialogs')
+    const retry = await host.read()
+    assert.equal(retry.result.role, 'atspi')
+    assert.equal(retry.result.op, 'list')
+    assert.equal(readFileSync(join(f.homeDir, 'signals'), 'utf8'), 'atspi TERM\n')
+    ask(4, 'resync')
+    assert.equal((await host.read()).result.pid, x11.result.pid)
+    host.proc.stdin.end()
+    assert.equal((await host.exit)[0], 0)
+    assert.match(readFileSync(join(f.homeDir, 'signals'), 'utf8'), /x11 TERM/)
+  },
+)

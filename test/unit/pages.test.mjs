@@ -123,12 +123,12 @@ const timeout = { ms: 15, late: (reason) => Object.assign(Error(reason), { code:
 test('unavailable, unmatched, failed and stalled probes preserve uncertainty at timeout', async () => {
   assert.equal(
     await dialogs.beforeRead(3),
-    "Dialogs can't be read just now (desktop dialog inspection is not connected yet), so one over this page wouldn't have been seen.",
+    "Dialogs can't be read just now (the native host isn't connected), so one over this page wouldn't have been seen; handle_dialog asks afresh.",
   )
   for (const [hook, pattern] of [
-    [dialogs, /desktop dialog inspection is not connected yet/],
+    [dialogs, /the native host isn't connected/],
     [createDialogs({ probe: () => ({ unavailable: 'offline' }) }), /offline/],
-    [createDialogs({ probe: () => ({ dialogs: [] }) }), /could be matched/],
+    [createDialogs({ probe: () => ({ dialogs: [] }) }), /no matching dialog was observed/],
     [
       createDialogs({
         probe: async () => {
@@ -164,8 +164,8 @@ test('ambiguous dialogs warn on read and timeout, and a later definite match sto
   const hook = createDialogs({ probe: () => ({ sure, dialogs: [{ message: 'Save?' }] }) })
   assert.match(await hook.beforeRead(4), /may be over.*Save/)
   await assert.rejects(hook.whileWaiting(4, pending, timeout), {
-    code: 'PAGE_TIMEOUT',
-    message: /may be over.*Save/,
+    code: 'DIALOG_OPEN',
+    message: /may be over.*Save.*dialogId/,
   })
   const waiting = hook.whileWaiting(4, pending, { ...timeout, ms: 2000 })
   sure = true

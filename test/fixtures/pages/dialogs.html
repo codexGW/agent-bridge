@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Dialogs</title></head>
+<body>
+<h1>Dialogs</h1>
+<p id="out">none</p>
+<button onclick="alert('Saved.'); note('alert', 'closed')">Show alert</button>
+<button onclick="note('confirm', confirm('Delete it?'))">Ask confirm</button>
+<button onclick="note('prompt', prompt('Your name?', 'nobody'))">Ask prompt</button>
+<button onclick="setTimeout(() => note('later', confirm('Later?')), 0)">Ask later</button>
+<button onclick="window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = ''; }; note('leave', 'armed')">Arm leave check</button>
+<iframe title="Frame" src="{{CROSS}}/pages/dialog-frame.html" style="width:400px;height:80px"></iframe>
+<script>
+  // What each dialog returned, for the test to read once it's answered.
+  window.results = [];
+  function note(kind, value) { window.results.push([kind, value]); document.getElementById("out").textContent = kind + ": " + JSON.stringify(value); }
+  // The frame's dialog, answered: it posts what it got.
+  addEventListener("message", (e) => Array.isArray(e.data) && note(...e.data));
+  // ?timer=MS: a confirm opened by a timer, MS after load.
+  const ms = new URLSearchParams(location.search).get("timer");
+  if (ms) addEventListener("load", () => setTimeout(() => note("timer", confirm("From a timer")), Number(ms)));
+  // ?hashalert: an alert when the address's fragment changes.
+  if (new URLSearchParams(location.search).has("hashalert")) addEventListener("hashchange", () => note("hash", alert("The fragment changed")));
+</script>
+</body>
+</html>

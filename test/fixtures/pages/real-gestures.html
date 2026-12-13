@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Real gestures</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  button, a, input, .cell { display: block; margin: 8px; width: 160px; height: 40px; box-sizing: border-box; }
+  .cell { background: #cfc; }
+  #under { width: 300px; height: 120px; }
+  #ownMenu { display: none; border: 1px solid #888; padding: 4px; width: 150px; }
+  #ownItem { display: block; height: 30px; }
+  iframe { display: block; margin: 8px; width: 160px; height: 40px; border: 0; }
+  .over { position: absolute; margin: 0; padding: 0; border: 0; z-index: 10; }
+  #spacer { height: 1200px; }
+</style>
+</head>
+<body>
+<button id="own">Own menu button</button>
+<div id="ownMenu" role="menu"><span role="menuitem" id="ownItem" onclick="c.ownItem++">Own menu item</span></div>
+<button id="plain">Plain button</button>
+<button id="under">Under the menu</button>
+<input id="field" aria-label="Paste field">
+<a id="link" href="/pages/real-catch.html?name=link">Gesture link</a>
+<a id="blank" href="/pages/real-catch.html?name=blank" target="_blank">Gesture blank link</a>
+<button id="back" onclick="history.back()">Go back</button>
+<button id="winOpen" onclick="window.open('/pages/real-catch.html?name=popup')">Open a window</button>
+<button id="stable" ondblclick="c.stableDbl++">Stable button</button>
+<div id="cellRow"><div role="button" id="cell" class="cell">Redrawn cell</div></div>
+<div id="swapRow"><button id="swap">Swapped button</button></div>
+<button id="framer">Framer</button>
+<button id="alerter">Alerter</button>
+<iframe title="Same-site frame" src="/pages/real-catch.html?name=same"></iframe>
+<iframe title="Cross-site frame" src="{{CROSS}}/pages/real-catch.html?name=cross"></iframe>
+<iframe title="Nested frame" src="{{CROSS}}/pages/real-catch.html?name=outer&nest=nested"></iframe>
+<iframe title="Vanishing frame" src="/pages/real-catch.html?name=vanish&vanish=1"></iframe>
+<div id="spacer"></div>
+<script>
+  window.c = { ownItem: 0, stableDbl: 0, cellNewDbl: 0, swapNewDbl: 0 };
+  // Every pointer, mouse and key event this page gets, trusted or not, and
+  // what its frames post of theirs: { doc, type, target, trusted, button,
+  // detail, alt, ctrl, meta, shift }.
+  window.log = [];
+  const TYPES = ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointermove", "mousemove", "pointerdown", "mousedown", "contextmenu", "pointerup", "mouseup", "click", "auxclick", "dblclick", "keydown", "keyup"];
+  for (const type of TYPES)
+    document.addEventListener(type, (e) => log.push({ doc: "top", type, target: e.target.id || e.target.localName, trusted: e.isTrusted, button: e.button, detail: e.detail, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey }), true);
+  addEventListener("message", (e) => e.data?.doc && log.push(e.data));
+  const $ = (id) => document.getElementById(id);
+  // A button that shows a menu of its own on a right click.
+  $("own").addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    $("ownMenu").style.display = "block";
+  });
+  // A cell its page redraws on a click: the new one is put in its place.
+  $("cell").addEventListener("click", (e) => {
+    const n = Object.assign(document.createElement("div"), { id: "cellNew", className: "cell", textContent: "Redrawn cell" });
+    n.setAttribute("role", "button");
+    n.addEventListener("dblclick", () => c.cellNewDbl++);
+    e.target.replaceWith(n);
+  });
+  // A button its page swaps for another on its first click.
+  $("swap").addEventListener("click", (e) => {
+    const n = Object.assign(document.createElement("button"), { id: "swapNew", textContent: "Other button" });
+    n.addEventListener("dblclick", () => c.swapNewDbl++);
+    e.target.replaceWith(n);
+  });
+  // Something placed exactly over an element of this document.
+  const over = (el, cover) => {
+    const r = el.getBoundingClientRect();
+    cover.className = "over";
+    Object.assign(cover.style, { left: `${r.left + scrollX}px`, top: `${r.top + scrollY}px`, width: `${r.width}px`, height: `${r.height}px` });
+    document.body.append(cover);
+    return cover;
+  };
+  // Framer: its first click shows a frame, already loaded, exactly over itself.
+  const shown = over($("framer"), Object.assign(document.createElement("iframe"), { id: "framerFrame", src: "/pages/real-catch.html?name=framer" }));
+  shown.style.visibility = "hidden";
+  let framed = false;
+  $("framer").addEventListener("click", () => framed || ((framed = true), (shown.style.visibility = "visible")));
+  $("alerter").addEventListener("click", () => alert("First click"));
+  // ?at=X,Y puts the Alerter's centre at that point of the visible area (where the alert's OK button comes up).
+  const at = /^(-?\d+),(-?\d+)$/.exec(new URLSearchParams(location.search).get("at") ?? "");
+  if (at) Object.assign($("alerter").style, { position: "fixed", margin: "0", left: `${at[1] - 80}px`, top: `${at[2] - 20}px`, zIndex: 20 });
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Keys</title></head>
+<body>
+<h1>Keys</h1>
+<form action="/receipt" method="get">
+  <label>Query <input id="q" name="q"></label>
+  <button id="go">Go</button>
+</form>
+<label>Notes <input id="notes" name="notes"></label>
+<script>
+  // Every key the page sees, with whether it came from the user's input (isTrusted).
+  window.keys = [];
+  addEventListener("keydown", (e) => window.keys.push([e.key, e.isTrusted, document.activeElement?.id ?? ""]), true);
+</script>
+</body>
+</html>

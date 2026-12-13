@@ -23,7 +23,7 @@ out of Git.
 
 - `extension/` holds the add-on. Its flat modules import downward or within
   a layer. Keep every layer acyclic. `protocol.js` imports nothing.
-- `extension/receiver/` will hold four ordered classic scripts for pages.
+- `extension/receiver/` holds four ordered classic scripts for pages.
 - `host/` owns native messaging and desktop helpers. `mcp/` owns stdio MCP.
   Neither belongs in the extension. Keep the whole import graph acyclic.
 - `scripts/` builds, registers and checks the bridge. `test/` separates
@@ -46,4 +46,6 @@ Stop only harness-owned PIDs or process groups. Never kill browsers by name.
 - `scripts/install.sh` registers this checkout. `--uninstall` removes the entry.
   Test registration only with a disposable HOME.
 - `npm run test:browser` runs the isolated headless Zen suite (`ZEN_BIN` set
-  to Zen's executable). `npm run test:desktop` exits nonzero until Milestone 4.
+  to Zen's executable). `npm run test:desktop` runs headed Zen on a private
+  Xvfb display with Metacity and a separate D-Bus session. Run both suites on
+  the dedicated test machine. Local checks launch neither Zen nor Xvfb.

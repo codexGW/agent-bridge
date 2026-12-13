@@ -721,8 +721,82 @@ export function createPages(browser, dialogs = defaultDialogs) {
     return { mimeType: `image/${format}`, data: url.slice(url.indexOf(',') + 1), note }
   }
 
+  async function screenPoint(a, ref) {
+    const nothing = 'Nothing was sent.'
+    const hit = await a.read('hitCheck', { id: a.b.localId })
+    if (!hit.ok) throw failure(`${ref} wasn't clicked: ${hit.why ?? "it couldn't be checked"}. ${nothing}`)
+    let { x, y } = hit
+    let [scaleX, scaleY] = [1, 1] // the frames' scale, from the element's document to the top one
+    const { top, byId } = await framesOf(a.tabId)
+    let frame = byId.get(a.b.frameId)
+    if (frame?.documentId !== a.b.documentId)
+      throw stale(ref, `tab ${a.tabId} no longer shows the page it came from`)
+    let documentId = a.b.documentId
+    const within = (lo, v, hi) => (lo == null || v >= lo) && (hi == null || v < hi)
+    while (frame.frameId !== 0) {
+      const o = owners.get(documentId)
+      if (!o)
+        throw failure(
+          `can't place ${ref}'s frame in the page: take a snapshot that shows the frame, then try again. ${nothing}`,
+        )
+      const rec = receivers.get(o.documentId)
+      let at
+      try {
+        at =
+          rec?.receiverId === o.receiverId
+            ? await ask(rec, 'rect', { id: o.localId, content: true })
+            : { stale: true }
+      } catch (e) {
+        if (!e.gone) throw e
+        at = { stale: true }
+      }
+      if (at.stale) throw stale(ref, 'the frame it is in left the page')
+      x = at.left + x * at.scaleX
+      y = at.top + y * at.scaleY
+      scaleX *= at.scaleX
+      scaleY *= at.scaleY
+      const shown =
+        within(at.left, x, at.left + at.width) &&
+        within(at.top, y, at.top + at.height) &&
+        within(at.clip.left, x, at.clip.right) &&
+        within(at.clip.top, y, at.clip.bottom)
+      if (!shown)
+        throw failure(
+          `${ref} wasn't clicked: its centre is outside the visible part of the frame it is in. ${nothing}`,
+        )
+      documentId = o.documentId
+      frame = byId.get(o.frameId)
+      if (frame?.documentId !== documentId) throw stale(ref, 'the frame it is in changed')
+    }
+    const s = await ask(await topReceiver(a.tabId, top), 'screen')
+    if (!within(0, x, s.width) || !within(0, y, s.height))
+      throw failure(`${ref} wasn't clicked: its centre is outside the page's visible area. ${nothing}`)
+    // The screen point is rounded to a device pixel (up to half of one off),
+    // and the browser places the event back in the element's document, in a
+    // whole CSS pixel there (up to half of one more). So an event from it is
+    // within one device pixel, in that document's CSS pixels, plus one CSS
+    // pixel: 2 at 100%; more where a device pixel is more than one CSS pixel
+    // (zoomed out, or in a frame scaled down).
+    const near = (scale) => 1 / (s.ratio * scale) + 1
+    return {
+      x: Math.round((s.x + x) * s.ratio),
+      y: Math.round((s.y + y) * s.ratio),
+      cssX: x,
+      cssY: y,
+      inDoc: { x: hit.x, y: hit.y, tx: near(scaleX), ty: near(scaleY) },
+    }
+  }
+
+  // One read in the tab's top document (hasFocus, focusedId, refocus).
+  async function askPage(tabId, op, args = {}) {
+    const { top } = await framesOf(tabId)
+    return ask(await topReceiver(tabId, top), op, args)
+  }
   return {
     tabFor,
+    screenPoint,
+    askPage,
+    topReceiver,
     snapshot,
     screenshot,
     framesOf,

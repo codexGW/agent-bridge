@@ -62,15 +62,15 @@ export function createFocusTracker(api = browser) {
   async function currentTab() {
     await ready
     const open = await windows.getAll({ windowTypes, populate: true })
-    // Firefox may report a newly created minimized window as last focused.
-    // Its selected tab counts only if the user has no other browser window.
+    // Even after it has been shown, the agents' window counts only when
+    // the user has no other browser window with a selected tab.
     const candidates = open.filter((w) => w.tabs?.some((t) => t.active))
     let fallback = null
     for (const id of new Set([...focusOrder, ...candidates.map((w) => w.id)])) {
       const win = candidates.find((w) => w.id === id)
       if (!win) continue
       const tab = win.tabs.find((t) => t.active)
-      if (win.state !== 'minimized' || !(await isAgentsWindow(id, api))) return tab
+      if (!(await isAgentsWindow(id, api))) return tab
       fallback = tab
     }
     return fallback

@@ -1,0 +1,24 @@
+#!/bin/sh
+# The real xdotool, for the desktop test's browser, except that the one call
+# whose arguments contain the text in $XDOTOOL_HOLD_DIR/hold waits for
+# $XDOTOOL_HOLD_DIR/release before it runs (it says so in .../held), so the
+# test can change the browser at that exact point. Every call is logged, in
+# order, in .../calls.
+self=$(cd "$(dirname "$0")" && pwd)
+real=$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$self" | paste -sd: -) command -v xdotool)
+d=$XDOTOOL_HOLD_DIR
+[ -n "$d" ] && printf '%s\n' "$*" >> "$d/calls"
+if [ -n "$d" ] && [ -f "$d/hold" ]; then
+  want=$(cat "$d/hold")
+  case " $* " in
+    *"$want"*)
+      if mv "$d/hold" "$d/holding" 2>/dev/null; then
+        printf '%s\n' "$*" > "$d/held"
+        i=0
+        while [ ! -f "$d/release" ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i + 1)); done
+        rm -f "$d/release" "$d/holding"
+      fi
+      ;;
+  esac
+fi
+exec "$real" "$@"

@@ -1,3 +1,17 @@
+import {
+  host,
+  menuState,
+  closeMenuHint,
+  moved,
+  oneKeyboard,
+  sleep,
+  switchCount,
+  toFront,
+  unmark,
+  unshownNote,
+  until,
+} from './desktop.js'
+import { isAgentsWindow } from './tabs.js'
 import { ERRORS } from './protocol.js'
 import { PAGE_MS, stale } from './pages.js'
 import { dialogs as defaultDialogs } from './dialogs.js'
@@ -142,16 +156,33 @@ async function readFromDisk(path, askHost, deadline) {
   }
 }
 
-export function createActions(browser, pages, { userOn }, dialogs = defaultDialogs) {
-  const { framesOf, targetOf, ask, noAccess } = pages
+export function modifierNote(events, g, away = null) {
+  // The modifier flags the element's (first) press carried.
+  const pressed = events.find((e) => e.type === 'pointerdown' || e.type === 'mousedown')
+  const flags =
+    pressed &&
+    ['Alt', 'Control', 'Meta', 'Shift'].filter(
+      (k) => pressed[{ Alt: 'alt', Control: 'ctrl', Meta: 'meta', Shift: 'shift' }[k]],
+    )
+  if (flags && flags.join() !== g.modifiers.join())
+    return `The element's press carried ${flags.length ? `the modifier flags ${flags.join(' and ')}` : 'no modifier flag'}; the click asked for ${g.modifiers.length ? g.modifiers.join(' and ') : 'none'}.`
+  else if (!flags && g.modifiers.length)
+    return `The modifier flags the element's press carried couldn't be read: ${away ? `${away} first` : 'the element got no press'}.`
+  return null
+}
+
+export const cleanupFailure = (message, cleanup) =>
+  `${message} The pointer's hover couldn't be cleaned up after (${cleanup}): the page may count the pointer as still over the element until the real pointer moves.`
+
+export function createActions(browser, pages, { userOn, load }, dialogs = defaultDialogs) {
+  const { framesOf, targetOf, ask, noAccess, askPage, screenPoint, topReceiver, loadIfUnloaded } = pages
   // ---------- acting on pages ----------
   // An action resolves its ref (its document must be the one its frame shows
   // now, else STALE_REF), asks the page whether the element can take the
   // action (a plain refusal if not, before anything happens), sends its steps
   // one message each (receiver/actions.js STEPS), then reports what was done, what was
   // observed, whether the page reads back what was asked for, and whether the
-  // user is on the tab. Every event is synthetic: isTrusted is false.
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+  // user is on the tab. Synthetic events are untrusted. Real clicks and keys use X11.
   const VERB = { click: 'click', type: 'type into', select: 'select in', check: 'check', upload: 'upload to' }
 
   // What a page that stopped answering is known to wait on: its own dialog, or
@@ -159,7 +190,7 @@ export function createActions(browser, pages, { userOn }, dialogs = defaultDialo
   const waitingOn = (e) =>
     e.found.sure
       ? 'the page opened a dialog, which it is waiting on'
-      : "the page stopped answering, and a dialog that may be over it is open (it fits another tab too, so whose it is can't be told)"
+      : 'the page stopped answering, and a dialog that may be over it is open (the match is uncertain)'
 
   // One action on a ref's element: its receiver, what the page's check said,
   // and reads and steps that say truthfully how far the action got when the
@@ -428,18 +459,26 @@ export function createActions(browser, pages, { userOn }, dialogs = defaultDialo
     right: 'with contextmenu after the press, then an auxclick',
   }
 
-  async function click({ ref, force = false, real = false, button, modifiers, count }) {
+  async function click(
+    { ref, force = false, real = false, activate = true, button, modifiers, count },
+    { wanted } = {},
+  ) {
     const g = gestureOf({ button, modifiers, count })
-    if (real === true) throw invalid('Real clicks arrive in Milestone 4. Nothing was done.')
+    if (real === true && force === true)
+      throw invalid(
+        "real and force can't go together: a real click can't be sent to a covered element. Nothing was done.",
+      )
     const a = await begin('click', ref, 'click', { force: force === true })
     await a.step('scroll')
     if (!force) {
       const hit = await a.read('hitCheck', { id: a.b.localId })
       if (!hit.ok)
         throw failure(
-          `${ref} wasn't clicked: ${hit.why ?? "it couldn't be checked"}. It was scrolled into view first; force: true clicks it anyway, with the events sent to the element itself.`,
+          `${ref} wasn't clicked: ${hit.why ?? "it couldn't be checked"}. It was scrolled into view first; ${real ? 'nothing was sent' : 'force: true clicks it anyway, with the events sent to the element itself'}.`,
         )
     }
+    if (real === true)
+      return realClick(a, ref, { activate: activate !== false, wanted, gesture: g.given ? g : null })
     if (g.count === 2) return doubleClick(a, ref, force === true, g)
     const events = { button: g.button, modifiers: g.modifiers }
     const { pc, observed } = await clickAndWatch(a, force === true, events, g.given)
@@ -551,8 +590,8 @@ export function createActions(browser, pages, { userOn }, dialogs = defaultDialo
           second = { gone: true }
         }
         if (second.elementGone)
-          ((stopped = `${ref}'s element left the page after the first click, and with force every event goes to the element itself`),
-            (second = null))
+          (stopped = `${ref}'s element left the page after the first click, and with force every event goes to the element itself`),
+            (second = null)
       }
     } catch (e) {
       watch.stop()
@@ -890,7 +929,7 @@ export function createActions(browser, pages, { userOn }, dialogs = defaultDialo
       if (e.found)
         e.done = e.found.sure
           ? `ran the code in ${place}, which opened a dialog and is waiting for it to be answered: its value isn't known yet`
-          : `ran the code in ${place}; it didn't finish, and a dialog that may be over the tab is open (it fits another tab too): its value isn't known`
+          : `ran the code in ${place}; it didn't finish, and a dialog that may be over the tab is open: its value isn't known`
       throw e
     } finally {
       watch.stop()
@@ -937,9 +976,481 @@ export function createActions(browser, pages, { userOn }, dialogs = defaultDialo
     return { tabId, done: `ran the code in ${place}`, value: JSON.parse(json), ...tail }
   }
 
+  async function watchPage(tabId) {
+    const { top } = await framesOf(tabId)
+    return startWatching({ tabId, rec: await topReceiver(tabId, top) })
+  }
+
+  const MAX_F6 = 8
+  const pressKey = (params, ctx = {}) => oneKeyboard(() => pressKeyNow(params, ctx), ctx.wanted)
+
+  async function pressKeyNow({ tabId, key, activate = true }, { wanted }) {
+    if (typeof key !== 'string' || !key)
+      throw invalid(
+        'key must be a key name (Enter, Tab, Escape, ArrowDown...), one character, or a combination such as Control+A',
+      )
+    // A menu of the browser's own open in the key's window as the call
+    // begins (bringing the window forward may close it), or shown in it
+    // before the key is sent, may take the key: then the result doesn't say
+    // what had the keyboard focus.
+    const menuWindow = (await browser.tabs.get(tabId).catch(() => null))?.windowId
+    const menuAtStart = menuWindow !== undefined && menuState().menuOpen?.windowId === menuWindow
+    const shownBefore = menuState().menusShown
+    let menuSeen
+    const { sym } = await host('keyCheck', { key })
+    // An unloaded tab is loaded first, in the background.
+    const reloaded = await loadIfUnloaded(tabId, load)
+    const front = await toFront(tabId, activate, `${key} wasn't sent`)
+    const hasFocus = async () => (await askPage(tabId, 'hasFocus')) === true
+    let watch
+    let gave = null
+    let f6 = false
+    let after
+    let lost
+    try {
+      // The page must have the keyboard focus: a key in the address bar (or
+      // another of the browser's controls) would act on the wrong thing. F6
+      // moves the focus from one part of the window to the next (the address
+      // bar, the page, and any dialog open in another tab), so it is pressed
+      // until the page has it. It goes to the page itself, so the element
+      // the page had focused is given it back.
+      let focus = await until(hasFocus, 1000)
+      if (!focus) {
+        const had = await askPage(tabId, 'focusedId')
+        for (let i = 0; i < MAX_F6 && !focus; i++) {
+          const m = await moved(front)
+          if (m)
+            throw failure(
+              `${m.why} while the page was being given the keyboard focus, so ${key} wasn't sent${f6 ? ' (F6 was)' : ''}.`,
+              ERRORS.TAB_CHANGED,
+            )
+          const r6 = await host('sendKey', { mark: front.mark, key: 'F6' })
+          f6 = true
+          if (r6.focused === false)
+            throw failure(
+              `the browser's window lost the desktop's keyboard focus while F6 was being sent; F6 was sent to the browser's window all the same, and where the focus went in it isn't known. So ${key} wasn't sent.`,
+              ERRORS.KEYBOARD_ELSEWHERE,
+            )
+          const m2 = await moved(front)
+          if (m2)
+            throw failure(
+              `${m2.why} while F6 was being sent${m2.selected ? `: tab ${m2.selected} was selected then, and may have got it` : ''}. So ${key} wasn't sent.`,
+              ERRORS.TAB_CHANGED,
+            )
+          focus = await until(hasFocus, 500)
+        }
+        if (!focus)
+          throw failure(
+            `the page in tab ${tabId} doesn't have the keyboard focus (the browser's address bar or another of its controls has it), and F6, pressed ${MAX_F6} times, didn't move it there, so ${key} wasn't sent.`,
+            ERRORS.FOCUS_ELSEWHERE,
+          )
+        const back = Number.isSafeInteger(had) && (await askPage(tabId, 'refocus', { id: had })) === true
+        gave = `the browser's own controls (such as the address bar) had the keyboard focus, so F6 was pressed first to move it into the page${back ? ', and the element the page had focused was given it back' : ''}`
+      }
+      watch = await watchPage(tabId)
+      // Right before the key: still the selected tab, the page still focused.
+      const m = await moved(front)
+      if (m)
+        throw failure(
+          `${m.why} just before ${key} was sent, so it wasn't${f6 ? ' (F6 was)' : ''}.`,
+          ERRORS.TAB_CHANGED,
+        )
+      if (!(await hasFocus()))
+        throw failure(
+          `the page in tab ${tabId} lost the keyboard focus just before ${key} was sent, so it wasn't${f6 ? ' (F6 was)' : ''}.`,
+          ERRORS.FOCUS_ELSEWHERE,
+        )
+      menuSeen = menuAtStart || (menuState().shownInWindow.get(front.windowId) ?? 0) > shownBefore
+      wanted?.()
+      const sent = await host('sendKey', { mark: front.mark, key })
+      after = await moved(front)
+      lost = sent.focused === false
+    } catch (e) {
+      watch?.stop()
+      if (e.found)
+        e.done = `nothing: ${key} wasn't sent${f6 ? ' (F6 was, to move the focus into the page)' : ''}`
+      if (e.code === ERRORS.NO_ACCESS)
+        e.message += ` So whether the page has the keyboard focus can't be checked, and ${key} wasn't sent.`
+      if (e.code === ERRORS.KEYBOARD_ELSEWHERE && !/wasn't sent/.test(e.message))
+        e.message = `${e.message.replace(/, so nothing was sent$/, '')}, so ${key} wasn't sent${f6 ? ' (F6 was)' : ''}.`
+      throw e
+    } finally {
+      await unmark(front)
+    }
+    const common = {
+      ...(reloaded ? { loaded: reloaded } : {}),
+      ...(front.brought.length ? { broughtForward: front.brought.join('; ') } : {}),
+      ...(gave ? { focus: gave } : {}),
+    }
+    if (after || lost) {
+      // The key went to the window, but the tab it shows, or the window
+      // that has the keyboard, changed meanwhile.
+      watch.stop()
+      const what = [
+        after &&
+          `${after.why} while it was being sent${after.selected ? `: tab ${after.selected} was selected then, and the key may have reached it instead` : ''}`,
+        lost &&
+          "the browser's window lost the desktop's keyboard focus while it was being sent (the key was sent to the browser's window all the same)",
+      ].filter(Boolean)
+      return {
+        tabId,
+        done: `${key} (${sym}) was sent to tab ${tabId}'s window, but ${what.join('; and ')}. Whether tab ${tabId} got it isn't known.`,
+        ...(after?.selected ? { mayHaveReached: after.selected } : {}),
+        ...common,
+        ...(await where(tabId)),
+      }
+    }
+    const observed = await watch.observed()
+    const stillFocused = await hasFocus().catch(() => null)
+    return {
+      tabId,
+      done: menuSeen
+        ? `pressed ${key} (${sym}): a real key event, sent to tab ${tabId}'s window while it was the window's selected tab. A menu of the browser's own was seen open in that window during this call, so what in the window took the key isn't known`
+        : `pressed ${key} (${sym}) in tab ${tabId}: a real key event, sent to its window while it was the window's selected tab, with the keyboard focus in the page`,
+      ...common,
+      note: `A key's effect can't be confirmed from here: check the page before relying on it.${stillFocused === false ? " After it, the page no longer has the keyboard focus (the key may have moved it out, as Tab does past the page's last control)." : ''}`,
+      observed,
+      ...(await where(tabId)),
+    }
+  }
+
+  // ---------- a real click ----------
+  // X11 pointer events, built by host/desktop/x11.py and sent to the browser's window
+  // (the one the mark names) with XSendEvent: the page gets them as from the
+  // mouse (isTrusted true, with the user activation a click gives), at the
+  // point in the events, without the pointer moving. The window's selected
+  // tab gets them, whether the window is focused, covered or minimized.
+  // First the pointer's hover is sent to the element's point, and the press
+  // only once the element is seen to get it: that is what keeps the click
+  // from landing on something else (the browser's own panels, a page in an
+  // enclosing frame, a point that is off), which the page's covered check
+  // can't see. The hover is always cleaned up after. If nothing was pressed,
+  // a tab made its window's selected tab for the click is switched back.
+  //
+  // A call that gives a button, modifiers or a count (gesture) presses with
+  // pressButton, which a host older than it refuses rather than pressing the
+  // left button; the hover carries no modifier, and no key is pressed. A
+  // double click is two press and release pairs, to the same point; the
+  // second goes only if, 50 ms or more after the first was sent, what the
+  // browser shows (not the page) gives no reason to stop, and less than
+  // 200 ms have passed. It goes to whatever is at the point by then.
+  const HOVER = new Set([
+    'pointerover',
+    'pointerenter',
+    'mouseover',
+    'mouseenter',
+    'pointermove',
+    'mousemove',
+  ])
+  const PRESS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
+  const LAST = { left: 'click', middle: 'auxclick', right: 'auxclick' } // what ends the wait after a button's press
+  const X_BUTTON = { left: 1, middle: 2, right: 3 }
+  const HOVER_MS = 1500 // how long the hover may take to reach the element
+  const HOVER_AGAIN_MS = 400 // the hover is sent again this often meanwhile (a tab just selected may not be drawn yet)
+  const CLICK_MS = 1000 // how long the click may take to reach it after the press
+  const SECOND_AFTER_MS = 50 // a double click's check, no sooner than this after the first pair was sent
+  const SECOND_WITHIN_MS = 200 // and its second pair only before this
+
+  const realClick = (a, ref, ctx) => oneKeyboard(() => realClickNow(a, ref, ctx), ctx.wanted)
+
+  async function realClickNow(a, ref, { activate, wanted, gesture: g = null }) {
+    const tabId = a.tabId
+    const front = await toFront(tabId, activate, 'nothing was clicked', { keyboard: false })
+    // The element's record so far ({ events, menuCancelled }); null once it
+    // can't be had: its page is gone (it navigated or closed), or, with
+    // silent, is there and didn't answer (busy, or waiting on a dialog).
+    let silent = false
+    const seen = () =>
+      a.read('realSeen').then(
+        (r) => ((silent = false), r),
+        (e) => ((silent = e.code === ERRORS.PAGE_TIMEOUT || !!e.found), null),
+      )
+    const last = LAST[g?.button ?? 'left']
+    const double = g?.count === 2
+    let armed = false
+    let hovering = false
+    let pressing = false
+    let gone = false // the page couldn't be asked any more after the press
+    let failed = null
+    let watch
+    let guard = null
+    let record = null // the element's record, as last read
+    let menuCancelled = null // whether the page cancelled contextmenu, once a read showed one
+    let after
+    let cleanup = null
+    let point
+    let pairs // press and release pairs the host acknowledged sending
+    let stopped = null // why a double click's second pair wasn't sent
+    let unsure = null // why it isn't known whether the second pair went
+    let gap = null // ms from the first pair's dispatch to the second's
+    const shownBefore = menuState().menusShown
+    const keep = (r) => {
+      record = r
+      if (r.menuCancelled !== null) menuCancelled = r.menuCancelled
+      return r
+    }
+    try {
+      point = await screenPoint(a, ref)
+      await a.read('realArm', { id: a.b.localId, ...point.inDoc })
+      armed = true
+      const at = { x: point.x, y: point.y }
+      const m = await moved(front)
+      if (m) throw failure(`${m.why} before the click was sent, so nothing was sent.`, ERRORS.TAB_CHANGED)
+      hovering = true
+      let sentAt = 0
+      const hovered = await until(
+        async () => {
+          if (Date.now() - sentAt >= HOVER_AGAIN_MS) {
+            await host('pointer', { mark: front.mark, action: 'hover', ...at })
+            sentAt = Date.now()
+          }
+          return (await seen())?.events.some((e) => HOVER.has(e.type))
+        },
+        HOVER_MS,
+        25,
+      )
+      if (!hovered) {
+        const why =
+          menuState().menuOpen?.tabId === tabId
+            ? `A menu of the browser's own was last seen open for this tab, and it takes the pointer while it is open: ${closeMenuHint(activate)}.`
+            : "Something of the browser's own, or of a page, may be over it."
+        throw failure(
+          `${ref} wasn't clicked: the browser's window doesn't see it at its point (${point.x}, ${point.y} on the screen): the pointer's hover, sent there, didn't reach it. ${why} Nothing was pressed or clicked.`,
+          ERRORS.NOT_REACHED,
+        )
+      }
+      const m2 = await moved(front)
+      if (m2)
+        throw failure(
+          `${m2.why} after the pointer's hover was sent, so nothing was pressed or clicked.`,
+          ERRORS.TAB_CHANGED,
+        )
+      if (double) guard = await secondClickGuard(a, ref)
+      watch = startWatching(a, { windows: !!g })
+      const press = g
+        ? { action: 'pressButton', button: g.button, modifiers: g.modifiers }
+        : { action: 'press' }
+      wanted?.()
+      pressing = true
+      const t0 = performance.now()
+      await host('pointer', { mark: front.mark, ...press, ...at }).catch((e) => {
+        // An older host or helper refuses pressButton as an action it
+        // doesn't know, before anything is sent.
+        if (g && e.code === ERRORS.BAD_REQUEST && e.message === 'bad pointer action') {
+          pressing = false
+          e.message = `nothing was pressed: the native host is older than the add-on and doesn't know this kind of press (it answered "${e.message}"). Turn Agent Bridge off and on in about:addons, which starts the native host anew, then try again.`
+        } else if (g && e.code === ERRORS.BAD_REQUEST && e.message === 'bad pointer request') {
+          // The host knew it; the helper it starts from host/desktop/x11.py didn't.
+          pressing = false
+          e.message = `nothing was pressed: the native host's helper (host/desktop/x11.py) is older than the add-on and doesn't know this kind of press (it answered "${e.message}"). It is started from the file on disk, so the checkout the host runs from needs updating.`
+        } else
+          e.message = `the press and release for ${ref} couldn't be sent (${e.message}); whether they reached its window isn't known.`
+        throw e
+      })
+      pairs = 1
+      after = await moved(front)
+      if (double) {
+        // What the add-on can see without asking the page, no sooner than
+        // 50 ms after the first pair was sent.
+        await sleep(SECOND_AFTER_MS - (performance.now() - t0))
+        const notWanted = () => {
+          try {
+            wanted?.()
+            return null
+          } catch (e) {
+            return e.code === ERRORS.EXPIRED
+              ? "the command's deadline passed"
+              : 'Agent Bridge was turned off, or its connection to the native host ended'
+          }
+        }
+        const m3 = after ?? (await moved(front))
+        stopped = m3?.why ?? notWanted() ?? (await guard.why())
+        const ms = Math.round(performance.now() - t0)
+        if (!stopped && ms >= SECOND_WITHIN_MS)
+          stopped = `${ms} ms had passed since the first was sent, and the second goes only within ${SECOND_WITHIN_MS} ms`
+        if (!stopped) {
+          gap = ms
+          await host('pointer', { mark: front.mark, ...press, ...at }).then(
+            () => (pairs = 2),
+            (e) => (unsure = e.message),
+          )
+          after = await moved(front)
+        }
+      }
+      // Until the last event comes, or the page can't be asked any more.
+      const want = pairs === 2 ? 'dblclick' : last
+      await until(
+        async () => {
+          const s = await seen()
+          if (!s) return (gone = true)
+          return keep(s).events.some((e) => e.type === want)
+        },
+        CLICK_MS,
+        25,
+      )
+    } catch (e) {
+      watch?.stop()
+      failed = e
+      if (e.code === ERRORS.NOT_REACHED) {
+        const unshown = await unshownNote(tabId, front.windowId, isAgentsWindow)
+        if (unshown) e.message = `${e.message} ${unshown}`
+      }
+      throw e
+    } finally {
+      guard?.stop()
+      if (hovering)
+        cleanup = await host('pointer', { mark: front.mark, action: 'unhover' }).then(
+          () => null,
+          (e) => e.message,
+        )
+      if (armed && !gone) {
+        const end = await a.read('realDisarm').catch(() => null)
+        if (end) keep(end)
+        else gone = true
+      }
+      if (failed && front.brought.length) {
+        // Nothing pressed: the tab selected before is selected again, unless
+        // the window switched tabs meanwhile.
+        let back = ''
+        if (!pressing && front.before != null && switchCount(front.windowId) === front.switches) {
+          back = await browser.tabs.update(front.before, { active: true }).then(
+            () => `; nothing was pressed, so tab ${front.before}, selected before, was selected again`,
+            () => `; tab ${front.before}, selected before, couldn't be selected again`,
+          )
+        }
+        failed.message = `${failed.message} (Tab ${tabId} had been made its window's selected tab for the click${back}.)`
+      }
+      if (failed && cleanup) failed.message = cleanupFailure(failed.message, cleanup)
+      await unmark(front)
+    }
+    const events = (record?.events ?? []).filter((e) => !HOVER.has(e.type))
+    // A plain real click lists each press event once, as it always has; a
+    // gesture's, the record as it came.
+    const received = g ? events.map((e) => e.type) : PRESS.filter((t) => events.some((e) => e.type === t))
+    const observed = await watch.observed()
+    const place = `at its point (${point.x}, ${point.y} on the screen)`
+    // The page went away (navigated or closed) before it said whether the
+    // element got the rest: what it was seen to get is all that is known.
+    const left =
+      !received.includes(double ? 'dblclick' : last) && (gone || observed.navigated || observed.closed)
+    // A tab closed as the click went (its page went away, which is said), or a
+    // new tab opened by this click and selected before the pointer reply came
+    // back, is this click's own effect rather than another tab getting it.
+    const doneEvent = double && pairs === 2 ? 'dblclick' : last
+    if (
+      after &&
+      ((after.closed && (left || received.includes(last))) ||
+        (after.selected != null &&
+          received.includes(doneEvent) &&
+          observed.newTabs.some((t) => t.tabId === after.selected)))
+    ) {
+      after = null
+    }
+    const changed = after
+      ? `; but ${after.why} while it was being sent${after.selected ? `: tab ${after.selected} was selected then, and the click may have reached it instead` : ''}`
+      : ''
+    const notes = [CLICK_NOTE]
+    const unshown =
+      !left && !received.includes('pointerdown') && (await unshownNote(tabId, front.windowId, isAgentsWindow))
+    if (unshown) notes.push(unshown)
+    let done
+    // The page went away, or is there and stopped answering.
+    const away =
+      silent && !observed.navigated && !observed.closed
+        ? 'its page stopped answering (it may be busy, or waiting on a dialog)'
+        : 'its page went away (the tab navigated or closed)'
+    if (double)
+      done = doubleDone(ref, g, place, events, { pairs, gap, stopped, unsure, away: gone ? away : null })
+    else {
+      const sent = `${g && g.button !== 'left' ? `a real ${g.button}-button` : 'a real'} press and release (X11 events) were sent to ${ref}'s window ${place}${g ? heldOf(g) : ''}, once the element was seen to get the pointer's hover there`
+      done = left
+        ? `${sent}; by then the element had got ${received.length ? received.join(', ') : "none of the press's events"}, and then ${away} before it could be asked for the rest`
+        : !received.includes('pointerdown')
+          ? `${sent}, but the element got no press${received.length ? ` (only ${received.join(', ')})` : ''}: something else may have got the click`
+          : g && !received.includes(last)
+            ? // Its press, but not what makes it a click: no gesture is named.
+              `${sent}; the element got ${received.join(', ')} but no ${last}`
+            : g
+              ? `${g.button === 'left' ? 'clicked' : `${g.button}-clicked`} ${ref}${heldOf(g)} with a real click: X11 button ${X_BUTTON[g.button]} press and release events, sent to its window ${place} once the element was seen to get the pointer's hover there; the pointer itself wasn't moved`
+              : `clicked ${ref} with a real click: X11 button press and release events, sent to its window ${place} once the element was seen to get the pointer's hover there; the pointer itself wasn't moved`
+      if (!left && received.includes('pointerdown') && !received.includes(last))
+        notes.push(
+          `The element got ${received.join(', ')} but no ${last} (the page may have removed or moved it on the press, or the ${last} went to what holds both the press and the release).`,
+        )
+    }
+    if (g && pairs) {
+      const mismatch = modifierNote(events, g, left || gone ? away : null)
+      if (mismatch) notes.push(mismatch)
+      // The desktop counts presses close together in time and place, whoever made them.
+      const counted = Math.max(0, ...events.filter((e) => e.type === 'mousedown').map((e) => e.detail))
+      if (counted > pairs)
+        notes.push(
+          `The browser counted ${pairs === 1 ? 'this press' : 'these presses'} together with one that came just before at the same spot (mousedown carries detail ${counted}), so the page may take ${pairs === 1 ? 'it as part of a double click' : 'them as a triple click'}.`,
+        )
+    }
+    if (cleanup)
+      notes.push(
+        `The pointer's hover couldn't be cleaned up after (${cleanup}): the page may count the pointer as still over the element until the real pointer moves.`,
+      )
+    return {
+      tabId,
+      done: done + changed,
+      received,
+      ...(g?.button === 'right'
+        ? { contextMenu: realContextMenu(tabId, g, { menuCancelled, gone, away, shownBefore, activate }) }
+        : {}),
+      verified: false,
+      ...(after?.selected ? { mayHaveReached: after.selected } : {}),
+      ...(front.brought.length ? { broughtForward: front.brought.join('; ') } : {}),
+      note: notes.join(' '),
+      observed,
+      ...(await where(tabId)),
+    }
+  }
+
+  // A real double click's done: "double click" only if the element's record
+  // shows a trusted dblclick with detail 2; otherwise what it got.
+  function doubleDone(ref, g, place, events, { pairs, gap, stopped, unsure, away }) {
+    const clicks = events.filter((e) => e.type === 'click').length
+    const dbl = events.some((e) => e.type === 'dblclick' && e.detail === 2)
+    const asked = `requested a double click on ${ref}${heldOf(g)}`
+    const got = `${ref}'s record shows ${clicks === 0 ? 'no click' : clicks === 1 ? 'one click' : `${clicks} clicks`}${pairs === 2 ? (dbl ? ' and a dblclick' : ' and no dblclick') : ''}${away ? ` (${away} before it could be asked for the rest)` : ''}`
+    if (unsure)
+      return `${asked}; sent the first of the two press and release pairs (X11 events) to its window ${place}, once the element was seen to get the pointer's hover there. The request for the second failed (${unsure}), so whether that pair reached the window isn't known, and nothing was sent again. ${got}`
+    // Two clicks and the dblclick on the ref: a dblclick alone can be the
+    // first press counted with a click that came just before it.
+    if (pairs === 2 && dbl && clicks >= 2)
+      return `double-clicked ${ref}${heldOf(g)} with a real double click: two X11 button press and release pairs, sent to its window ${place}, the first once the element was seen to get the pointer's hover there and the second ${gap} ms after the first; ${got}; the pointer itself wasn't moved`
+    if (pairs === 2)
+      return `${asked}; sent both press and release pairs (X11 events) to its window ${place}, the first once the element was seen to get the pointer's hover there and the second ${gap} ms after the first, to the same point and whatever was there by then. ${got}: no double click was observed on it`
+    return `${asked}; sent one of the two press and release pairs (X11 events) to its window ${place}, once the element was seen to get the pointer's hover there. ${got}. The second pair wasn't sent: ${stopped}`
+  }
+
+  // A real right click's contextMenu: what the page did with contextmenu,
+  // then what the browser reported about a menu of its own for the tab.
+  function realContextMenu(tabId, g, { menuCancelled, gone, away, shownBefore, activate }) {
+    const page =
+      menuCancelled === true
+        ? 'the page cancelled contextmenu'
+        : menuCancelled === false
+          ? "the page didn't cancel contextmenu"
+          : menuCancelled === 'pending'
+            ? "the page's contextmenu outcome could not be read (its handlers were still running when the record was read, as when one waits on a dialog)"
+            : gone
+              ? `the page's contextmenu outcome could not be read (${away} before it could be)`
+              : `the element's record is complete and holds no contextmenu${g.modifiers.includes('Shift') ? " (with Shift held, the browser doesn't send it to the page)" : ''}`
+    const own =
+      menuState().menuOpen?.tabId === tabId
+        ? `a menu of the browser's own is open for this tab (last seen open); it stays until closed, over other windows too, and screenshot doesn't show it: ${closeMenuHint(activate)}`
+        : (menuState().shownForTab.get(tabId) ?? 0) > shownBefore
+          ? "a menu of the browser's own was shown for this tab and hidden again"
+          : "no menu of the browser's own was seen open for this tab"
+    return `${page}; ${own}`
+  }
   return {
     where,
     commands: {
+      press_key: pressKey,
       click,
       type,
       select_option: selectOption,

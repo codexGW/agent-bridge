@@ -1,4 +1,4 @@
-// Runs the real add-on, native host and MCP server in a headless Zen of its
+// Runs the real add-on, native host and MCP server in a Zen of its
 // own. Everything lives in throwaway folders: HOME (where scripts/install.sh
 // registers the host), XDG folders, the runtime folder (and so the socket) and
 // the profile. The add-on is the XPI from scripts/build.sh, put in the
@@ -66,6 +66,8 @@ function writePrefs(profile, extra = {}) {
     'network.captive-portal-service.enabled': false,
     'network.connectivity-service.enabled': false,
     'zen.welcome-screen.seen': true,
+    'zen.developer-mode.show-callout': false, // Keep the onboarding bubble off loopback fixtures.
+    'zen.glance.activation-modifiers': 'none', // Let Shift+Click open a window instead of a Glance preview.
     'network.dns.localDomains': 'busy.test', // separate site on the loopback fixture server
     'dom.disable_open_during_load': false, // allow the login popup fixture
     ...extra,
@@ -196,7 +198,31 @@ const connectable = (sock) =>
     c.on('error', () => res(false))
   })
 
+function unmountFuses(dirs) {
+  // The session's document portal or virtual file system may have mounted
+  // itself in the runtime or home folder: unmount before removing or leaving.
+  const mounts = [
+    path.join(dirs.runtime, 'doc'),
+    path.join(dirs.runtime, 'gvfs'),
+    path.join(dirs.runtime, '.gvfs'),
+    path.join(dirs.runtime, '.cache', 'doc'),
+    path.join(dirs.homeDir, '.gvfs'),
+    path.join(dirs.homeDir, '.cache', 'doc'),
+  ]
+  for (const mount of mounts) {
+    for (const tool of ['fusermount3', 'fusermount']) {
+      try {
+        execFileSync(tool, ['-uz', mount], { env: { PATH: process.env.PATH }, stdio: 'ignore' })
+        break
+      } catch {
+        /* not mounted or tool unavailable */
+      }
+    }
+  }
+}
+
 function cleanup(dirs) {
+  unmountFuses(dirs)
   if (process.env.AGENT_BRIDGE_KEEP) {
     console.log('Retained test directories', dirs.root, dirs.runtime)
     return
@@ -204,7 +230,112 @@ function cleanup(dirs) {
   for (const dir of [dirs.root, dirs.runtime]) fs.rmSync(dir, { recursive: true, force: true })
 }
 
-export function setup() {
+// A D-Bus session of its own, which starts its own accessibility bus on demand.
+async function startSessionBus(dir) {
+  const file = path.join(dir, 'bus.addr')
+  const proc = spawn(
+    'dbus-run-session',
+    ['--', 'sh', '-c', `echo "$DBUS_SESSION_BUS_ADDRESS" > "${file}"; exec sleep infinity`],
+    {
+      stdio: 'ignore',
+      detached: true,
+      env: { PATH: process.env.PATH, HOME: dir, GIO_USE_VFS: 'local', GVFS_DISABLE_FUSE: '1' },
+    },
+  )
+  let error
+  proc.once('error', (e) => {
+    error = e
+  })
+  const address = await until(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8').trim(), 5000, 50)
+  if (!address) {
+    kill(proc)
+    throw error ?? new Error("dbus-run-session didn't start")
+  }
+  // Killed, the bus leaves its socket in /tmp: removed with it.
+  const socket = /(?:^|[,:])path=([^,]+)/.exec(address)?.[1]
+  const stop = () => {
+    kill(proc)
+    if (socket?.startsWith('/tmp/dbus-')) fs.rmSync(socket, { force: true })
+  }
+  return { address, pid: proc.pid, stop }
+}
+
+// A window manager on the test display.
+async function startWm(env) {
+  const bin = (process.env.PATH ?? '')
+    .split(':')
+    .map((d) => path.join(d, 'metacity'))
+    .find((f) => fs.existsSync(f))
+  if (!bin) throw Error('Install metacity to run the desktop suite')
+  const proc = spawn(bin, ['--replace'], { env, stdio: 'ignore', detached: true })
+  let error
+  proc.once('error', (e) => {
+    error = e
+  })
+  // It owns the screen's window manager selection once it runs.
+  const owns = () => {
+    try {
+      return execFileSync('xprop', ['-root', '_NET_SUPPORTING_WM_CHECK'], {
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).includes('window id')
+    } catch {
+      return false
+    }
+  }
+  const up = await until(() => error || proc.exitCode !== null || owns(), 5000, 100)
+  if (error || !up || proc.exitCode !== null) {
+    kill(proc)
+    throw error ?? Error('Metacity did not take ownership of the test display')
+  }
+  return { stop: () => kill(proc) }
+}
+
+// Ends a process this harness started, and its process group.
+function kill(proc) {
+  if (!proc.pid) return
+  try {
+    process.kill(-proc.pid, 'SIGKILL')
+  } catch {
+    try {
+      proc.kill('SIGKILL')
+    } catch {
+      /* already exited */
+    }
+  }
+}
+
+// Xvfb allocates its own free display and reports it on a dedicated pipe.
+async function startXvfb() {
+  const proc = spawn('Xvfb', ['-displayfd', '3', '-screen', '0', '1280x900x24', '-nolisten', 'tcp'], {
+    env: { PATH: process.env.PATH },
+    stdio: ['ignore', 'ignore', 'inherit', 'pipe'],
+    detached: true,
+  })
+  let number = '',
+    error
+  proc.once('error', (e) => {
+    error = e
+  })
+  proc.stdio[3].on('data', (chunk) => {
+    number += chunk
+  })
+  await until(() => error || number.includes('\n') || proc.exitCode !== null, 5000, 50)
+  if (error || !/^\d+\n$/.test(number) || proc.exitCode !== null) {
+    kill(proc)
+    throw error ?? Error('Xvfb did not allocate a display')
+  }
+  return {
+    display: ':' + number.trim(),
+    async stop() {
+      proc.kill('SIGTERM')
+      if (!(await until(() => proc.exitCode !== null || proc.signalCode !== null, 5000, 50))) kill(proc)
+    },
+  }
+}
+
+export async function setup({ desktop = false } = {}) {
   if (!ZEN_BIN) throw Error('Set ZEN_BIN to the actual Zen binary for the isolated browser suite.')
   const dirs = makeDirs()
   const env = {
@@ -217,7 +348,14 @@ export function setup() {
     TMPDIR: dirs.runtime,
     MOZ_CRASHREPORTER_DISABLE: '1',
     MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1',
-    MOZ_HEADLESS: '1',
+  }
+  let xvfb = null
+  let bus = null
+  let wm = null
+  async function teardownDesktop() {
+    wm?.stop()
+    bus?.stop()
+    await xvfb?.stop()
   }
   try {
     for (const script of ['build', 'install']) {
@@ -229,12 +367,31 @@ export function setup() {
       path.join(ROOT, 'dist', `agent-bridge-${VERSION}.xpi`),
       path.join(dirs.profile, 'extensions', `${ADDON_ID}.xpi`),
     )
+    if (desktop) {
+      xvfb = await startXvfb()
+      bus = await startSessionBus(dirs.runtime)
+      // The xdotool and Python fixtures share one log and hold one matching call.
+      fs.mkdirSync(path.join(dirs.root, 'hold'))
+      Object.assign(env, {
+        DISPLAY: xvfb.display,
+        DBUS_SESSION_BUS_ADDRESS: bus.address,
+        GIO_USE_VFS: 'local',
+        LANG: 'C.UTF-8',
+        PATH: `${path.join(ROOT, 'test/fixtures/bin')}:${process.env.PATH}`,
+        XDOTOOL_HOLD_DIR: path.join(dirs.root, 'hold'),
+      })
+      wm = await startWm(env)
+    } else env.MOZ_HEADLESS = '1'
   } catch (error) {
+    await teardownDesktop()
     cleanup(dirs)
     throw error
   }
   return {
     dirs,
+    xvfb,
+    bus,
+    wm,
     proc: null,
     bidi: null,
     log: '',
@@ -269,7 +426,7 @@ export function setup() {
         proc.stderr.on('data', (d) => {
           this.log += d
           const m = this.log.match(/WebDriver BiDi listening on (ws:\/\/\S+)/)
-          if (m) (clearTimeout(timer), resolve(m[1]))
+          if (m) clearTimeout(timer), resolve(m[1])
         })
         proc.on(
           'exit',
@@ -301,6 +458,15 @@ export function setup() {
       await this.quit()
       await this.launch(expectHost)
     },
+    // More preferences for the profile, from the next launch on.
+    addPrefs(more) {
+      fs.appendFileSync(
+        path.join(dirs.profile, 'user.js'),
+        Object.entries(more)
+          .map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`)
+          .join('\n') + '\n',
+      )
+    },
     // args: the MCP server's command-line options.
     async mcp(args = []) {
       const m = new McpClient(env, args)
@@ -326,13 +492,12 @@ export function setup() {
         c.on('data', (d) => {
           b += d
           const i = b.indexOf('\n')
-          if (i >= 0) (clearTimeout(timer), c.destroy(), resolve(JSON.parse(b.slice(0, i))))
+          if (i >= 0) clearTimeout(timer), c.destroy(), resolve(JSON.parse(b.slice(0, i)))
         })
         c.on(
           'close',
           () => (
-            clearTimeout(timer),
-            reject(new Error(`the connection closed without a reply to ${msg.method}`))
+            clearTimeout(timer), reject(new Error(`the connection closed without a reply to ${msg.method}`))
           ),
         )
         c.on('error', reject)
@@ -455,10 +620,39 @@ export function setup() {
       return deserialize(r.result)
     },
 
+    // Holds the next xdotool or X11 key/text call whose arguments contain text,
+    // until release(); held() waits until it is held, and gives its arguments.
+    hold(text) {
+      for (const f of ['held', 'release']) fs.rmSync(path.join(dirs.root, 'hold', f), { force: true })
+      fs.writeFileSync(path.join(dirs.root, 'hold', 'hold'), text)
+    },
+    async held(ms = 15_000) {
+      const f = path.join(dirs.root, 'hold', 'held')
+      return until(() => fs.existsSync(f) && fs.readFileSync(f, 'utf8').trim(), ms, 20)
+    },
+    release() {
+      fs.writeFileSync(path.join(dirs.root, 'hold', 'release'), '')
+    },
+    // Window commands and key/text sends in order, in xdotool syntax.
+    xdotoolCalls() {
+      const f = path.join(dirs.root, 'hold', 'calls')
+      return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean) : []
+    },
+    // Real X11 input and window queries on the test's own display (desktop
+    // only): xdotool with these arguments; its output.
+    xdo(args) {
+      if (!xvfb) throw new Error('xdotool needs setup({ desktop: true })')
+      return execFileSync('xdotool', args, {
+        env: { PATH: process.env.PATH, DISPLAY: xvfb.display },
+        encoding: 'utf8',
+        timeout: 10_000,
+      }).trim()
+    },
     async teardown() {
       try {
         await this.quit()
       } finally {
+        await teardownDesktop()
         cleanup(dirs)
       }
     },

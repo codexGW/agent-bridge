@@ -1,7 +1,7 @@
 export const INSTRUCTIONS = `These are the user's real Zen tabs. Use list_tabs to find tab and window ids.
 Open tabs in the background unless asked to show them. Check loaded, the final URL and the user's current tab before continuing.
 Use snapshot for text and element refs, including frames. Use interactive or ref to narrow it, diff to compare, and screenshot for pixels. A ref carries its tab. Take a new snapshot after STALE_REF.
-Actions use synthetic input. Check verified and observed, then snapshot again before relying on an effect or repeating an action. Dialog inspection is unavailable.
+Input is synthetic by default. Real clicks may select a tab. press_key and typing into a prompt may also raise its window. Check verified and observed, then snapshot again before relying on an effect or repeating an action. If a dialog blocks the page, use handle_dialog. For uncertain matches, choose a listed id explicitly.
 Use evaluate for page JavaScript, network_requests for recent traffic, and browser_api for Firefox APIs.`
 
 const schema = (properties, required = []) => ({
@@ -103,10 +103,16 @@ export const TOOLS = [
   {
     name: 'click',
     description:
-      'Scroll to an element and send synthetic pointer and mouse events. Pages may ignore untrusted events. Check the reported observations.',
+      'Scroll to an element and send pointer and mouse events, synthetic unless real is true. Pages may ignore untrusted events. Check the reported observations.',
     inputSchema: schema(
       {
         ref,
+        real: {
+          type: 'boolean',
+          default: false,
+          description:
+            'Send trusted X11 events to the selected tab, selecting it if necessary. Incompatible with force. A real right click may leave a browser menu open.',
+        },
         force: {
           type: 'boolean',
           description:
@@ -197,6 +203,39 @@ export const TOOLS = [
         },
       },
       ['ref', 'paths'],
+    ),
+  },
+  {
+    name: 'press_key',
+    description:
+      'Send one real X11 key or chord to a tab. May select the tab, raise its window and cycle focus with F6. A browser menu may take the key.',
+    inputSchema: schema(
+      {
+        tabId,
+        key: {
+          type: 'string',
+          description:
+            'One character, a key name such as Enter or ArrowDown, or a combination such as Control+A.',
+        },
+      },
+      ['tabId', 'key'],
+    ),
+  },
+  {
+    name: 'handle_dialog',
+    description:
+      'Answer a page dialog, including beforeunload, print or sign-in. Pass a listed id as dialogId when the tab match is uncertain. Typing into a prompt may raise the window.',
+    inputSchema: schema(
+      {
+        tabId,
+        accept: { type: 'boolean', description: 'True presses the default button, false dismisses.' },
+        dialogId: { type: 'string', description: 'The id returned with the dialog.' },
+        promptText: {
+          type: 'string',
+          description: 'Replacement for an accepted prompt, one line of up to 500 characters.',
+        },
+      },
+      ['tabId', 'accept'],
     ),
   },
   {

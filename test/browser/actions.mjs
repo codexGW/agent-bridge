@@ -1310,7 +1310,7 @@ export async function actions({ t, m, site, ok, snap }) {
       /^PAGE_TIMEOUT: the page stopped answering during the click: its pointerClick step was sent/.test(
         r.text,
       ) &&
-      /it may be busy running a script or waiting for a dialog \(desktop dialog inspection is not connected yet\)/.test(
+      /it may be busy running a script or waiting for a dialog \([^\n]*(?:accessibility|AT-SPI|atspi)[^\n]*\)/.test(
         r.text,
       ) &&
       /may have taken effect/.test(r.text) &&
@@ -2173,25 +2173,25 @@ export async function gestures({ t, m, site, ok, snap }) {
       JSON.stringify(raw),
     )
   }
-  // The M3 catalog excludes real clicks. The socket also refuses them.
+  // Real clicks cannot bypass a covered target, even with a gesture.
   for (const [args, label] of [
     [{ button: 'right' }, 'button'],
     [{ modifiers: ['Shift'] }, 'modifiers'],
     [{ count: 2 }, 'count'],
   ]) {
-    r = await m.call('click', { ref: farRef, real: true, ...args })
+    r = await m.call('click', { ref: farRef, real: true, force: true, ...args })
     const raw = await t.raw({
       protocol,
       id: 2,
       method: 'click',
-      params: { ref: farRef, real: true, ...args },
+      params: { ref: farRef, real: true, force: true, ...args },
     })
     ok(
       `real with ${label}: refused before scrolling or pressing`,
       r.isError &&
-        /^INVALID_REQUEST: .*Milestone 4/.test(r.text) &&
+        /^INVALID_REQUEST: .*real and force can't go together/.test(r.text) &&
         raw.error?.code === 'INVALID_REQUEST' &&
-        /Milestone 4/.test(raw.error.message) &&
+        /real and force can't go together/.test(raw.error.message) &&
         (await untouched()),
       r.text + JSON.stringify(raw),
     )
@@ -2212,7 +2212,7 @@ export async function gestures({ t, m, site, ok, snap }) {
       `a plain click, ${label}: one left click, answering as today`,
       !r.isError &&
         plainDone({ ref }).test(r.json.done) &&
-        /^Dialogs can't be read just now \(desktop dialog inspection is not connected yet\)/.test(
+        /^Dialogs can't be read just now \([^\n]*(?:accessibility|AT-SPI|atspi)[^\n]*\)/.test(
           r.json.dialogCheck,
         ) &&
         Object.keys(r.json)

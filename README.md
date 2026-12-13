@@ -1,7 +1,7 @@
 # Agent Bridge
 
 Agent Bridge connects an MCP client to your signed-in Zen browser on Linux
-with X11. **Milestone 3 · 1.0.0** provides 14 tools for tabs, page reads and
+with X11. **Milestone 4 · 1.0.0** provides 16 tools for tabs, page reads and
 actions, request history and Firefox APIs through a local native host. The runtime has no npm dependencies.
 
 ## Build
@@ -17,7 +17,7 @@ npm run doctor
 
 The unsigned package is `dist/agent-bridge-1.0.0.xpi`. Doctor checks the
 environment without starting Zen. It also checks OpenSSL and the prerequisites
-for later desktop tests, including Python GI with AT-SPI, Xvfb and Metacity.
+for the desktop suite, including Python GI with AT-SPI, Xvfb and Metacity.
 
 ## Install and configure MCP
 
@@ -50,18 +50,22 @@ add-on and MCP client entry separately.
 | `close_tab` | Closes the given `tabId` and reports whether it is gone and which tab is current. |
 | `snapshot` | Reads text, roles, names, states and element refs, including frames. Set `interactive` for controls and headings, `ref` for one subtree or `diff` to compare with the previous read. |
 | `screenshot` | Returns an image and a note. Capture the visible area, set `fullPage` or give one element's `ref`. Choose JPEG (default) or PNG. |
-| `click` | Sends a synthetic left, middle or right click. Set `modifiers`, `count: 2` for a left double click or `force` to target a covered element directly. |
+| `click` | Clicks with the left, middle or right button. Use `real: true` for trusted X11 events. Set `modifiers`, `count: 2` for a left double click or `force` to target a covered element directly. |
 | `type` | Replaces text in a field or editor. Set `clear: false` to insert at the caret or `submit: true` to send Enter. |
 | `select_option` | Chooses a native option by value or label. Pass `options` for multiple selections. |
 | `set_checked` | Sets a checkbox, radio or switch with at most one click and checks its state. |
 | `upload_file` | Sets files from absolute paths on the host. Target a file input, its label or a button with one nearby input. |
+| `press_key` | Sends a real key or chord such as `Enter`, `Control+A` or `Shift+Tab` to a `tabId`. |
+| `handle_dialog` | Answers a dialog with `tabId` and `accept`. Supply `dialogId` to choose a candidate and `promptText` to replace a prompt's text. |
 | `evaluate` | Runs JavaScript in the page or a ref's frame. Give a `tabId` or `ref`. Waits up to 30 seconds and returns up to 50,000 JSON characters. |
 | `network_requests` | Lists requests by tab, including `-1` for traffic without a tab. Filter with `urlPattern` or `failedOnly`. |
 | `browser_api` | Calls a Firefox extension method with JSON `args`. Give a namespace such as `tabs` to list members, or an empty method to list namespaces. |
 
-Snapshot and screenshot default to the current tab. Supply `tabId` for another tab or use a
-ref such as `e12`, which carries its tab. Reading an unloaded tab reloads it in
-the background. Take another snapshot after `STALE_REF`.
+Snapshot and screenshot default to the current tab. The agents' window supplies
+that tab only when no other browser window has a selected tab, even after you
+show it. Supply `tabId` for another tab or use a ref such as `e12`, which
+carries its tab. Reading an unloaded tab reloads it in the background. Take
+another snapshot after `STALE_REF`.
 
 Snapshots show up to about 30,000 characters by default. Set `maxChars` from
 1,000 to 200,000. A truncated display still supports diffs. An incomplete read
@@ -69,14 +73,13 @@ or a truncated diff clears the comparison for that tab.
 
 Screenshots use CSS pixels and scale down to fit `maxWidth` (default 1,280)
 and 8,000 pixels per side. Firefox may restrict a privileged page to a small
-blurred image. Desktop dialog inspection is pending, so reads warn when a
-dialog could have gone unseen.
+blurred image. Browser menus and desktop dialogs are outside the capture.
 
 Page actions use refs and can run in background tabs. Some pages ignore
 synthetic events. Check `verified` for state changes and inspect `observed`
 after clicks or submission. A click alone cannot confirm its effect. Take a
 fresh snapshot before retrying. The `dialogCheck` note explains when dialog
-inspection was unavailable. Real input and dialog handling await Milestone 4.
+inspection was unavailable.
 
 For `evaluate`, enable the optional user scripts permission under
 `about:addons` → Agent Bridge → Permissions. `browser_api` can change browser
@@ -90,16 +93,45 @@ Open and navigate wait up to 20 seconds. Check `loaded`, the final URL and any
 error or note. A download can succeed without a new page. By default Zen syncs
 tabs across normal windows, so `agentsWindow: true` can show synced unloaded
 copies in `list_tabs` unless `zen.window-sync.enabled` is turned off in
-`about:config`. The server accepts `--no-activate` for compatibility with
-desktop input. Explicit `active: true` still selects a tab. Firefox limits
-access to privileged pages.
+`about:config`. Firefox limits access to privileged pages.
+
+## Desktop input and dialogs
+
+Real input needs X11, libX11, Python 3 and `xdotool`. The host uses `xdotool`
+to find windows, check focus and activate windows. Its Python helper sends
+pointer and keyboard events directly to the target window with `XSendEvent`.
+
+A real click selects the tab in its window and checks that the element
+received a hover at the intended point. It leaves the physical pointer in place.
+Show a newly created minimized window once before using real clicks in it.
+A real click cannot use `force`. A right click can leave a browser menu open.
+Use `press_key` with `Escape` to close it. A second click goes to whatever
+occupies the point then.
+
+Keys and prompt typing can raise windows. The bridge can press F6 up to eight
+times to move keyboard focus into the page. Start the MCP server with
+`--no-activate` to refuse input that would need to select a tab or raise a
+window. Explicit `open_tab` with `active: true` still selects the tab.
+
+Dialog inspection needs the session accessibility bus and Python GI bindings
+(`python3-gi` and `gir1.2-atspi-2.0` on Debian-based systems). The first check
+enables accessibility for the session if needed. The bridge can answer alerts,
+confirms, single-line prompts, leave-page warnings, print and HTTP sign-in
+dialogs. It presses buttons on print and sign-in dialogs without filling in
+settings or credentials. Check the button labels before accepting.
+
+When several tabs fit, including when Firefox omits a background tab's URL,
+reads warn and page actions stop with a list of candidates. Pass a listed
+`id` as `dialogId` only when you can identify the intended dialog. If inspection
+fails, automatic checks pause for a minute and results warn about the gap.
+`handle_dialog` always checks again.
 
 ## Development
 
 `npm test` runs static checks and unit tests without launching a browser.
 Use `npm run check` or `npm run test:unit` for just one tier. For headless
 integration tests, set `ZEN_BIN` to the actual Zen executable and run
-`npm run test:browser`. Desktop tests are planned for Milestone 4.
+`npm run test:browser`. Run `npm run test:desktop` for the isolated headed suite.
 
 See the [architecture](docs/architecture.md), [verification guide](docs/verification.md)
 and [contributor rules](AGENTS.md). Released under the [MIT license](LICENSE).

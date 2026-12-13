@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Real catch</title>
+<style>html, body { margin: 0; height: 100%; } button, iframe { display: block; width: 100%; height: 100%; margin: 0; border: 0; }</style>
+</head>
+<body>
+<script>
+  // A page that records every trusted event it gets in window.log, and
+  // posts each to the top page when it is a frame. ?name= names it;
+  // ?nest=NAME holds a frame of this page by that name (of the top page's
+  // site) instead of a button; ?vanish=1 takes its own frame out of the
+  // page above on contextmenu.
+  const q = new URLSearchParams(location.search);
+  const name = q.get("name");
+  window.log = [];
+  window.dbl = 0;
+  if (q.get("nest")) document.body.append(Object.assign(document.createElement("iframe"), { title: q.get("nest"), src: `{{SAME}}/pages/real-catch.html?name=${q.get("nest")}` }));
+  else document.body.append(Object.assign(document.createElement("button"), { id: "inner", textContent: `Inner ${name}` }));
+  for (const type of ["pointerdown", "mousedown", "contextmenu", "pointerup", "mouseup", "click", "auxclick", "dblclick", "keydown", "keyup"])
+    addEventListener(type, (e) => {
+      if (!e.isTrusted) return;
+      const x = { doc: name, type, target: e.target.id || e.target.localName, trusted: true, button: e.button, detail: e.detail, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey };
+      log.push(x);
+      if (top !== self) top.postMessage(x, "*");
+    }, true);
+  addEventListener("dblclick", () => window.dbl++);
+  if (q.get("vanish")) addEventListener("contextmenu", () => frameElement.remove());
+</script>
+</body>
+</html>
