@@ -1,8 +1,9 @@
 # Agent Bridge
 
 Agent Bridge connects an MCP client to your signed-in Zen browser on Linux
-with X11. **Milestone 4 · 1.0.0** provides 16 tools for tabs, page reads and
-actions, request history and Firefox APIs through a local native host. The runtime has no npm dependencies.
+with X11. **Version 1.0.0** provides 16 tools for working with tabs, reading
+and interacting with pages, inspecting requests and calling Firefox APIs.
+The add-on talks to a local native host. There are no runtime npm dependencies.
 
 ## Build
 
@@ -34,9 +35,16 @@ not expand shell variables.
 node "$PWD/mcp/server.mjs"
 ```
 
-The toolbar button turns the bridge off and on. A red **!** indicates a
-connection problem. Hover for details. If a call loses its connection, check
-the affected tabs before retrying. A command already sent may have taken effect.
+Copy the [agent instructions](docs/agent-instructions.md) into your client's
+standing instructions to tell it when to use your signed-in browser.
+
+The toolbar button toggles the bridge. Blue means enabled, a gray slash
+means off and a red **!** signals a connection problem. Hover for the reason.
+Check the registration and Node.js path with `npm run doctor`. For a protocol
+mismatch, install the add-on and host from the same checkout, then restart
+Zen and the MCP server. After a lost reply, check the affected tabs before
+retrying. A command already sent may have taken effect.
+
 Use `scripts/install.sh --uninstall` to remove the registration. Remove the
 add-on and MCP client entry separately.
 
@@ -106,7 +114,8 @@ received a hover at the intended point. It leaves the physical pointer in place.
 Show a newly created minimized window once before using real clicks in it.
 A real click cannot use `force`. A right click can leave a browser menu open.
 Use `press_key` with `Escape` to close it. A second click goes to whatever
-occupies the point then.
+occupies the point then. With Zen Glance enabled, its default Shift+Click
+shortcut can open a link preview. Check what opened before switching tabs.
 
 Keys and prompt typing can raise windows. The bridge can press F6 up to eight
 times to move keyboard focus into the page. Start the MCP server with
@@ -133,5 +142,10 @@ Use `npm run check` or `npm run test:unit` for just one tier. For headless
 integration tests, set `ZEN_BIN` to the actual Zen executable and run
 `npm run test:browser`. Run `npm run test:desktop` for the isolated headed suite.
 
-See the [architecture](docs/architecture.md), [verification guide](docs/verification.md)
-and [contributor rules](AGENTS.md). Released under the [MIT license](LICENSE).
+See the [architecture map](docs/architecture.md) and
+[how the bridge works](docs/how-it-works.md) for implementation details.
+Follow the [verification guide](docs/verification.md) for automated tests
+and the [release checklist](docs/release-check.md) for a real desktop session.
+Read the [contributor rules](AGENTS.md) before making changes.
+
+Released under the [MIT license](LICENSE).
