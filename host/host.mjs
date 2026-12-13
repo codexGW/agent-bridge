@@ -316,7 +316,7 @@ async function withKeysyms(keysyms, run) {
           code: ERRORS.NOT_SENT,
           error: `characters missing from the keyboard map couldn't be put on spare keys (${r.error}), so nothing was sent`,
         }
-      for (const k of want) bound.add(k)
+      for (const k of r.bound ?? []) bound.add(k)
       boundCodes.push(...r.codes)
     }
     return await run()
@@ -329,7 +329,7 @@ async function withKeysyms(keysyms, run) {
     }, KEEP_BOUND_MS)
   }
 }
-// X11 keysym name for a character beyond ASCII.
+// X11 Unicode keysym name for any character.
 const unicodeName = (ch) => `U${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`
 
 // Sends to window wid only while it has the X keyboard focus: if another
@@ -361,7 +361,7 @@ async function sendKey({ mark, key }) {
   const w = await markedWindow(mark)
   if (!w.ok) return w
   const last = k.sym.split('+').at(-1)
-  return withKeysyms(/^U[0-9A-F]{4,6}$/.test(last) ? [last] : [], async () => {
+  return withKeysyms([last], async () => {
     const r = await whileFocused(w.wid, () => askHelper('x11', { op: 'key', wid: Number(w.wid), sym: k.sym }))
     return r.ok ? { ...r, sent: k.sym } : r
   })
@@ -373,8 +373,9 @@ async function typeText({ mark, text }) {
     return { ok: false, code: ERRORS.BAD_REQUEST, error: 'no text to type' }
   const w = await markedWindow(mark)
   if (!w.ok) return w
-  const beyond = [...text].filter((ch) => ch.codePointAt(0) > 0x7e).map(unicodeName)
-  return withKeysyms(beyond, () =>
+  // Bind any character absent from keyboard levels 0-1 (including AltGr ASCII).
+  const syms = [...text].map(unicodeName)
+  return withKeysyms(syms, () =>
     whileFocused(w.wid, () => askHelper('x11', { op: 'type', wid: Number(w.wid), text })),
   )
 }

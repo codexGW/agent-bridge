@@ -27,7 +27,7 @@ def xlib():
         "XOpenDisplay": (P, [c.c_char_p]), "XCloseDisplay": (I, [P]), "XSync": (I, [P, I]), "XDefaultRootWindow": (W, [P]),
         "XGrabKeyboard": (I, [P, W, I, I, I, W]), "XUngrabKeyboard": (I, [P, W]),
         "XDisplayKeycodes": (I, [P, c.POINTER(I), c.POINTER(I)]), "XGetKeyboardMapping": (c.POINTER(W), [P, c.c_ubyte, I, c.POINTER(I)]),
-        "XChangeKeyboardMapping": (I, [P, I, I, c.POINTER(W), I]), "XStringToKeysym": (W, [c.c_char_p]), "XKeysymToKeycode": (c.c_ubyte, [P, W]), "XFree": (I, [P]),
+        "XChangeKeyboardMapping": (I, [P, I, I, c.POINTER(W), I]), "XStringToKeysym": (W, [c.c_char_p]), "XFree": (I, [P]),
         "XSendEvent": (I, [P, W, I, c.c_long, P]), "XFlush": (I, [P]), "XTranslateCoordinates": (I, [P, W, W, I, I, c.POINTER(I), c.POINTER(I), c.POINTER(W)]),
         "XQueryPointer": (I, [P, W, c.POINTER(W), c.POINTER(W), c.POINTER(I), c.POINTER(I), c.POINTER(I), c.POINTER(I), c.POINTER(c.c_uint)]),
         "XCreateSimpleWindow": (W, [P, W, I, I, c.c_uint, c.c_uint, c.c_uint, W, W]), "XDestroyWindow": (I, [P, W]), "XSelectInput": (I, [P, W, c.c_long]),
@@ -83,26 +83,51 @@ def keyboard_map(x, dpy):
         x.XFree(m)
 
 
-def bind(x, dpy, names):
-    """Keep missing keysyms on spare keycodes until the browser reads them."""
+def find_in_levels(mapping, ks):
+    """Match only unshifted (column 0) and shifted (column 1) keysyms.
+    Higher columns need AltGr or another layout group and are bound to a
+    spare keycode rather than guessing Shift on their base key."""
+    for column in (0, 1):
+        for kc, row in mapping.items():
+            if len(row) > column and row[column] == ks:
+                return kc, column == 1
+    return None
+
+
+def bind_keys(x, dpy, names):
+    """Keep keysyms absent from levels 0-1 on spare keycodes until the browser reads them."""
     import ctypes as c
 
-    free = [kc for kc, row in keyboard_map(x, dpy).items() if not any(row)]
-    used = []
+    mapping = keyboard_map(x, dpy)
+    free = [kc for kc, row in mapping.items() if not any(row)]
+    missing = []
+    seen = set()
     for name in names:
-        ks = x.XStringToKeysym(str(name).encode())
-        if not ks or x.XKeysymToKeycode(dpy, ks):
+        key_name = str(name)
+        ks = x.XStringToKeysym(key_name.encode())
+        if not ks or ks in seen or find_in_levels(mapping, ks):
             continue
-        if not free:
-            break
+        seen.add(ks)
+        missing.append((key_name, ks))
+    if len(missing) > len(free):
+        raise Failure("NOT_SENT", "not enough spare keycodes on the X11 keyboard map")
+    used = []
+    bound_names = []
+    for key_name, ks in missing:
         kc = free.pop()
         # Record intent before X can see it, even if killed during XSync.
         BOUND[kc] = ks
         save_bindings()
         x.XChangeKeyboardMapping(dpy, kc, 1, (c.c_ulong * 1)(ks), 1)
         used.append(kc)
-    x.XSync(dpy, 0)
-    return used
+        bound_names.append(key_name)
+    if used:
+        x.XSync(dpy, 0)
+    return used, bound_names
+
+
+def bind(x, dpy, names):
+    return bind_keys(x, dpy, names)[0]
 
 
 def unbind(x, dpy, codes):
@@ -269,14 +294,9 @@ def check_keys(req):
 def resolve_key(x, dpy, mapping, name):
     ks = x.XStringToKeysym(name.encode())
     if ks:
-        # Prefer any unshifted match to a shifted match earlier in the map.
-        for column in (0, 1):
-            for kc, row in mapping.items():
-                if len(row) > column and row[column] == ks:
-                    return kc, column == 1
-        kc = x.XKeysymToKeycode(dpy, ks)
-        if kc:
-            return kc, mapping[kc][0] != ks
+        found = find_in_levels(mapping, ks)
+        if found:
+            return found
     if name == "Super_L":
         return resolve_key(x, dpy, mapping, "Meta_L")
     raise Failure("NOT_SENT", f"keysym {name!r} has no keycode on the X11 keyboard map")
@@ -458,7 +478,8 @@ def handle(req):
         if op == "resync":
             return {"ok": True, "grab": on_display(grab_probe)}
         if op == "bind":
-            return {"ok": True, "codes": on_display(lambda x, d: bind(x, d, req.get("keysyms") or []))}
+            codes, bound_names = on_display(lambda x, d: bind_keys(x, d, req.get("keysyms") or []))
+            return {"ok": True, "codes": codes, "bound": bound_names}
         if op == "unbind":
             return {"ok": True, "codes": on_display(lambda x, d: unbind(x, d, req.get("codes") or []))}
         if op in ("key", "type"):
