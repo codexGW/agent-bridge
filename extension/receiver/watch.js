@@ -4,6 +4,23 @@
   // One short-lived listener set for the requested point. Keep the actual
   // contextmenu event so the page can still cancel it after capture.
   function createRecorder(target, clock) {
+    // Between a real left button's release and its click, Firefox itself asks for a
+    // timer. What is asked for from the last listener that hears of the release to the
+    // first that hears of the click isn't the page's, so it doesn't count.
+    let released = null // how much the page had asked for by then
+    const between = {
+      mouseup(e) {
+        released = e.isTrusted ? clock.asked() : null
+      },
+      click() {
+        if (released !== null) clock.recount(released)
+        released = null
+      },
+    }
+    // Where the page is on the screen, and its size. Both change as the browser shows or
+    // hides a bar of its own, and the point aimed at is then somewhere else in the page.
+    const place = () =>
+      [target.mozInnerScreenX, target.mozInnerScreenY, target.innerWidth, target.innerHeight].join()
     const events = [
       'pointerover',
       'pointerenter',
@@ -27,12 +44,15 @@
       return {
         events: got.map((e) => ({ ...e })),
         menuCancelled: !menu ? null : menu.eventPhase !== 0 ? 'pending' : menu.defaultPrevented,
+        moved: place() !== active.place,
       }
     }
     function disarm() {
       if (!active) return null
       clock.clearTimeout(active.timer)
       for (const t of events) active.el.removeEventListener(t, active.fn, true)
+      target.removeEventListener('mouseup', between.mouseup)
+      target.removeEventListener('click', between.click, true)
       target.removeEventListener('pagehide', disarm, true)
       const result = seen()
       active = null
@@ -53,8 +73,10 @@
         })
         if (e.type === 'contextmenu') active.menu = e
       }
-      active = { el, fn, got: [], menu: null, timer: clock.setTimeout(disarm, 15000) }
+      active = { el, fn, got: [], menu: null, place: place(), timer: clock.setTimeout(disarm, 15000) }
       for (const t of events) el.addEventListener(t, fn, true)
+      target.addEventListener('mouseup', between.mouseup)
+      target.addEventListener('click', between.click, true)
       target.addEventListener('pagehide', disarm, true)
       return true
     }
@@ -65,25 +87,31 @@
   // since the last one, with nothing in the page changed.
   function createClock(target) {
     const last = {}
-    let asked = 0
+    let others = 0
     const take = (ask, ...args) => {
       const id = target[ask](...args)
-      asked += id - (last[ask] ?? id - 1) - 1
+      others += id - (last[ask] ?? id - 1) - 1
       last[ask] = id
       return id
     }
     const setTimeout = (fn, ms) => take('setTimeout', fn, ms)
     const requestAnimationFrame = (fn) => take('requestAnimationFrame', fn)
+    // How many the page asked for since the first call here.
+    const asked = () => {
+      target.clearTimeout(setTimeout(() => {}))
+      target.cancelAnimationFrame(requestAnimationFrame(() => {}))
+      return others
+    }
     return {
       setTimeout,
       requestAnimationFrame,
       clearTimeout: (id) => target.clearTimeout(id),
       now: () => target.performance.now(),
-      // How many timers and frames the page asked for since the first call here, up to
-      // the last timer that was taken.
-      asked() {
-        target.cancelAnimationFrame(requestAnimationFrame(() => {}))
-        return asked
+      asked,
+      // Goes on from an earlier count, as what was asked for since isn't the page's.
+      recount(n) {
+        asked()
+        others = n
       },
     }
   }
@@ -160,9 +188,8 @@
     return function pulse({ fresh = false, rest: again = false, frame = false, end = false } = {}) {
       if (fresh || !watching) start()
       clock.clearTimeout(quit)
-      quit = clock.setTimeout(stop, 5000) // a new one each time, which counts the page's
+      quit = clock.setTimeout(stop, 5000)
       if (again) ((framed = frame), (rest = halfSecond()))
-      noted(watching.mo.takeRecords())
       const before = asked
       asked = clock.asked()
       if (fresh) due = rest = null
@@ -183,6 +210,9 @@
       realArm: ({ id, ...point }) => withElement(id, (el) => recorder.arm(el, point)),
       realSeen: recorder.seen,
       realDisarm: recorder.disarm,
+      // Until the page's second frame from now.
+      drawn: () =>
+        new Promise((done) => clock.requestAnimationFrame(() => clock.requestAnimationFrame(done))),
       pulse: createPulse(clock, shadowOf),
     }
   }

@@ -83,17 +83,17 @@ local unit tests do not establish these Zen results.
 Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
 Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,
 xdotool, xprop, xev, xmodmap, xmessage, ps and ss. The harness uses a private
-display and session bus. Compare returned dialog ids and button labels with
-the browser, including a background confirm with 35 extra tabs. The suite
-checks the actual answer and closure, prompt readback, beforeunload, print,
+display and session bus. Compare returned dialog ids and button labels with the
+browser, including a background confirm with 35 extra tabs. The suite checks
+the actual answer and closure, prompt readback, beforeunload, print,
 authentication, hung helpers, keyboard focus, spare keys and trusted clicks
-across frames, zoom levels and minimized windows. It asks for the page with a
-click that opens a dialog, with a key and with a dialog's answer, also in a
-minimized window. Expect `DESKTOP PASSED`.
-The throwaway profile disables Zen's developer callout and Glance shortcut
-so the test controls stay visible and Shift+Click opens a window. The
-`xdotool` and Python fixtures share a log and can pause a window command
-or a key or text request to test focus changes and ordering.
+across frames, zoom levels, minimized windows and tabs opened a moment ago. It
+asks for the page with a click that opens a dialog, with a key and with a
+dialog's answer, also in a minimized window. Expect `DESKTOP PASSED`. The
+throwaway profile disables Zen's developer callout and Glance shortcut so the
+test controls stay visible and Shift+Click opens a window. The `xdotool` and
+Python fixtures share a log and can pause a window command or a key or text
+request to test focus changes and ordering.
 
 ### Real desktop qualification
 

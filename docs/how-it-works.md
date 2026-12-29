@@ -253,13 +253,14 @@ ends, so it counts as answered three seconds after its request.
 
 What may be due are timers and frames. Firefox numbers a page's timers and
 frames one by one, so asking for one tells how many others were asked for.
-Nothing in the page is changed or hooked for that. How long a timer takes
-can't be told that way, so one may be due for half a second of the page's own
-time, and a frame for up to a second more. That covers the usual delay before
-a search or a save. Half a second after the action, or after the server's last
-answer, the page is done even if it goes on changing or asking for timers, as
-one with an animation does. What a longer timer brings shows up in a later
-snapshot.
+Nothing in the page is changed or hooked for that. The one that Firefox itself
+asks for between the release and the click of a real left click is left out.
+How long a timer takes can't be told that way, so one may be due for half a
+second of the page's own time, and a frame for up to a second more. That covers
+the usual delay before a search or a save. Half a second after the action, or
+after the server's last answer, the page is done even if it goes on changing or
+asking for timers, as one with an animation does. What a longer timer brings
+shows up in a later snapshot.
 
 Firefox runs a background tab's timers once a second and its frames less and
 less often, so half a second of such a page's time takes one or two. The
@@ -341,9 +342,9 @@ replacement. A blocked accessibility call cannot stall X11 cleanup.
 
 ## Targeting input on X11
 
-Real clicks, keys and prompt typing share a turn queue. The extension
-marks the window title temporarily with a random prefix. The host uses
-`xdotool` with the browser PID and mark to find the X window. The extension
+Real clicks, keys and prompt typing share a turn queue. The extension marks the
+window title temporarily with a random prefix. The host uses `xdotool` with the
+browser PID and mark to find the X window, once for each action. The extension
 tracks tab switches, including a switch away and back during input.
 
 The helper sends both pointer and keyboard events with `XSendEvent` and
@@ -376,10 +377,13 @@ guessing which bindings to clear.
 
 A real click selects its tab without asking to raise the window. A window
 created minimized may need to be shown once. The extension maps the point
-through the frame chain to screen pixels and arms a recorder on the
-element. It waits up to 1.5 seconds for trusted hover at that point.
-If hover fails, no press follows. Cleanup restores hover to the physical
-pointer or sends a leave event. Recorder listeners expire on disarm,
+through the frame chain to screen pixels and arms a recorder on the element. It
+waits up to 1.5 seconds for trusted hover at that point. If hover fails, no
+press follows. The browser can move the page meanwhile. Zen, for example, puts
+its developer toolbar over a local site as its tab is first shown. So a page
+just brought forward gets two frames to learn where it is, and one that has
+moved or changed its size since is aimed at anew. Cleanup restores hover to the
+physical pointer or sends a leave event. Recorder listeners expire on disarm,
 page exit or after 15 seconds.
 
 Button presses and releases carry modifier flags. Hover carries none and

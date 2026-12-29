@@ -16,6 +16,7 @@ export function watchedPage({
   const frames = new Map()
   let [timer, frame] = [0, 0]
   const observers = new Map() // those that look: what they call, and the roots they watch
+  const listeners = new Set() // of the window
   const world = createContext({
     document: { documentElement },
     performance: { now: () => Date.now() },
@@ -30,6 +31,10 @@ export function watchedPage({
     clearTimeout: (id) => clearTimeout(timers.get(id)),
     requestAnimationFrame: (fn) => (frames.set(++frame, fn), frame),
     cancelAnimationFrame: (id) => frames.delete(id),
+    addEventListener: (type, fn) => listeners.add({ type, fn }),
+    removeEventListener(type, fn) {
+      for (const l of listeners) if (l.type === type && l.fn === fn) listeners.delete(l)
+    },
     MutationObserver: class {
       constructor(fn) {
         this.observe = (root) =>
@@ -40,10 +45,19 @@ export function watchedPage({
     },
   })
   runInContext(watcher, world)
+  const el = { addEventListener() {}, removeEventListener() {} }
+  const ops = world.__agentBridgeWatch({ withElement: (_id, fn) => fn(el), outline: { shadowOf } })
   return {
     timer: world.setTimeout,
     frame: world.requestAnimationFrame,
-    pulse: world.__agentBridgeWatch({ outline: { shadowOf } }).pulse,
+    pulse: ops.pulse,
+    drawn: ops.drawn,
+    realArm: () => ops.realArm({ id: 1, x: 0, y: 0, tx: 1, ty: 1 }),
+    realDisarm: ops.realDisarm,
+    // An event that nothing stops on its way: the window hears of it.
+    fire(type, isTrusted = true) {
+      for (const l of [...listeners]) if (l.type === type) l.fn({ type, isTrusted })
+    },
     change(record = { type: 'childList' }, times = 1) {
       for (const { fn } of [...observers.values()]) fn(Array(times).fill(record))
     },

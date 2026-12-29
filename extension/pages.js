@@ -866,7 +866,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
   }
 
   async function screenPoint(a, ref) {
-    const nothing = 'Nothing was sent.'
+    const nothing = 'Nothing was pressed or clicked.'
     const hit = await a.read('hitCheck', { id: a.b.localId })
     if (!hit.ok) throw failure(`${ref} wasn't clicked: ${hit.why ?? "it couldn't be checked"}. ${nothing}`)
     let { x, y } = hit

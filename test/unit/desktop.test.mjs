@@ -553,11 +553,11 @@ function recorderFixture() {
     return {
       listeners,
       addEventListener(type, fn, capture) {
-        assert.equal(capture, true)
+        assert.equal(capture, this === page && type === 'mouseup' ? undefined : true)
         listeners.set(type, fn)
       },
       removeEventListener(type, fn, capture) {
-        assert.equal(capture, true)
+        assert.equal(capture, this === page && type === 'mouseup' ? undefined : true)
         assert.equal(fn, listeners.get(type))
         listeners.delete(type)
       },
@@ -616,6 +616,17 @@ test('recorder ignores unrelated trusted events on the same element and waits fo
   assert.equal(result.events[0].ctrl, true)
 })
 
+test('the recorder tells that the page has moved or changed its size since', () => {
+  const { el, page, recorder } = recorderFixture()
+  for (const key of ['mozInnerScreenX', 'mozInnerScreenY', 'innerWidth', 'innerHeight']) {
+    assert.equal(recorder.seen().moved, false)
+    page[key] = 40
+    assert.equal(recorder.seen().moved, true)
+    recorder.disarm()
+    recorder.arm(el, { x: 20, y: 30, tx: 2, ty: 3 })
+  }
+})
+
 test('mismatched press flags are reported separately from the requested modifiers', () => {
   const events = [{ type: 'pointerdown', ctrl: true }]
   assert.match(
@@ -667,6 +678,54 @@ test('a real click failure preserves both the press and unhover errors', async (
   assert.deepEqual(sent, ['hover', 'press', 'unhover'])
   useHost(null)
 })
+
+// As a tab is first shown, the browser may put a bar of its own over its page, which knows
+// where it is by its second frame. In a minimized window it gets none.
+for (const [what, drawn, ...did] of [
+  ['once it is drawn', Promise.resolve(), 'hover 40', 'hover 70', 'press 70', 'unhover'],
+  ['though it is never drawn', new Promise(() => {}), 'hover 0', 'hover 70', 'press 70', 'unhover'],
+])
+  test(`a real click in a tab brought forward is aimed ${what}, and again if its page moves`, async () => {
+    state.tabs = [
+      { id: 8, windowId: 1, active: true },
+      { id: 9, windowId: 1, active: false },
+    ]
+    browser.windows.update = async () => {}
+    browser.windows.get = async () => ({ state: 'normal' })
+    browser.tabs.warmup = async () => {}
+    browser.tabs.update = async (tabId) => {
+      for (const tab of state.tabs) tab.active = tab.id === tabId
+      browser.tabs.onActivated.fire({ tabId, windowId: 1 })
+    }
+    browser.webNavigation = {
+      onBeforeNavigate: event(),
+      onHistoryStateUpdated: event(),
+      onReferenceFragmentUpdated: event(),
+    }
+    let y = 0
+    const sent = []
+    const pages = {
+      targetOf: async () => ({ b: { tabId: 9, localId: 1 }, rec: { tabId: 9 }, recs: [{ tabId: 9 }] }),
+      async ask(_, op) {
+        if (op === 'pulse') return still
+        if (op === 'drawn') return drawn.then(() => (y = 40))
+        if (op !== 'realSeen' && op !== 'realDisarm') return { ok: true }
+        const moved = y < 70
+        y = 70
+        return { events: [{ type: 'pointerover' }, { type: 'pointerdown' }, { type: 'click' }], moved }
+      },
+      screenPoint: async () => ({ x: 10, y, inDoc: {} }),
+    }
+    useHost(async (op, { action, y }) => {
+      if (op === 'pointer') sent.push(y === undefined ? action : `${action} ${y}`)
+      return { ok: true, dialogs: [] }
+    })
+    const { commands } = createActions(browser, pages, { userOn: async () => 'is on this tab now' })
+    const res = await commands.click({ ref: 'e1', real: true }, { activate: true, going: following(pages) })
+    assert.deepEqual(sent, did)
+    assert.deepEqual(res.received, ['pointerdown', 'click'])
+    useHost(null)
+  })
 
 test('a real double click that opens and selects a child tab on the first press does not claim mayHaveReached', async () => {
   state.tabs = [{ id: 9, windowId: 1, active: true, url: 'https://a.test/', title: 'A' }]

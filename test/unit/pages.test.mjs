@@ -349,6 +349,49 @@ test('a page tells whether it changed, when it last did and whether what it aske
   assert.equal(page.watched().length, 1)
 })
 
+test('a page has been drawn once its second frame from now has come', async () => {
+  const page = watchedPage()
+  let drawn = false
+  page.drawn().then(() => (drawn = true))
+  for (const by of [false, true]) {
+    page.draw()
+    await new Promise(setImmediate)
+    assert.equal(drawn, by)
+  }
+})
+
+test("a timer that Firefox asks for as it makes a click of a real button's release isn't the page's", (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const page = watchedPage()
+  const timer = () => page.timer(() => {}, 100)
+  const click = ({ real = true, stopped = false, own = () => {} } = {}) => {
+    page.pulse({ fresh: true })
+    if (!stopped) page.fire('mouseup', real)
+    timer()
+    page.fire('click', real)
+    own()
+    return page.pulse().due
+  }
+  page.realArm()
+  assert.equal(click(), false)
+  assert.equal(click(), false)
+  // The page's own still are, before the release, after the click and with no real one.
+  assert.equal(click({ own: timer }), true)
+  assert.equal(click({ own: () => page.frame(() => {}) }), true)
+  assert.equal(click({ real: false }), true)
+  page.pulse({ fresh: true })
+  timer()
+  page.fire('mouseup')
+  page.fire('click')
+  assert.equal(page.pulse().due, true)
+  // Where the page keeps the release from the window, that can't be told.
+  page.realDisarm()
+  page.realArm()
+  assert.equal(click({ stopped: true }), true)
+  page.realDisarm()
+  assert.equal(click(), true)
+})
+
 test('a shadow root attached since the start is told of, or that there may be one', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const node = (more) => ({ nodeType: 1, nextSibling: null, firstChild: null, ...more })

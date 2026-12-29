@@ -114,22 +114,23 @@ and describe non-JSON values with `$type`.
 
 ## Desktop operations
 
-The background binds the native port to `desktop.js`. Layer 1 serializes
-keys, prompt typing and real clicks. It rechecks the connection, deadline
-and cancellation when each turn arrives. A temporary random title prefix and
+The background binds the native port to `desktop.js`. Layer 1 serializes keys,
+prompt typing and real clicks. It rechecks the connection, deadline and
+cancellation when each turn arrives. A temporary random title prefix and
 browser PID identify the X window. Tab selection events catch switches even
 when the original tab is selected again. Layer 3 maps the element through
-scaled and clipped frames into screen pixels. Layer 4 checks trusted events
-at that point and compares modifier flags. The receiver disarms on request,
-on pagehide or after 15 seconds. Browser menu events are tracked separately.
+scaled and clipped frames into screen pixels. Layer 4 checks trusted events at
+that point, aims anew if the browser has moved the page since and compares
+modifier flags. The receiver disarms on request, on pagehide or after 15
+seconds. Browser menu events are tracked separately.
 
-The host uses `xdotool` to find the marked window, activate it when needed
-and check focus before and after each key or prompt text request.
+The host uses `xdotool` to find the marked window once per action, activate it
+when needed and check focus before and after each key or prompt text request.
 `host/desktop/x11.py` sends pointer and keyboard events to that window with
 `XSendEvent` and `event_mask=0`. This delivers events to the window owner even
 when Zen selects input exclusively through XInput2. The helper uses the X
-server's clock and keyboard map, pressing and releasing modifiers around
-each key and adding Shift for characters in the shifted column.
+server's clock and keyboard map, pressing and releasing modifiers around each
+key and adding Shift for characters in the shifted column.
 
 `dialogs.js` compares the selected panel, non-discarded tabs, window titles
 without the bridge's marks, and the exact page URL when available. With 30+

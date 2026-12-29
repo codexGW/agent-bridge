@@ -1061,7 +1061,9 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   const X_BUTTON = { left: 1, middle: 2, right: 3 }
   const HOVER_MS = 1500 // how long the hover may take to reach the element
   const HOVER_AGAIN_MS = 400 // the hover is sent again this often meanwhile (a tab just selected may not be drawn yet)
+  const DRAWN_MS = 100 // how long a page just brought forward may take to be drawn, if it is at all
   const CLICK_MS = 1000 // how long the click may take to reach it after the press
+  const untilSeen = (fn, ms) => until(fn, ms, 5) // the page is asked for either this often
   const SECOND_AFTER_MS = 50 // a double click's check, no sooner than this after the first pair was sent
   const SECOND_WITHIN_MS = 200 // and its second pair only before this
   // The desktop counts a press this soon after another at about the same point as part
@@ -1107,23 +1109,33 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       if (r.menuCancelled !== null) menuCancelled = r.menuCancelled
       return r
     }
-    try {
+    let at // the point, for the host
+    const aim = async () => {
       point = await screenPoint(a, ref)
       await a.read('realArm', { id: a.b.localId, ...point.inDoc })
       armed = true
-      const at = { x: point.x, y: point.y }
+      at = { x: point.x, y: point.y }
       if (Math.hypot(at.x - pressed.x, at.y - pressed.y) < 10) await sleep(pressed.at + APART_MS - Date.now())
+    }
+    try {
+      // A page never shown before learns with its first frames where it is: the browser may
+      // put a bar of its own above it then.
+      if (front.brought.length) await Promise.race([a.read('drawn').catch(() => {}), sleep(DRAWN_MS)])
+      await aim()
       const m = await moved(front)
       if (m) throw failure(`${m.why} before the click was sent, so nothing was sent.`, ERRORS.TAB_CHANGED)
       let sentAt = 0
-      const hovered = await until(async () => {
+      const hovered = await untilSeen(async () => {
         if (Date.now() - sentAt >= HOVER_AGAIN_MS) {
           signal?.throwIfAborted()
           hovering = true
           await host('pointer', { mark: front.mark, action: 'hover', ...at })
           sentAt = Date.now()
         }
-        return (await seen())?.events.some((e) => HOVER.has(e.type))
+        const s = await seen()
+        if (!s?.moved) return s?.events.some((e) => HOVER.has(e.type))
+        await aim()
+        sentAt = 0
       }, HOVER_MS)
       if (!hovered) {
         const why =
@@ -1195,7 +1207,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       }
       // Until the last event comes, or the page can't be asked any more.
       const want = pairs === 2 ? 'dblclick' : last
-      await until(async () => {
+      await untilSeen(async () => {
         const s = await seen()
         if (!s) return (gone = true)
         return keep(s).events.some((e) => e.type === want)

@@ -8,6 +8,10 @@
   either took over a second. A timer that the page asks for gets half a second,
   and with `snapshot` its server gets up to 10 to answer. The result covers all
   of that time.
+- Send a real click or key in about 0.2 seconds instead of 0.65.
+- Aim a real click anew if the browser moves the page meanwhile. Zen puts its
+  developer toolbar over a local site as its tab is first shown, so about one
+  in five real clicks in a background tab opened a moment ago missed.
 - Return from `open_tab` and `navigate` once the page is there. `loading: true`
   says that the rest of it, such as pictures, is still on its way.
 - Wait up to 10 seconds for a page that is still coming in before a snapshot

@@ -26,13 +26,14 @@ function inbox(stream, native = false) {
   }
 }
 
-function fixture(t, socketOverride, { localBin = false } = {}) {
+function fixture(t, socketOverride, { localBin = false, env: more = {} } = {}) {
   const home = mkdtempSync('/tmp/ab-unit-')
   const path = join(home, 'run', 'agent-bridge.sock')
   const env = {
     PATH: localBin ? home + ':' + process.env.PATH : process.env.PATH,
     HOME: home,
     AGENT_BRIDGE_SOCKET: socketOverride ?? path,
+    ...more,
   }
   const children = []
   const sockets = []

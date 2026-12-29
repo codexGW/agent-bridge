@@ -1476,6 +1476,11 @@ try {
     !r.isError && pressed(await rc.events(), 'far') && (await inPage(rc.ctx, 'scrollY')) > 500,
     `${r.text}\n${JSON.stringify(await rc.events())}`,
   )
+  ok(
+    "...it isn't held up by the timer that Firefox itself asks for on any real click",
+    r.json.observed.watchedMs < 450,
+    `${r.json.observed.watchedMs} ms`,
+  )
   for (const zoom of [1.5, 0.67]) {
     await m.call('browser_api', { method: 'tabs.setZoom', args: [rc.tabId, zoom] })
     await inPage(rc.ctx, 'scrollTo(0, 0), window.events = [], true')
@@ -1724,6 +1729,22 @@ try {
       (await t.selectedUrl()) === rb.url &&
       pressed(await rb.events(), 'copy'),
     `${r.text}\n${JSON.stringify(await rb.events())}`,
+  )
+  // Zen puts a bar of its own over a local page, but only as its tab is first shown: that
+  // moves the page as the click is on its way.
+  const lost = []
+  for (let i = 0; i < 12; i++) {
+    const { tabId } = (await m.call('open_tab', { url: site.url(`/pages/real.html?first${i}`) })).json
+    const ref = refOf((await m.call('snapshot', { tabId })).text, 'button', 'Copy')
+    r = await m.call('click', { ref, real: true })
+    if (!r.json?.received?.includes('click')) lost.push(r.text)
+    await m.call('browser_api', { method: 'tabs.update', args: [rb.tabId, { active: true }] })
+    await m.call('close_tab', { tabId })
+  }
+  ok(
+    '...and so did the same button in each of 12 more tabs, clicked as soon as it was opened',
+    !lost.length,
+    lost.join('\n'),
   )
   const quiet = await t.mcp(['--no-activate'])
   const rq = await realTab('no-activate')
