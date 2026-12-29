@@ -1,6 +1,6 @@
 # Architecture
 
-Agent Bridge 1.0.0 connects all 16 MCP tools through the local host.
+Agent Bridge 1.1.0 connects all 16 MCP tools through the local host.
 For a walkthrough of a call, including deadlines, input delivery and the
 evidence in each result, see [How it works](how-it-works.md).
 
@@ -94,12 +94,21 @@ cancellation or changed file stops the transfer. Evaluation uses
 `userScripts.execute` in the target document's MAIN world with a 30-second
 wait.
 
+With `snapshot` in an action's arguments, layer 6 adds the page to its result.
+It waits for the tab to settle, going by page loads, layer 5's requests and
+the half second and frame that the page itself awaits, and has layer 3 read
+it. `open_tab` and `handle_dialog` bypass the tab's queue, so for them this
+part takes a turn in it. MCP emits the JSON result followed by the outline as
+a second text block.
+
 Layer 5 bypasses the page queues and dialog checks. While enabled, passive
 `webRequest` listeners retain up to 500 rows and about 4 MiB per tab, keeping
-the newest row whole. A session marker reveals capture loss on background
-restart. Closing or discarding a tab drops its history. Switching off clears
-all rows. Browser API calls resolve paths under `browser` or `navigator`,
-preserve the method receiver and describe non-JSON values with `$type`.
+the newest row whole. What an action's page waits for is kept apart from the
+rows for a minute, out of reach of those limits and of clearing. A session
+marker reveals capture loss on background restart. Closing or discarding a
+tab drops its history. Switching off clears it all. Browser API calls resolve
+paths under `browser` or `navigator`, preserve the method receiver and
+describe non-JSON values with `$type`.
 
 ## Desktop operations
 
@@ -140,6 +149,17 @@ afresh even during the one-minute backoff after an unavailable result.
   a snapshot or `network_requests` finishes, the diff baseline and the history
   stay as they were. An extension that doesn't know `cancel` ignores the
   message, so the protocol number is unchanged.
+- **An action's diff covers the whole page.** Its baseline is the last
+  snapshot of the page, whatever that showed. An interactive outline leaves
+  out text, which is often all that an action changes. So layer 3 reads all of
+  the page for one too and makes the outline from that answer, or asks for the
+  outline alone if that read is cut short. Reading it all takes about one and
+  a half times as long, some 170 instead of 115 ms on a long Wikipedia
+  article. Without a baseline the action would have to return the whole page,
+  up to about 30,000 characters.
+- **Only what an outline lists gets an id.** A page keeps 10,000 of them and
+  releases those unused the longest. Ids for everything read behind an
+  interactive outline would push out the refs an agent is using.
 - **One protocol number.** The native port exchanges `hello` and `ready`
   with `PROTOCOL_VERSION` (initially `1`). The host checks the same integer
   on every socket request before dispatch. A mismatch returns

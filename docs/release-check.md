@@ -1,4 +1,4 @@
-# Manual release check for Agent Bridge 1.0.0
+# Manual release check for Agent Bridge 1.1.0
 
 Run this after the [automated suites](verification.md). Use a real X11
 desktop with Cinnamon and Muffin, a disposable account and Zen profile,
@@ -43,6 +43,10 @@ get fresh refs. Compare the results with the actual page and browser UI.
   I agree twice. Check `verified`, including the second call leaving it
   checked. Repeat the interactive snapshot with `diff: true` and inspect
   the changed lines. Repeat once more without edits.
+- [ ] Open `after.html` with `snapshot: "interactive"` and use the refs from
+  that reply. Click Ask twice, type into Search and click Save and leave,
+  each with `snapshot: "diff"`. Compare the reply with the page: both answers,
+  the text found and then the page it left for.
 - [ ] Use `upload_file` on Receipt file with `paths` containing the absolute
   path to the checkout's `LICENSE`. Verify the filename and size. Use a
   default `click` on Place order. Inspect `observed` and read the Received

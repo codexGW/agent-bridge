@@ -176,17 +176,16 @@ export class McpClient {
 
   async call(name, args = {}, { ms } = {}) {
     const r = (await this.request('tools/call', { name, arguments: args }, ms)).result
-    const text = r.content
-      .filter((c) => c.type === 'text')
-      .map((c) => c.text)
-      .join('\n')
+    // An action's result, then its page if that was asked for.
+    const [first, page] = r.content.filter((c) => c.type === 'text').map((c) => c.text)
     let json
     try {
-      json = JSON.parse(text)
+      json = JSON.parse(first)
     } catch {
       /* list_tabs and errors are plain text */
     }
-    return { isError: !!r.isError, text, json, image: r.content.find((c) => c.type === 'image') }
+    const text = page === undefined ? first : `${first}\n${page}`
+    return { isError: !!r.isError, text, json, page, image: r.content.find((c) => c.type === 'image') }
   }
   // A separate agents' window adds an extra header to list_tabs.
   async tabIdFor(url) {

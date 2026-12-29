@@ -1,6 +1,6 @@
 # How Agent Bridge works
 
-Agent Bridge 1.0.0 connects an MCP client to a running Zen session on Linux
+Agent Bridge 1.1.0 connects an MCP client to a running Zen session on Linux
 with X11. The extension owns browser state. A Node.js native host handles
 local files and desktop operations. Each client starts its own Node.js MCP
 server. Both Node processes use only built-in modules at runtime.
@@ -79,7 +79,8 @@ remaining command deadline and stop once the call is cancelled.
 Disconnecting rejects outstanding asks.
 
 The server returns text or formatted JSON as MCP text content. A screenshot
-has an image block followed by a text note. A connection failure before
+has an image block followed by a text note. An action asked for its page has
+a second text block with the outline. A connection failure before
 sending leaves the browser untouched. Once sent, a call can be cancelled,
 time out or lose its connection. When the extension learns of that, the call
 takes no further step. Steps already taken stay in effect, and one in progress
@@ -196,7 +197,10 @@ The last complete outline per tab is the basis for `diff: true`. The
 documents, `interactive` setting and subtree ref must match. Comparison
 counts duplicate lines and distinguishes reordering from an unchanged
 outline. The display limit applies after comparison. A shortened full
-display retains its baseline. A partial read or cut diff clears it.
+display retains its baseline. A partial read or cut diff clears it. Once an
+action has returned [a list of changes](#the-page-after-an-action),
+`diff: true` without `ref` goes on from that list. It then covers text too,
+whatever `interactive` is.
 
 Screenshots cover a viewport, full page or one ref. Element captures map
 boxes through clipping ancestors and scaled frames and account for tab
@@ -224,6 +228,55 @@ It cannot be combined with `real`.
   with this warning can still leave a dialog open.
 - `mayHaveReached` gives the id of another selected tab that could have
   received input during a switch. Check both tabs before retrying.
+
+### The page after an action
+
+Every action except `close_tab` takes a `snapshot` argument and then returns
+the page with its result. The extension reads it once the page has had half a
+second and an animation frame since the last of what the action set off: a
+page load, or the answer to a request for data, a script, a style sheet or a
+frame. A load or request from before the action isn't waited for. A response
+that has begun can be a stream that never ends, so it counts as answered three
+seconds after its request. The animation frame is awaited for one second at
+most. All of this happens in the action's turn of the tab's queue.
+`handle_dialog` and `open_tab` bypass that queue, so they take a turn for it.
+
+Some pages never stop asking for more, such as those full of ads. After 5
+seconds the next half second is the last they get. After about 10 seconds the
+page is read even while it waits for an answer. The header says if something
+was still on its way, so that more may show up, or if the page is still
+loading. Firefox doesn't tell extensions about messages on a WebSocket, so an
+answer that comes that way isn't waited for.
+
+The page itself times the half second, so its own shorter timers run first.
+After a click, the watch behind `observed` has been that half second. Firefox
+runs a background tab's timers once a second and its frames less and less
+often. The extension warms the tab up first, as Firefox does for a tab under
+the mouse pointer, which brings frames back to one a second. In a minimized
+window that has no effect, so no frame is awaited there and a page that draws
+in frames can lag behind. A few pages, such as YouTube, also wait for the
+browser to be idle, which takes a background tab 10 seconds or more. Select
+the tab for those, or take a snapshot later.
+
+`diff` compares the whole page, its text included, with the page at the last
+snapshot without `ref`. An interactive snapshot leaves that text out, so the
+extension reads all of the page for one too and makes the outline from that.
+In a `diff` after one, only what such an outline would list has a ref, and
+frames inside controls are left out. Every new line is listed, and those gone
+up to 2,000 characters, with a count of the rest. The page itself is shown,
+the way the last snapshot showed it, if it is new, if it was not read in full
+or a cut diff came last, or if its header and the new lines together take more
+than 30,000 characters. A full outline has the same line for an article or a
+table row whether or not it can be clicked, so a `diff` after one doesn't tell
+if that has changed.
+
+The outline's header says where the tab and the user are by then, so the
+result leaves out `url`, `title`, `loading`, `user` and `dialogCheck`. It
+shows the tab that was acted on, not one the action opened. With a dialog in
+the way, a page closed to extensions, no time left or an add-on older than
+1.1.0, the result comes as usual with the reason in `snapshotSkipped`.
+
+### Uploads and scripts
 
 For uploads the host reads absolute paths in chunks of up to 512 KiB and
 returns base64 data and metadata. A detected file change stops the read.

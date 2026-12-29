@@ -16,6 +16,9 @@
   <a href="#more" role="listitem" data-x="listitem|Link as an item">Link as an item</a>
   <button role="presentation" data-x="presentation|Button as decoration">Button as decoration</button>
 </div>
+<!-- What a control holds is part of it. -->
+<a href="#card" data-x="link|Card with a title">Card <b tabindex="0">with <i tabindex="0">a title</i></b></a>
+<div role="button" tabindex="0" aria-label="Player" data-x="button|Player"><iframe srcdoc="<button>Part of the player</button>"></iframe></div>
 <details><summary role="none" data-x="none|Summary as decoration">Summary as decoration</summary>Plain details</details>
 <!-- These have a value but no name. -->
 <input role="none" value="Default text" data-x="none|">

@@ -1,8 +1,8 @@
 import { ERRORS, PROTOCOL_VERSION as protocol } from './protocol.js'
-import { useHost } from './desktop.js'
+import { sleep, useHost } from './desktop.js'
 import { dialogs, handleDialog } from './dialogs.js'
 import { createActions } from './actions.js'
-import { startCapture, stopCapture, networkRequests } from './network.js'
+import { lastAnswer, startCapture, stopCapture, networkRequests } from './network.js'
 import { browserApi } from './api.js'
 import { createPages } from './pages.js'
 import { createTabCommands } from './tabs.js'
@@ -80,6 +80,84 @@ function askHost(source, op, args, deadline) {
 
 useHost((op, args) => askHost(connection, op, args))
 
+// tabId -> when its page last began to give way to another, and when one last loaded.
+const navigations = new Map()
+const loads = new Map()
+for (const [event, times] of Object.entries({ onBeforeNavigate: navigations, onCompleted: loads })) {
+  browser.webNavigation[event].addListener((d) => d.frameId === 0 && times.set(d.tabId, d.timeStamp))
+  browser.tabs.onRemoved.addListener((id) => times.delete(id))
+}
+
+// What an action sets off can take a moment: a page that loads, an answer from
+// the page's server. Waits until the page has had half a second and a frame to
+// draw in since the last of it. A click's own watch (watched) has been that half
+// second. A page that keeps asking for more is given them once more after half of
+// SETTLE_MS, and one that waits for something until the end of it isn't. Gives
+// whether the page has had them since the last of it.
+// The page times this itself, so that its own timers and frames come first. A
+// background tab gets both once a second at best, and frames only once it is
+// warmed up. In a minimized window it may get none for long.
+const SETTLE_MS = 10_000
+async function settled(tabId, since, watched, signal) {
+  const end = Date.now() + SETTLE_MS
+  let seen = Date.now() - (watched ? 500 : 0) // the action, then what it set off going on
+  let given = 0 // what came by then has had its half second and its frame
+  let enough = false
+  for (;;) {
+    signal.throwIfAborted()
+    const { windowId, status } = await browser.tabs.get(tabId)
+    const loading = status === 'loading' && navigations.get(tabId) >= since
+    const last = loading ? Infinity : Math.max(seen, loads.get(tabId) ?? 0, lastAnswer(tabId, since))
+    if (last === Infinity) seen = Date.now()
+    if (last <= given) return true
+    if (enough || Date.now() >= end) return false
+    if (last <= Date.now()) {
+      const frame = (await browser.windows.get(windowId)).state !== 'minimized'
+      browser.tabs.warmup(tabId).catch(() => {})
+      try {
+        const ago = await pages.askPage(tabId, 'rest', { ms: last + 500 - Date.now(), frame })
+        given = Date.now() - Math.max(450, ago)
+        enough = Date.now() > end - SETTLE_MS / 2
+      } catch {
+        given = last // the page went away, or can't be asked
+      }
+    }
+    await sleep(100)
+  }
+}
+
+// An action's result with the page it led to, for a caller that asked to see it.
+// That page's header tells anew where the tab and the user are. It is read in the
+// tab's queue, which the action may have gone around (not queued). The result is
+// never lost to that: where the page can't be read, or not in the call's time (a
+// minute, if it came with no deadline), it says why.
+async function withPage(result, how, { since, deadline = since + 60_000, signal, queued }) {
+  const { tabId, observed, next } = result
+  const time = AbortSignal.timeout(Math.max(0, deadline - Date.now()))
+  const limit = AbortSignal.any([signal, time])
+  const read = async () => {
+    const done = await settled(tabId, since, !!observed, limit)
+    const { status } = await browser.tabs.get(tabId)
+    const notes = [await dialogs.beforeRead(tabId)]
+    if (status === 'loading') notes.push('The page is still loading.')
+    else if (!done) notes.push('The page was still loading or waiting for a server, so more may show up.')
+    limit.throwIfAborted()
+    const maybe = notes.filter(Boolean).join('\n')
+    return pages.snapshotAfter(tabId, how, { userOn: tabs.userOn, load: tabs.load, maybe, signal: limit })
+  }
+  try {
+    if (next) throw Error('a dialog is open over the page, or may be') // next says how to answer it
+    const late = new Promise((_, reject) =>
+      time.addEventListener('abort', () => reject(Error('the call had no time left for it'))),
+    )
+    const snapshot = await Promise.race([queued ? read() : inQueue(tabId, read), late])
+    for (const field of ['url', 'title', 'loading', 'user', 'dialogCheck']) delete result[field]
+    return { ...result, snapshot }
+  } catch (e) {
+    return { ...result, snapshotSkipped: String(e.message ?? e) }
+  }
+}
+
 async function handle(source, { id, method, params, deadline }) {
   // Aborted when the call is cancelled or its connection ends. Nobody gets its
   // reply then, so it takes no further step.
@@ -94,7 +172,7 @@ async function handle(source, { id, method, params, deadline }) {
   const reading = Object.hasOwn(reads, method)
   const acting = Object.hasOwn(actions, method)
   const direct = Object.hasOwn(independent, method)
-  const run = async () => {
+  const act = async () => {
     wanted()
     if (method === 'handle_dialog')
       return handleDialog(params, { userOn: tabs.userOn, wanted, signal, where })
@@ -145,13 +223,17 @@ async function handle(source, { id, method, params, deadline }) {
     }
     return commands[method](params, wanted)
   }
+  const run = async (queued) => {
+    const since = Date.now()
+    const result = await act()
+    return params.snapshot ? withPage(result, params.snapshot, { since, deadline, signal, queued }) : result
+  }
   let reply
   try {
     if (reading) params.tabId = await pages.tabFor(params, tabs.currentTabId)
     if (acting) params.tabId = await pages.tabFor(params, null)
-    const result = await (!direct && method !== 'handle_dialog' && Number.isInteger(params.tabId)
-      ? inQueue(params.tabId, run)
-      : run())
+    const queued = !direct && method !== 'handle_dialog' && Number.isInteger(params.tabId)
+    const result = await (queued ? inQueue(params.tabId, () => run(true)) : run(false))
     reply = { id, result }
   } catch (e) {
     reply = { id, error: { code: e.code ?? ERRORS.INTERNAL_ERROR, message: String(e.message ?? e) } }

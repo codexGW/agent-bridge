@@ -1,7 +1,7 @@
 # Agent Bridge
 
 Agent Bridge connects an MCP client to your signed-in Zen browser on Linux
-with X11. **Version 1.0.0** provides 16 tools for working with tabs, reading
+with X11. **Version 1.1.0** provides 16 tools for working with tabs, reading
 and interacting with pages, inspecting requests and calling Firefox APIs.
 The add-on talks to a local native host. There are no runtime npm dependencies.
 
@@ -15,7 +15,7 @@ directly without running `npm ci`:
 npm run build
 ```
 
-The unsigned package is `dist/agent-bridge-1.0.0.xpi`.
+The unsigned package is `dist/agent-bridge-1.1.0.xpi`.
 
 **Development and automated checks:** requires **Node.js 24** (or **22.13+**
 for ESLint v10), npm, Git and Python 3:
@@ -42,7 +42,7 @@ To install the unsigned add-on in Zen:
 
 1. Open `about:config` and set `xpinstall.signatures.required` to `false`.
 2. Open `about:addons`, click the gear icon, choose **Install Add-on From
-   File…** and select `dist/agent-bridge-1.0.0.xpi`.
+   File…** and select `dist/agent-bridge-1.1.0.xpi`.
 
 Configure your MCP client to start this stdio server as `agent-bridge`.
 Substitute the absolute path to the checkout for `$PWD` in clients that do
@@ -104,9 +104,26 @@ blurred image. Browser menus and desktop dialogs are outside the capture.
 
 Page actions use refs and can run in background tabs. Some pages ignore
 synthetic events. Check `verified` for state changes and inspect `observed`
-after clicks or submission. A click alone cannot confirm its effect. Take a
-fresh snapshot before retrying. The `dialogCheck` note explains when dialog
+after clicks or submission. A click alone cannot confirm its effect. Look at
+the page before retrying. The `dialogCheck` note explains when dialog
 inspection was unavailable.
+
+An action can return the page along with its result, which saves a call. Pass
+`snapshot` to `open_tab`, `navigate`, `click`, `type`, `select_option`,
+`set_checked`, `upload_file`, `press_key`, `handle_dialog` or `evaluate`:
+
+- `diff` returns what changed since the last snapshot of the whole page, its
+  text included. The next `diff` goes on from there, whichever tool returns
+  it. A page that is new or has too much new to list is shown the way the last
+  snapshot was.
+- `interactive` returns headings and what can be acted on.
+- `full` returns the whole page.
+
+The page is read once it has had half a second since the last thing it
+loaded, after about 10 seconds at most. Its header says if more was still on
+its way. If the page can't be shown, such as while a dialog is open or with an
+add-on older than 1.1.0, `snapshotSkipped` says why and the result is
+otherwise unchanged.
 
 For `evaluate`, enable the optional user scripts permission under
 `about:addons` → Agent Bridge → Permissions. `browser_api` can change browser

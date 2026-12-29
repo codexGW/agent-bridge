@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  lastAnswer,
   networkRequests,
   startCapture,
   stopCapture,
@@ -377,4 +378,48 @@ test('network: turned off, capture stops and its rows go; a background restarted
     /\nCaptured since [-\d: ]+, when the add-on's background restarted: the requests it had kept were lost\.\n/,
   )
   again.stopCapture()
+})
+
+test('network: when a tab got the last answer its page may show, of those asked for since then', async () => {
+  await startCapture()
+  const since = clockMs + 1
+  for (const [tabId, options, expected] of [
+    [70, { end: 'open' }, Infinity],
+    [71, { end: 'open', type: 'sub_frame' }, Infinity],
+    [79, { end: 'open', type: 'script' }, Infinity],
+    [80, { end: 'open', type: 'stylesheet' }, Infinity],
+    [72, { end: 'streaming' }, 3000], // may never end
+    [73, { end: 'done' }, 5],
+    [74, { end: 'failed', error: 'NS_ERROR' }, 5],
+    [75, { end: 'open', type: 'image' }],
+    [76, { end: 'open', type: 'websocket' }],
+  ]) {
+    fireRequest(tabId, 'https://a.example/' + tabId, options)
+    const start = clockMs
+    assert.equal(lastAnswer(tabId, since), expected ? start + expected : -Infinity, JSON.stringify(options))
+    assert.equal(lastAnswer(tabId, start + 1), -Infinity, 'asked for before then')
+  }
+  const id = fireRequest(77, 'https://a.example/hop', { end: 'redirect', redirect: 'https://a.example/next' })
+  fireRequest(78, 'https://a.example/', { end: 'open' })
+  fireRequest(77, 'https://a.example/next', { end: 'open', id })
+  assert.equal(lastAnswer(77, since), Infinity)
+  assert.equal(lastAnswer(81, since), -Infinity, 'a tab that asked for nothing')
+
+  // A request counts for a minute, even if the history has dropped it or was cleared.
+  const start = clockMs
+  for (let i = 0; i < MAX_ROWS; i++) fireRequest(77, 'https://a.example/' + i, { type: 'image' })
+  state.tabs.push({ id: 77, windowId: 1, url: 'https://a.example/', title: 'A' })
+  assert.match(await listed({ tabId: 77, clear: true }), /2 older ones were dropped[^]*\nCleared: 500 /)
+  assert.equal(lastAnswer(77, since), Infinity)
+  wr.onResponseStarted.fire({ requestId: id })
+  for (const [ms, ...expected] of [
+    [59_999, -Infinity, start + 3000], // the one before it is that old
+    [60_000, -Infinity, -Infinity],
+  ]) {
+    clockMs = start + ms - 10 // a request comes 10 ms after the one before
+    fireRequest(81, 'https://a.example/')
+    assert.deepEqual([lastAnswer(78, since), lastAnswer(77, since)], expected)
+  }
+  stopCapture()
+  assert.equal(lastAnswer(81, since), -Infinity)
 })

@@ -288,11 +288,14 @@ async function outline({ t, m, site, snap }) {
   }
   const bodies = () => ['Editable body', 'Editable page'].map((name) => refOf(r.text, 'generic', name))
   const editors = bodies()
-  const refs = r.text.match(/\[ref=/g).length
+  const refs = r.text.match(/(?<=\[ref=e)\d+/g)
   ok(
-    `interactive: lists what can be acted on whatever its role, and nothing else (${marked.length})`,
-    marked.every(listed) && editors.every(Boolean) && refs === marked.length + editors.length,
-    `${JSON.stringify(marked.filter((mark) => !listed(mark)))}, ${editors}, ${refs} refs\n${r.text}`,
+    `interactive: lists what can be acted on whatever its role, and nothing else has a ref (${marked.length})`,
+    marked.every(listed) &&
+      editors.every(Boolean) &&
+      refs.length === marked.length + editors.length &&
+      refs.at(-1) - refs[0] === refs.length - 1,
+    `${JSON.stringify(marked.filter((mark) => !listed(mark)))}, ${editors}, refs ${refs}\n${r.text}`,
   )
   ok(
     "interactive: a clickable row's controls are on one line under it, and a calendar's days on one line",
@@ -310,8 +313,9 @@ async function outline({ t, m, site, snap }) {
   )
   r = await snap({})
   ok(
-    'snapshot: the full outline has refs for a button that the page calls decoration and the bodies of editable pages, and names no article by its text',
+    "snapshot: the full outline has refs for a button that the page calls decoration, one in a control's frame and the bodies of editable pages, and names no article by its text",
     refOf(r.text, 'presentation', 'Button as decoration') &&
+      refOf(r.text, 'button', 'Part of the player') &&
       bodies().join() === editors.join() &&
       /- article \[ref=e\d+\]\n *- text: Focusable article/.test(r.text),
     `${editors}\n${r.text}`,
@@ -320,12 +324,25 @@ async function outline({ t, m, site, snap }) {
   for (const ref of editors) typed.push(await m.call('type', { ref, text: 'Typed' }))
   const held = await t.evaluate(
     actionable,
-    `[...document.querySelectorAll('iframe')].map((f) => f.contentDocument.body.innerText.trim())`,
+    `[...document.querySelectorAll('iframe[data-x]')].map((f) => f.contentDocument.body.innerText.trim())`,
   )
   ok(
     'interactive: typing into the body of an editable page replaces its text',
     typed.every((x) => x.json?.verified === true) && held.join() === 'Typed,Typed',
     `${JSON.stringify(held)}\n${typed.map((x) => x.text).join('\n')}`,
+  )
+
+  await t.open(site.url('/pages/deep.html'))
+  const twice = [await snap({ interactive: true }), await snap({ interactive: true })]
+  const [had, kept] = twice.map(({ text }) => ['Deep', 'Next'].map((name) => refOf(text, 'button', name)))
+  r = await snap()
+  ok(
+    'interactive: a page too deep for a full outline still has all its buttons, with the same refs each time',
+    Number(had[1]?.slice(1)) === Number(had[0]?.slice(1)) + 1 &&
+      had.join() === kept.join() &&
+      !twice.some(({ text }) => /Incomplete/.test(text)) &&
+      /\nIncomplete: the page: deeper than 100/.test(r.text),
+    `${had} ${kept}\n${twice[0].text.slice(0, 1000)}\n${r.text.slice(0, 1000)}`,
   )
 
   return outlineTab

@@ -138,6 +138,22 @@ try {
     r.text,
   )
 
+  // ---------- the page asked for with an action ----------
+  r = await m.call('click', { ref: d.R('Ask confirm'), snapshot: 'diff' })
+  ok(
+    'click, asked for its page: the dialog it opens is reported, and that the page is not shown',
+    r.json?.dialog?.message === 'Delete it?' &&
+      /^a dialog is open/.test(r.json.snapshotSkipped) &&
+      r.page === undefined,
+    r.text,
+  )
+  r = await m.call('handle_dialog', { tabId: d.tabId, accept: true, snapshot: 'diff' })
+  ok(
+    'handle_dialog, asked for its page: that shows what the answer changed',
+    r.json?.dialogClosed === true && /\+ .*- text: confirm: true/.test(r.page),
+    r.text,
+  )
+
   // ---------- prompt ----------
   r = await m.call('click', { ref: d.R('Ask prompt') })
   ok(
@@ -817,11 +833,16 @@ try {
     `${r.text}\n${await value(k.ctx, 'notes')}`,
   )
   await m.call('press_key', { tabId: k.tabId, key: 'Control+A' })
-  r = await m.call('press_key', { tabId: k.tabId, key: 'y' })
+  r = await m.call('press_key', { tabId: k.tabId, key: 'y', snapshot: 'diff' })
   ok(
     'press_key Control+A, then a character: the text is replaced',
     !r.isError && (await value(k.ctx, 'notes')) === 'y',
     `${r.text}\n${await value(k.ctx, 'notes')}`,
+  )
+  ok(
+    '...and its page, asked for with it, shows that',
+    /\+ .*- textbox "Notes" \[ref=e\d+\] value="y" \(focused\)/.test(r.page),
+    r.text,
   )
 
   // The address bar has the keyboard focus: the page is given it (F6) and
@@ -1823,7 +1844,7 @@ try {
       !r.isError && r.json.dialog?.kind === 'confirm' && r.json.dialog.message === 'Delete it?',
       r.text,
     )
-    r = await m.call('handle_dialog', { tabId: dtab, accept: true })
+    r = await m.call('handle_dialog', { tabId: dtab, accept: true, snapshot: 'diff' })
     ok(
       "...and answered: the page got true, the keyboard focus hasn't moved, the window is still minimized, and the user's window still shows their tab",
       r.json?.dialogClosed === true &&
@@ -1831,6 +1852,11 @@ try {
         t.xdo(['getwindowfocus']) === keeperWid &&
         (await minimized(agents)) === true &&
         (await selectedIn(userWindow)) === userSelected,
+      r.text,
+    )
+    ok(
+      '...and its page, asked for with it, shows what the answer changed',
+      /\+ .*- text: confirm: true/.test(r.page),
       r.text,
     )
 

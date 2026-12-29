@@ -19,9 +19,10 @@ pages you build or preview yourself.
   `open_tab` with `agentsWindow: true`. Use the returned tab id and check
   `loaded` and the final URL. Close your own temporary tabs when done.
   Leave mine in place unless I ask you to change them.
-- Use refs from a fresh snapshot. After an action, check `verified` and
-  `observed` when present. Take another `snapshot` with `diff: true` and the
-  same options before relying on the result or repeating an action.
+- Use refs from a fresh snapshot. Pass `snapshot: "diff"` with an action to
+  get what changed on the page in the same reply. Check that, `verified` and
+  `observed` before relying on the result or repeating an action. If what you
+  expect isn't there yet, look again with `snapshot` and `diff: true`.
   On `STALE_REF`, take a new snapshot and use the new ref.
 - A real click can switch tabs. A new minimized agents' window may need
   me to show it once for real clicks. Real keys and typing into a prompt

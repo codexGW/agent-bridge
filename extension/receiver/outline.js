@@ -598,12 +598,16 @@
   // { records, truncated, stats }; each record is a line: {id, d, role, name,
   // value, states, url, limit, frame} or {d, text}. reg maps elements to the
   // receiver's private ids. Bounded by nodes, depth, CPU time and size;
-  // whatever bound stopped it is in truncated.
+  // whatever bound stopped it is in truncated. fewRefs: all of it but frames in
+  // controls, but only what an interactive outline lists has an id, and its
+  // records are as there. Of use only in full, so it ends at the first thing
+  // left out: what comes later must not take the ids of that.
   function snapshot(
     reg,
     {
       root = null,
       interactive = false,
+      fewRefs = false,
       maxNodes = 20_000,
       maxDepth = 100,
       cpuMs = 200,
@@ -619,6 +623,7 @@
     base = document.baseURI
     if (typeof base !== 'string' || base.length > 4096) base = null
     const records = []
+    const asInteractive = interactive || fewRefs
     const active = deepActive()
     let visited = 0
     let bytes = 0
@@ -628,7 +633,7 @@
     // interactive: the row (role row, or a table row) each control is in,
     // numbered per snapshot, so the background can put a row on one line.
     let rows = 0
-    const stack = [[start, root ? 0 : 1, '', false, 0]]
+    const stack = [[start, root ? 0 : 1, '', false, 0, false]]
     // Count the encoded records, including states, limit notices and multibyte text.
     const encoder = new TextEncoder()
     const add = (rec) => {
@@ -641,6 +646,7 @@
     }
     if (!root) add({ role: 'RootWebArea', name: clip(collapse(document.title)), d: 0, id: null })
     while (stack.length && bytes <= maxBytes) {
+      if (fewRefs && (truncated || cut || work < 0)) break
       if (++visited > maxNodes) {
         truncated = `stopped at ${maxNodes} nodes`
         break
@@ -649,7 +655,7 @@
         truncated = `stopped after ${cpuMs} ms`
         break
       }
-      const [n, d, parentName, visHidden, inRow] = stack.pop()
+      const [n, d, parentName, visHidden, inRow, inControl] = stack.pop()
       if (seen.has(n)) continue
       seen.add(n)
       if (d > maxDepth) {
@@ -673,6 +679,7 @@
       const role = top ? 'generic' : FRAMES.has(el.localName) ? 'Iframe' : roleOf(el)
       if (role === null) continue
       const isFrame = role === 'Iframe'
+      if (isFrame && fewRefs && inControl) continue
       // Of a page that can be edited as a whole, its body.
       const editable =
         el.isContentEditable &&
@@ -689,22 +696,23 @@
             (GRID_PARTS.has(role) && Number.isInteger(parseInt(el.getAttribute('tabindex'))))))
       let childD = d
       let pname = parentName
+      let closed = inControl
       if (!nowVisHidden && (acts || (interactive ? control : !generic))) {
         let name = accName(el, role)
         // Listed for what it does rather than for its role: its text says what
         // it is, unless that text is its value.
-        if (!name && acts && !control && (interactive || generic) && !el.matches('select, textarea'))
+        if (!name && acts && !control && (asInteractive || generic) && !el.matches('select, textarea'))
           name = textContentOf(el, 80)
-        const id = reg.localIdOf(el)
+        const id = fewRefs && (inControl || !(acts || control)) ? undefined : reg.localIdOf(el)
         const rec = {
           id,
           d,
           role: role === 'img' ? 'image' : role,
           name: clip(name),
         }
-        if (interactive && inRow && !isFrame && role !== 'row')
+        if (asInteractive && inRow && !isFrame && role !== 'row')
           Object.assign(rec, { row: inRow, control: control || generic })
-        if (id == null)
+        if (id === null)
           rec.limit =
             'no ref: this snapshot shows more than 10,000 elements with refs (snapshot one part with ref=, or use interactive: true)'
         const v = valueOf(el, role)
@@ -721,13 +729,10 @@
         // (A custom listbox, combobox or tree item holds the options or
         // items to act on next, so those are walked into; a native select's
         // options aren't, as its value says what is chosen.)
-        if (
-          interactive &&
-          role !== 'heading' &&
-          INTERACTIVE.has(role) &&
-          !(HOLDS_CHOICES.has(role) && el.localName !== 'select')
-        )
-          continue
+        if (INTERACTIVE.has(role) && !(HOLDS_CHOICES.has(role) && el.localName !== 'select')) {
+          if (interactive) continue
+          closed = true
+        }
       }
       if (isFrame) continue
       // Children, never more than the node budget has room for (a page can
@@ -748,8 +753,9 @@
           if (el.localName !== 'select' || k.nodeType === 1) kids.push(k)
         }
       }
-      const row = interactive && role === 'row' ? ++rows : inRow
-      for (let i = kids.length - 1; i >= 0; i--) stack.push([kids[i], childD, pname, nowVisHidden, row])
+      const row = asInteractive && role === 'row' ? ++rows : inRow
+      for (let i = kids.length - 1; i >= 0; i--)
+        stack.push([kids[i], childD, pname, nowVisHidden, row, closed])
     }
     if (work < 0) truncated ||= 'names and values stopped at their work budget'
     else if (cut) truncated ||= "some names or closed sections weren't searched to the end"

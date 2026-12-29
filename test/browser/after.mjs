@@ -1,0 +1,147 @@
+// The page an action returns when asked to, end to end, for run.mjs. Each
+// control of after.html shows its effect in its own time: at once, from a
+// timer, in a frame, or once the server has answered.
+import fs from 'node:fs'
+import path from 'node:path'
+
+const refOf = (text, role, name) => new RegExp(`- ${role} "${name}"[^\\n]*?\\[ref=(e\\d+)\\]`).exec(text)?.[1]
+
+export async function after({ t, m, site, ok }) {
+  const open = () => m.call('open_tab', { url: site.url('/pages/after.html'), snapshot: 'interactive' })
+
+  // One waits in vain for its answer, in a tab of its own while the rest goes on.
+  const other = await open()
+  const start = Date.now()
+  const vain = m
+    .call('click', { ref: refOf(other.page, 'button', 'Ask in vain'), snapshot: 'diff' })
+    .then((r) => ({ ...r, ms: Date.now() - start }))
+
+  const first = await open()
+  const { tabId } = first.json
+  ok(
+    'open_tab: its page comes with it, and only that says where the tab and the user are',
+    first.json.loaded === true &&
+      !('url' in first.json) &&
+      !('user' in first.json) &&
+      /^The user is.*\nTab \d+: After\nURL: .*after\.html\nShowing: interactive elements\n/.test(
+        first.page,
+      ) &&
+      /- button "Show now" \[ref=/.test(first.page),
+    first.text,
+  )
+
+  const file = path.join(t.dirs.root, 'after.txt')
+  fs.writeFileSync(file, 'x')
+  const R = (role, name) => refOf(first.page, role, name)
+  let last
+  for (const [name, args, ...changes] of [
+    ['click', { ref: R('button', 'Show now') }, 'text: Shown now'],
+    ['click', { ref: R('button', 'Ask twice') }, 'text: First answer', 'text: Second answer'],
+    ['type', { ref: R('textbox', 'Search'), text: 'abc' }, 'value="abc"', 'text: Found abc'],
+    ['select_option', { ref: R('combobox', 'Pick'), option: 'One' }, 'text: Picked One'],
+    ['set_checked', { ref: R('checkbox', 'Show more'), checked: true }, 'text: More is true'],
+    ['upload_file', { ref: R('button', 'Attachment'), paths: [file] }, 'text: Got after.txt'],
+    ['evaluate', { tabId, expression: "document.getElementById('now').click()" }, 'text: Shown now'],
+    ['click', { ref: R('button', 'Start a stream') }, 'text: Streamed one'],
+    ['click', { ref: R('button', 'Draw in frames') }, 'text: Drawn'],
+    ['click', { ref: R('button', 'Close the part') }, '-   - region "Part"\n', 'text: The part closed'],
+    ['click', { ref: R('button', 'Open the note') }, '- article "A note" [ref=e'],
+    ['click', { ref: R('button', 'Go to a route') }, 'after.html?route\n', 'text: Route shown'],
+  ]) {
+    const r = await m.call(name, { ...args, snapshot: 'diff' })
+    ok(
+      `${name}: its reply shows what changed since the last one, text included: ${changes.at(-1)}`,
+      r.json?.tabId === tabId &&
+        /\nChanges since the last snapshot /.test(r.page) &&
+        changes.every((text) => r.page.includes(text)) &&
+        !r.page.split('\n').some((line) => line.startsWith('+') && line.endsWith(last)),
+      r.text,
+    )
+    last = changes.at(-1)
+  }
+
+  await m.call('evaluate', { tabId, expression: "document.getElementById('now').click()" })
+  let r = await m.call('snapshot', { tabId, diff: true })
+  ok(
+    'snapshot: after such a list its diff goes on from that, text included',
+    /\nChanges since the last snapshot [^]*\n\+ [^\n]*text: Shown now$/.test(r.text),
+    r.text,
+  )
+
+  r = await m.call('click', { ref: R('button', 'Save and leave'), snapshot: 'diff' })
+  ok(
+    'click: a page it leads to later is shown whole, as the last snapshot showed the one before',
+    !r.isError &&
+      /\nTab \d+: Left\nURL: .*title=Left\nShowing: interactive elements\n/.test(r.page) &&
+      /\n\(No list of changes: this page is new/.test(r.page) &&
+      /- heading "Left"/.test(r.page),
+    r.text,
+  )
+  r = await m.call('navigate', { tabId, url: site.url('/pages/after.html?load=900'), snapshot: 'full' })
+  ok(
+    'navigate: its page has what that asked for as it loaded',
+    r.json?.loaded === true && r.page.includes('text: Asked while loading'),
+    r.text,
+  )
+  r = await m.call('click', { ref: refOf(r.page, 'link', 'Slow page'), snapshot: 'diff' })
+  ok(
+    "click: a slow page it leads to is shown once it's there",
+    r.json?.observed.navigated === true && /\nTab \d+: Slow page\n[^]*- heading "Slow page"/.test(r.page),
+    r.text,
+  )
+  // A selected tab's timers aren't held, so this page loads within the click's watch.
+  r = await m.call('open_tab', { url: site.url('/pages/after.html'), active: true, snapshot: 'interactive' })
+  const front = r.json.tabId
+  const search = refOf(r.page, 'textbox', 'Search')
+  await m.call('browser_api', { method: 'tabs.update', args: [front, { url: site.url('/slow?ms=5000') }] })
+  r = await m.call('type', { ref: search, text: 'x', snapshot: 'diff' })
+  ok(
+    'type: on a page that another is about to replace, it is shown at once and its header says so',
+    /\nThe page is still loading\.\n/.test(r.page) && r.page.includes('value="x"'),
+    r.text,
+  )
+  r = await m.call('navigate', { tabId: front, url: site.url('/pages/after.html'), snapshot: 'interactive' })
+  r = await m.call('click', { ref: refOf(r.page, 'button', 'Leave soon'), snapshot: 'full' })
+  ok(
+    'click: a page that loads before the click has been watched to its end gets its time too',
+    r.json?.observed.navigated === true && r.page.includes('text: Drawn after loading'),
+    r.text,
+  )
+  await m.call('close_tab', { tabId: front })
+
+  // The text around an interactive outline is read too, but takes no refs from it.
+  r = await m.call('open_tab', { url: site.url('/pages/after.html?many'), snapshot: 'interactive' })
+  const press = refOf(r.page, 'button', 'Press the last')
+  const refs = r.page.match(/\[ref=e\d+\]/g).join()
+  const many = r.json.tabId
+  const again = await m.call('snapshot', { tabId: many, interactive: true })
+  const presses = []
+  for (let i = 0; i < 2; i++) presses.push(await m.call('click', { ref: press, snapshot: 'diff' }))
+  ok(
+    'a page with more than 10,000 elements keeps the refs of what can be acted on',
+    again.text.match(/\[ref=e\d+\]/g).join() === refs &&
+      presses.every((p) => /\nChanges since [^]*\n\+ [^\n]*text: Pressed the last\n/.test(p.page + '\n')),
+    [r.text, again.text, ...presses.map((p) => p.text)].join('\n\n').slice(0, 6000),
+  )
+  await m.call('close_tab', { tabId: many })
+
+  r = await m.call('navigate', { tabId, url: site.url('/doc.pdf'), snapshot: 'diff' })
+  ok(
+    'navigate: to a page closed to add-ons, its result says why that is not shown',
+    r.json?.loaded === true &&
+      r.json.url === site.url('/doc.pdf') &&
+      /^Firefox doesn't let add-ons into the page/.test(r.json.snapshotSkipped) &&
+      r.page === undefined,
+    r.text,
+  )
+
+  r = await vain
+  ok(
+    'click: a page still waiting for an answer is shown after 10 seconds, and it says so',
+    r.ms > 10_000 &&
+      r.ms < 14_000 &&
+      /\nThe page was still loading or waiting for a server, so more may show up\.\n/.test(r.page) &&
+      r.page.includes('text: Asking in vain'),
+    `${r.ms} ms\n${r.text}`,
+  )
+}
