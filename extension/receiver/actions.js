@@ -1188,11 +1188,11 @@
         }),
       hitCheck: ({ id, at }) => withElement(id, (el) => hitCheck(el, at)),
       // Where a point of the page in a frame is in this document, by the frame's box here,
-      // and whether the frame is what is there.
-      frameAt: ({ id, x, y }) =>
+      // or with here: true a point of this one, and whether the frame is what is there.
+      frameAt: ({ id, x, y, here }) =>
         withElement(id, (el) => {
           const box = rectOf(el, true)
-          const at = { x: box.left + x * box.scaleX, y: box.top + y * box.scaleY }
+          const at = here ? { x, y } : { x: box.left + x * box.scaleX, y: box.top + y * box.scaleY }
           return { ...box, ...at, ...hitCheck(el, at) }
         }),
       fileState: ({ id }) => withElement(id, (el) => fileState(el)),

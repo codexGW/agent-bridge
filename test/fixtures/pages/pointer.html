@@ -10,6 +10,8 @@
   section { position: relative; height: 200px; transform: scale(.75); transform-origin: 0 0 }
   section > button { inset: 0; width: auto; height: auto }
   iframe { width: 600px; height: 200px; border: 0 }
+  /* Up to half a pixel right of the middle of the button in the frame. */
+  #slides button { left: 0; top: 0; width: 100.5px }
 </style></head>
 <body>
 <!-- What each control does as the pointer comes over it, or as its press ends. -->
@@ -19,11 +21,15 @@
 <div><button id="moves">Moves away</button></div>
 <div><button id="hover">Works on the hover</button></div>
 <div><button id="release">Works on the release</button></div>
+<div id="slides"><iframe title="Slides" style="height: 50px" srcdoc="<body style='margin: 0'><button style='width: 200px; height: 40px; border: 0' onmouseenter='parent.slide()' onclick='parent.show(`Clicked in the frame`)'>Slides its frame</button>"></iframe><button hidden>Over its middle</button></div>
 <main id="out" aria-label="Out"></main>
 <section><iframe src="/pages/pointer-frame.html" title="Frame"></iframe><button hidden>Over the frame</button></section>
 <script>
   const $ = (id) => document.getElementById(id)
-  const show = (text) => $('out').append(Object.assign(document.createElement('p'), { textContent: text }))
+  // As functions, which the frame's page can call.
+  function show(text) {
+    $('out').append(Object.assign(document.createElement('p'), { textContent: text }))
+  }
   const cover = (e) => (e.target.nextElementSibling.hidden = false)
   $('brief').onmouseenter = (e) => {
     cover(e)
@@ -32,6 +38,10 @@
   }
   $('good').onmouseenter = $('half').onmouseenter = cover
   $('moves').onmouseenter = (e) => (e.target.style.left = '300px')
+  function slide() {
+    $('slides').firstElementChild.style.transform = 'translateX(.75px)'
+    $('slides').lastElementChild.hidden = false
+  }
   $('hover').onmouseenter = () => setTimeout(() => show('Hovered'), 300)
   $('release').onmousedown = () =>
     addEventListener('mouseup', () => setTimeout(() => show('Released'), 300), { once: true })

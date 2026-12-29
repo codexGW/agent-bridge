@@ -1803,6 +1803,15 @@ try {
       /^clicked/.test(r.json?.done) && r.page.includes('Clicked Moves its frame'),
       r.text,
     )
+    r = await realOn('Slides its frame')
+    const slid = (await m.call('snapshot', { tabId: json.tabId })).text
+    ok(
+      'a real click on an element whose frame is then moved by less than a pixel, from under what covers the one it had: it is clicked where it is by then, and what covers that gets no press',
+      /^clicked/.test(r.json?.done) &&
+        slid.includes('Clicked in the frame') &&
+        !slid.includes('Clicked Over its middle'),
+      `${r.text}\n${slid}`,
+    )
     r = await realOn('Covers its frame')
     const around = (await m.call('snapshot', { tabId: json.tabId })).text
     ok(

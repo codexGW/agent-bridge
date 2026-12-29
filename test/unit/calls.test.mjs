@@ -1416,24 +1416,29 @@ test('a real click in a frame is not sent to what came over the frame, nor to wh
   const { result: before } = await settled(send('snapshot', { tabId: 10 }))
   const [, inside] = /"Inside" \[ref=(e\d+)\]/.exec(before)
   const { frameAt } = page
-  const at = (x) => ({ ...frameAt, x })
-  const over = { ...frameAt, ok: false, why: 'something else covers it (a <div>)' }
   const covered =
     'in the page around its frame, something else covers it \\(a <div>\\)\\. Nothing was pressed'
   for (const around of ['doc10', 'frame10'])
-    // What the page around says of the frame some ms after the pointer came over the button
-    // in it (null before that), asked for the nth time. Then where that is pressed, or why not.
+    // Where the page around has the frame some ms after the pointer came over the button in
+    // it (null before that), asked for the nth time, and up to where something covers that.
+    // Then where the button is pressed, or why not.
     for (const [what, says, sees] of [
-      ['nothing', () => at(11), 11],
-      ['moves away', (ms) => at(ms === null ? 11 : 31), 31],
-      ['drifts', (ms, n) => at(11 + n * 0.3), 11],
-      ['is covered for a moment', (ms) => (ms !== null && ms < 60 ? over : at(11)), 11],
-      ['is covered', (ms) => (ms === null ? at(11) : over), `^e\\d+ .* changed what is there: ${covered}`],
-      ['was covered', () => over, `^e\\d+ wasn't clicked: ${covered}`],
-      ['is cut off', () => ({ ...at(11), clip: { right: 5 } }), 'its centre is outside the visible part'],
+      ['nothing', () => ({ left: 10 }), 11],
+      ['moves away', (ms) => ({ left: ms === null ? 10 : 30 }), 31],
+      ['drifts', (ms, n) => ({ left: 10 + n * 0.3 }), 11],
+      // Its pixel is under something else then, though the button isn't, which is at 11.75.
+      ['drifts from under it', (ms) => (ms === null ? { left: 10 } : { left: 10.75, over: 11.5 }), 12],
+      ['is covered for a moment', (ms) => ({ left: 10, over: ms !== null && ms < 60 ? 50 : 0 }), 11],
+      [
+        'is covered',
+        (ms) => ({ left: 10, over: ms === null ? 0 : 50 }),
+        `^e\\d+ .* changed what is there: ${covered}`,
+      ],
+      ['was covered', () => ({ left: 10, over: 50 }), `^e\\d+ wasn't clicked: ${covered}`],
+      ['is cut off', () => ({ left: 10, clip: { right: 5 } }), 'its centre is outside the visible part'],
       [
         'goes',
-        (ms) => (ms === null ? at(11) : { stale: true }),
+        (ms) => (ms === null ? { left: 10 } : { stale: true }),
         'is stale: the frame it is in left the page',
       ],
     ]) {
@@ -1444,12 +1449,14 @@ test('a real click in a frame is not sent to what came over the frame, nor to wh
         if (name === 'press') x = args.x
         if (name !== 'frameAt') return read(name, args)
         if (did.indexOf('hover') !== did.lastIndexOf('hover')) since ??= Date.now()
-        const box =
-          args.documentId === around
-            ? says(since && Date.now() - since, n++)
-            : // The outer one passes on what the inner one says.
-              at(args.documentId === 'doc10' ? args.x : 11)
-        return { ...box, left: box.x - args.x }
+        const {
+          left = 0,
+          over = 0,
+          ...more
+        } = args.documentId === around ? says(since && Date.now() - since, n++) : {}
+        const at = args.here ? args.x : left + args.x
+        const hit = at < over ? { ok: false, why: 'something else covers it (a <div>)' } : {}
+        return { ...frameAt, left, x: at, ...hit, ...more }
       }
       did = []
       const { result, error } = await settled(send('click', { ref: inside, real: true }))
@@ -1473,9 +1480,9 @@ test('a real click is checked where its pixel is, in its page and in those aroun
   const { hitCheck, screen, frameAt } = page
   // Its centre is at 25.15, 17.225 in the tab. With two pixels to one, the nearest is at
   // 25, 17, and with one to two at 26, 18.
-  for (const [ratio, pixel, inFrame, inside] of [
-    [2, [50, 34], [20, 14], [20, 40]],
-    [0.5, [13, 9], [21, 15], [22, 44]],
+  for (const [ratio, pixel, inTab, inFrame, inside] of [
+    [2, [50, 34], [25, 17], [20, 14], [20, 40]],
+    [0.5, [13, 9], [26, 18], [21, 15], [22, 44]],
   ]) {
     web = newPage()
     Object.assign(page, { hitCheck: { ...hitCheck, x: 20.3, y: 40.9 }, screen: { ...screen, ratio } })
@@ -1488,9 +1495,10 @@ test('a real click is checked where its pixel is, in its page and in those aroun
       if (name === 'press') pressed = [args.x, args.y]
       if (name === 'hitCheck' && args.at) asked.inside = [args.at.x, args.at.y]
       if (name !== 'frameAt') return
-      asked[documentId] = [args.x, args.y]
       const { left, top, scaleX, scaleY } = boxes[documentId]
-      return { ...frameAt, ...boxes[documentId], x: left + args.x * scaleX, y: top + args.y * scaleY }
+      if (args.here) asked[documentId] = [args.x, args.y]
+      const at = args.here ? args : { x: left + args.x * scaleX, y: top + args.y * scaleY }
+      return { ...frameAt, ...boxes[documentId], x: at.x, y: at.y }
     }
     const { result: before } = await settled(send('snapshot', { tabId: 10 }))
     const [, ref] = /"Inside" \[ref=(e\d+)\]/.exec(before)
@@ -1498,7 +1506,7 @@ test('a real click is checked where its pixel is, in its page and in those aroun
     const { result } = await settled(send('click', { ref, real: true }))
     during = null
     assert.match(result.done, /press and release .* were sent/)
-    assert.deepEqual([pressed, asked], [pixel, { inside, frame10: inside, doc10: inFrame }])
+    assert.deepEqual([pressed, asked], [pixel, { inside, frame10: inFrame, doc10: inTab }])
     assert.equal(did.filter((name) => name === 'screen').length, 1, 'nothing has moved')
   }
   Object.assign(page, { hitCheck, screen })

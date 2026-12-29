@@ -872,7 +872,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
 
   // Where a point of the page in a frame is in the page around it now, by its frame element
   // there (owner): { x, y, scaleX, scaleY and its box }, with ok, or why the pointer doesn't
-  // get to the frame there.
+  // get to the frame there. here: true for a point of the page around it.
   async function outside(ref, owner, at) {
     const rec = receivers.get(owner.documentId)
     const r =
@@ -931,9 +931,8 @@ export function createPages(browser, dialogs = defaultDialogs) {
     // That can be half a pixel off, where something else may be.
     let at = { x: pixel.x / s.ratio - s.x, y: pixel.y / s.ratio - s.y }
     for (const f of frames.toReversed()) {
-      f.from = { x: (at.x - f.left) / f.scaleX, y: (at.y - f.top) / f.scaleY }
       ;({ x: f.x, y: f.y } = at)
-      at = f.from
+      at = { x: (at.x - f.left) / f.scaleX, y: (at.y - f.top) / f.scaleY }
     }
     // An event comes in whole CSS pixels of the element's document, so one from there is
     // within one of those, and one device pixel is allowed for besides: 2 in all at 100%,
@@ -943,15 +942,18 @@ export function createPages(browser, dialogs = defaultDialogs) {
     return { ...pixel, inDoc: { ...at, tx: near(scaleX), ty: near(scaleY) }, frames }
   }
 
-  // Whether the pointer still gets to the element at the point that screenPoint gave: ok, or
+  // Whether the pointer still gets to the element at the pixel that screenPoint gave: ok, or
   // why not, or neither if a frame it is in has moved.
   async function stillThere(a, ref, { inDoc, frames }) {
-    const [hit, ...around] = await Promise.all([
-      a.read('hitCheck', { id: a.b.localId, at: inDoc }),
-      ...frames.map(({ owner, from }) => outside(ref, owner, from)),
-    ])
-    const { why } = [hit, ...around].find((r) => !r.ok) ?? {}
-    return { why, ok: !why && around.every((r, i) => Math.hypot(r.x - frames[i].x, r.y - frames[i].y) < 1) }
+    // From the tab's top document inwards, as a frame may have moved under that pixel.
+    let at = frames.at(-1) ?? inDoc
+    for (const { owner } of frames.toReversed()) {
+      const { ok, why, ...box } = await outside(ref, owner, { x: at.x, y: at.y, here: true })
+      if (!ok) return { why }
+      at = { x: (at.x - box.left) / box.scaleX, y: (at.y - box.top) / box.scaleY }
+    }
+    if (Math.hypot(at.x - inDoc.x, at.y - inDoc.y) >= 1) return {}
+    return a.read('hitCheck', { id: a.b.localId, at: { x: at.x, y: at.y } })
   }
 
   // The receivers of the tab's top document and of the frames in it, one in the other,
