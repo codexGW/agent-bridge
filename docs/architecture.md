@@ -87,9 +87,9 @@ match prevents dispatch. An interruption returns the dialog and progress
 so far. Unavailable inspection produces a `dialogCheck` note.
 
 Layer 4 rechecks the current document and receiver before sending steps.
-Clicks and Enter submissions watch browser events and DOM changes until
-those have calmed down, for about 150 ms if nothing follows. A double click
-checks for navigation or new tabs after 50 ms.
+Clicks and Enter submissions watch browser events, DOM changes and the
+page's timers until those have calmed down, for about 150 ms if nothing
+follows. A double click checks for navigation or new tabs after 50 ms.
 Uploads use `ask` and `answer` messages on the originating port. Each read
 returns up to 512 KiB in base64 with file metadata. A disconnect, timeout,
 cancellation or changed file stops the transfer. Evaluation uses
@@ -150,6 +150,12 @@ afresh even during the one-minute backoff after an unavailable result.
   a frame or a request, and those are waited for. A click that sets nothing
   off takes about 0.17 seconds instead of 0.6, or of a whole second in a
   background tab.
+- **A timer gets half a second.** How long it takes can't be told without
+  hooking the page. Replaying 102 clicks recorded on real sites, the page came
+  back without its change after 1 to 7 of them at 200 to 400 ms, and after
+  none at 450. Half a second also covers the usual delay before a search or a
+  save. An agent that misses a change needs another call, which takes longer
+  than the wait. The clicks took half a second in the middle, instead of 0.7.
 - **Closing a socket cancels its call.** The host sends `cancel` with the id
   of a call it relayed and has not answered. Layer 6 aborts that call's
   signal, as it does for every running call when the connection ends. The

@@ -582,7 +582,8 @@
   function placeOf(address) {
     try {
       const { origin, href } = plainUrl(address, null)
-      return { site: origin + '/', page: href.split('#')[0] }
+      // A blob: page has its site's origin, but /path leads nowhere from there.
+      return { site: href.startsWith(origin + '/') ? origin + '/' : null, page: href.split('#')[0] }
     } catch {
       return { site: null, page: null }
     }
@@ -597,7 +598,7 @@
       const [page] = href.split('#')
       const { site } = here
       const same = page === here.page && href !== page
-      const near = href.startsWith(site) && href[site.length] !== '/'
+      const near = site && href.startsWith(site) && href[site.length] !== '/'
       return clip(same ? href.slice(page.length) : near ? href.slice(site.length - 1) : href, 150)
     } catch {
       return ''

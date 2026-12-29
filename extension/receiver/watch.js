@@ -89,19 +89,21 @@
   }
   // How the page is getting on: what its DOM did (read-only), shadow trees included,
   // open and closed, and what it asked for. One observer watches the document and every
-  // shadow root a bounded walk finds, until nobody has asked for 5 seconds. The numbers
-  // go on counting from its start.
+  // shadow root a bounded walk finds, until nobody has asked for 5 seconds.
   function createPulse(clock, shadowOf) {
-    const MAX_CHANGES = 10_000 // from one start; past that the page counts as busy
-    let watching = null // { mo, roots, complete, changes, most, last }
+    const MAX_CHANGES = 10_000 // past that the page counts as busy
+    let watching = null // { mo, roots, complete, changes, last }
     let quit // the timer that ends it
-    let rest = null // the page's half second: { over }
+    let asked = -1 // how much the page had asked for by the last pulse, which isn't known at first
+    let framed = false // whether its frames are waited for
+    let rest = null // the half second that the add-on last began: { over }
+    let due = null // ...and the one since the page last asked for something
     function noted(list) {
       watching.changes += list.length
       // A style attribute alone may change all the time, as in an animation.
       if (list.some((r) => r.type !== 'attributes' || r.attributeName !== 'style'))
         watching.last = clock.now()
-      if (watching.changes > watching.most) watching.mo.disconnect()
+      if (watching.changes > MAX_CHANGES) watching.mo.disconnect()
     }
     // The shadow roots; complete: false if the walk was cut short.
     function shadowRoots() {
@@ -120,15 +122,15 @@
       }
       return { roots, complete: true }
     }
+    // With a new observer, as the last one would go on watching roots that left the page.
     function start() {
-      rest = null
-      watching ??= { mo: new MutationObserver(noted), changes: 0, last: clock.now() }
-      Object.assign(watching, shadowRoots(), { most: watching.changes + MAX_CHANGES })
+      stop()
+      watching = { mo: new MutationObserver(noted), ...shadowRoots(), changes: 0, last: clock.now() }
       for (const root of [document, ...watching.roots])
         watching.mo.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
     }
     function stop() {
-      watching.mo.disconnect()
+      watching?.mo.disconnect()
       watching = null
     }
     // A shadow root attached since the start (to an element already there) is no
@@ -138,32 +140,37 @@
       if ([...now.roots].some((root) => !watching.roots.has(root))) return true
       return watching.complete && now.complete ? false : null
     }
-    // The page's own half second, and with frame its next frame too if that comes within
-    // another second: by then, what it asked for before this has come if it was due.
-    function begin(frame) {
-      const mine = (rest = { over: false })
-      const over = () => (mine.over = true)
-      let drawn = !frame
-      let due = false
-      if (frame) clock.requestAnimationFrame(() => ((drawn = true), due && over()))
+    // Half a second of the page's own time, and its next frame too, if that comes within
+    // another second. By then, what was asked for before has come, but for longer timers.
+    function halfSecond() {
+      const half = { over: false }
+      const over = () => (half.over = true)
+      let up = false
+      let ahead = framed
+      if (framed) clock.requestAnimationFrame(() => ((ahead = false), up && over()))
       clock.setTimeout(() => {
-        due = true
-        if (drawn) over()
-        else clock.setTimeout(over, 1000)
+        up = true
+        if (ahead) clock.setTimeout(over, 1000)
+        else over()
       }, 500)
+      return half
     }
-    // fresh: an action starts. rest: begins the page's half second anew. end: tells of
-    // new shadow roots too.
+    // fresh: an action starts. rest: begins a half second, and frame: with its next frame,
+    // as in any that follows. end: tells of new shadow roots too.
     return function pulse({ fresh = false, rest: again = false, frame = false, end = false } = {}) {
       if (fresh || !watching) start()
       clock.clearTimeout(quit)
       quit = clock.setTimeout(stop, 5000) // a new one each time, which counts the page's
-      if (again) begin(frame)
+      if (again) ((framed = frame), (rest = halfSecond()))
       noted(watching.mo.takeRecords())
+      const before = asked
+      asked = clock.asked()
+      if (fresh) due = rest = null
+      else if (asked > before) due = halfSecond()
       return {
-        changes: watching.changes,
-        quiet: watching.changes > watching.most ? 0 : clock.now() - watching.last,
-        asked: clock.asked(),
+        changed: watching.changes > 0,
+        quiet: watching.changes > MAX_CHANGES ? 0 : clock.now() - watching.last,
+        due: due?.over === false,
         rested: rest?.over === true,
         ...(end && { newRoot: newRoot() }),
       }

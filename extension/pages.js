@@ -96,18 +96,6 @@ const ROW_NAME_CHARS = 80
 const ROW_LATER_NAME_CHARS = 40
 const clipName = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
-// Whether next has news against prev, for a look at a page that may not be done with an
-// action on ref. What changes at once on many an action is none: the element's own line,
-// refs and states. Nor is a bare number, such as a running clock's.
-function hasNews(prev, next, ref) {
-  const gist = (lines) =>
-    lines
-      .filter((l) => !l.includes(`[ref=${ref}]`) && !/^ *- text: [\d\s:.,%$-]+$/.test(l))
-      .map((l) => l.replace(/ \[ref=e\d+\]/g, '').replace(/( \([^()]*\))+$/, ''))
-  const { added, removed } = diffLines(gist(prev), gist(next))
-  return added.length + removed.length > 0
-}
-
 // Of a page read with few refs, what an interactive outline has: the items with
 // an id, each as deep as there are such ones around it.
 function listedOf(items) {
@@ -580,17 +568,18 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // diff: true compares with the last snapshot that had the same options, or goes on
   // from the changes an action returned, if those came last. 'whole', for an action,
   // compares with the whole page as last shown, whatever the options were.
-  // The context's early: the page may not be done, so nothing (undefined) is given unless
-  // it shows something: fresh, a new page, or else, news since it was last shown.
+  // The context's fresh: nothing (undefined) is given of a page with nothing to show yet.
   async function snapshot(
     { tabId, maxChars = 30_000, interactive = false, urls = true, ref, diff = false },
     context,
   ) {
-    const { load, signal, early } = context
+    const { load, signal, fresh } = context
     const reloaded = await loadIfUnloaded(tabId, load, signal)
     const cap = Math.max(1000, Math.min(Number(maxChars) || 30_000, 200_000))
     const busy = new Map()
-    const ofWhole = diff === 'whole' || (diff && ref == null && looks.get(tabId)?.listed)
+    const last = looks.get(tabId)
+    const goesOn = diff && ref == null && last?.listed && last.urls === urls
+    const ofWhole = diff === 'whole' || goesOn
     const listed = ofWhole ? await changesOf(tabId, cap, busy, context) : null
     if (listed !== null) return listed
     // An interactive outline leaves out the text that an action's diff shows. So all of
@@ -606,13 +595,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     if (!interactive) whole = page
     const { top, gaps } = page
     const all = interactive ? whole && linesOf(whole.items) : lines
-    if (early?.fresh && page.items.length < 2) return // its root, if anything
-    if (early && !early.fresh) {
-      const last = looks.get(tabId)
-      const alike =
-        last?.documentId === top.documentId && last.interactive === interactive && last.urls === urls
-      if (!alike || !all || !last.lines || !hasNews(last.lines, all, early.ref)) return
-    }
+    if (fresh && page.items.length < 2) return // its root, if anything
     const scope = [
       interactive ? 'interactive elements' : null,
       ref ? `inside ${ref}` : null,
@@ -667,7 +650,6 @@ export function createPages(browser, dialogs = defaultDialogs) {
     ).catch(orNull)
     if (page?.top.documentId !== last.documentId || page.gaps.length) return null
     const lines = linesOf(page.items)
-    if (context.early && !hasNews(last.lines, lines, context.early.ref)) return
     const header = await headerOf(tabId, page, context)
     context.signal?.throwIfAborted()
     const { added, removed, moved } = diffLines(last.lines, lines)

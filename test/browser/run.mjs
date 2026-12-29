@@ -119,6 +119,15 @@ async function navigation(tabId) {
     assert.ok(short.loaded)
     assert.equal(short.url, full)
   }
+  // On a page whose picture takes long, neither a part of it nor the same one again does.
+  const picture = await navigate(site.url('/pages/after.html?picture=6000'))
+  for (let i = 0; i < 2; i++) {
+    const start = Date.now()
+    const part = await navigate('#part')
+    assert.deepEqual([part.loaded, part.loading], [true, true])
+    assert.equal(part.url, picture.url + '#part')
+    assert.ok(Date.now() - start < 1500)
+  }
   const end = page('Redirected')
   const redirect = await navigate(site.url('/redirect?to=' + encodeURIComponent(end)))
   assert.equal(redirect.loaded, true)

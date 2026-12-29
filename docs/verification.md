@@ -35,9 +35,9 @@ lost dialog answers, interrupted prompt typing, corrupt X11 journals and
 document or tab removal while reserving refs. The cancellation tests cancel
 calls at every simulated wait and check that they take no further step.
 The same simulation, whose page runs the real `watch.js`, checks when a page
-counts as done, how long that takes, when an action's page is left out and
-that one read for a cancelled call, or too late, does not count as the last
-one shown.
+counts as done, how long that takes, that the result covers all of that time,
+when an action's page is left out and that one read for a cancelled call, or
+too late, does not count as the last one shown.
 Stage new files first so the tracked-file hygiene check includes them.
 To also guard against private host or machine names locally without committing
 them, point `AGENT_BRIDGE_HYGIENE_TERMS` at a private line-separated wordlist
@@ -66,17 +66,19 @@ suite decodes PNG pixels and checks JPEG dimensions, clipping, scaled frames,
 zoom and privileged page restrictions. Local unit tests do not establish these
 Zen results.
 
-The action suites compare reported results with page event logs, field
-values and multipart receipts. They grant user scripts only in the disposable
-profile after verifying the permission error. Every kind of action is also
-asked for its page, on a fixture whose controls show their effect at once,
-from a timer, in a frame or after the server has answered. On a page with more
-than 10,000 elements this must leave earlier refs working. The network suite
-compares rows with loopback requests, including redirects, streams, a
-WebSocket handshake and service worker traffic. It stops the test browser's
-extension process by PID to verify restart loss reporting. The API suite
-checks browser state, downloaded bytes and clipboard text. Run on the
-isolated test machine; local unit tests do not establish these Zen results.
+The action suites compare reported results with page event logs, field values
+and multipart receipts. They grant user scripts only in the disposable profile
+after verifying the permission error. Every kind of action is also asked for
+its page, on a fixture whose controls show their effect at once, from a timer,
+in a frame or after the server has answered. One of them takes a checkbox back,
+which the result must tell. On a page with more than 10,000 elements this must
+leave earlier refs working. Pages and frames whose end comes late or never must
+be read within their limits, and at once on a second look. The network suite
+compares rows with loopback requests, including redirects, streams, a WebSocket
+handshake and service worker traffic. It stops the test browser's extension
+process by PID to verify restart loss reporting. The API suite checks browser
+state, downloaded bytes and clipboard text. Run on the isolated test machine;
+local unit tests do not establish these Zen results.
 
 Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
 Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,

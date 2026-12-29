@@ -626,14 +626,15 @@ test('mismatched press flags are reported separately from the requested modifier
 })
 
 // What a call on tab 9 follows it with. Its page stays, and does nothing.
-const still = { changes: 0, asked: 0, quiet: 1000, rested: true }
+const still = { changed: false, quiet: 1000, due: false, rested: true }
+const { signal } = new AbortController()
 const following = (pages) =>
   createFollow(
     browser,
     pages,
     { pageOf: () => ({ left: -Infinity, parsed: 1 }) },
     { whileWaiting: (_tabId, task) => task },
-  )(9)
+  )(9, { signal })
 
 test('a real click failure preserves both the press and unhover errors', async () => {
   assert.match(cleanupFailure('primary', 'secondary'), /primary.*secondary/)

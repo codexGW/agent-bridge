@@ -308,12 +308,12 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     )
 
   // What came of the step that going (settle.js) followed from its start. windows: also
-  // of windows that opened.
+  // of windows that opened. release: ends the turn at the keyboard once the step is over.
   const UNKNOWN = "unknown (the page went away or didn't answer)"
   const TOO_MANY =
     'unknown (the page has more shadow roots than could be watched, and nothing was seen to change)'
-  async function observedOf(going, { windows = false } = {}) {
-    const seen = await going.watched()
+  async function observedOf(going, { windows = false, release } = {}) {
+    const seen = await going.watched(release)
     // The tabs of the windows that opened, those already in newTabs aside.
     const inNew = []
     for (const windowId of seen.newWindows)
@@ -827,7 +827,6 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     // Code that opens a dialog waits for it: the dialog is reported instead.
     let entry
     let refused = null
-    let newTabs
     try {
       const run = browser.userScripts
         .execute({ target: { tabId, documentIds: [documentId] }, js: [{ code: expression }], world: 'MAIN' })
@@ -841,8 +840,6 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
           ERRORS.PAGE_TIMEOUT,
         )
       await dialogs.whileWaiting(tabId, run, { ms: EVAL_MS, late })
-      newTabs = going.stepped().newTabs
-      await sleep(50) // a tab the code opened shows up within a few milliseconds
     } catch (e) {
       if (e.found)
         e.done = e.found.sure
@@ -861,6 +858,8 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     }
     if (!entry) throw noAccess(tabId, url, 'Firefox ran nothing in it and gave no reason')
     if ('error' in entry) throw failure(`the code threw in the page: ${String(entry.error).slice(0, 1000)}`)
+    // A tab the code opened shows up within a few milliseconds.
+    const { newTabs } = going.wantsPage ? await going.watched() : (await sleep(50), going.seen())
     const opened = newTabs.length ? { newTabs: await describeTabs(newTabs) } : {}
     const tail = { ...opened, ...(await where(tabId)) }
     if (entry.result === undefined)
@@ -893,9 +892,10 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   }
 
   const MAX_F6 = 8
-  const pressKey = (params, ctx = {}) => oneKeyboard(() => pressKeyNow(params, ctx), ctx.wanted)
+  const pressKey = (params, ctx = {}) =>
+    oneKeyboard((release) => pressKeyNow(params, { ...ctx, release }), ctx.wanted)
 
-  async function pressKeyNow({ tabId, key, activate = true }, { going, wanted, signal }) {
+  async function pressKeyNow({ tabId, key, activate = true }, { going, wanted, signal, release }) {
     if (typeof key !== 'string' || !key)
       throw invalid(
         'key must be a key name (Enter, Tab, Escape, ArrowDown...), one character, or a combination such as Control+A',
@@ -1012,8 +1012,10 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         ...(await where(tabId)),
       }
     }
-    const observed = await observedOf(going)
-    const stillFocused = await hasFocus().catch(() => null)
+    let stillFocused
+    const observed = await observedOf(going, {
+      release: async () => ((stillFocused = await hasFocus().catch(() => null)), release()),
+    })
     return {
       tabId,
       done: menuSeen
@@ -1067,9 +1069,10 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   const APART_MS = 500
   let pressed = { x: NaN, y: NaN, at: 0 } // the last press
 
-  const realClick = (a, ref, ctx) => oneKeyboard(() => realClickNow(a, ref, ctx), ctx.wanted)
+  const realClick = (a, ref, ctx) =>
+    oneKeyboard((release) => realClickNow(a, ref, { ...ctx, release }), ctx.wanted)
 
-  async function realClickNow(a, ref, { activate, going, wanted, signal, gesture: g = null }) {
+  async function realClickNow(a, ref, { activate, going, wanted, signal, release, gesture: g = null }) {
     const tabId = a.tabId
     const front = await toFront(tabId, activate, 'nothing was clicked', { keyboard: false })
     // The element's record so far ({ events, menuCancelled }); null once it
@@ -1236,7 +1239,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     // A plain real click lists each press event once, as it always has; a
     // gesture's, the record as it came.
     const received = g ? events.map((e) => e.type) : PRESS.filter((t) => events.some((e) => e.type === t))
-    const observed = await observedOf(going, { windows: !!g })
+    const observed = await observedOf(going, { windows: !!g, release })
     const place = `at its point (${point.x}, ${point.y} on the screen)`
     // The page went away (navigated or closed) before it said whether the
     // element got the rest: what it was seen to get is all that is known.

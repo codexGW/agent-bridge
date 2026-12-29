@@ -175,13 +175,14 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
   // or no new page if none came. Pictures and frames can take long, so those still
   // coming are only told. gate: the address navigate's own navigation starts with;
   // events before it are from an earlier navigation. A new tab has none, so open_tab
-  // passes no gate. soon: the caller itself waits for a parsed page to settle.
-  function load(gate, start, { soon = false } = {}) {
+  // passes no gate. soon: the caller itself waits for a parsed page to settle. stays:
+  // the document that is there is the one meant.
+  function load(gate, start, { soon = false, stays = false } = {}) {
     return new Promise((resolve, reject) => {
       let tabId = null
       let over = false
-      let open = !gate // this call's navigation has begun
-      let doc = false // a document came in since then
+      let open = !gate || stays // this call's navigation has begun
+      let doc = stays // a document came in since then
       let done = false // the latest document has loaded, or is an error page
       let parsed = false // ...or has at least been parsed
       let newer = false // a navigation began since the latest document came in
@@ -247,8 +248,13 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
         onCompleted: top((d) => (doc && isLatest(d) ? finished() : stopped())),
         onErrorOccurred: top(stopped),
         // A #fragment change on the document the tab shows, which may still be
-        // loading: its completion, or the check, ends the call.
-        onReferenceFragmentUpdated: top(() => !doc && ((doc = true), finished())),
+        // loading: if it isn't parsed yet, that ends the call.
+        onReferenceFragmentUpdated: top(() => {
+          if (doc) return
+          doc = true
+          parsed = !!pageOf(tabId).parsed
+          finished()
+        }),
       }
       const onRemoved = (id) => {
         if (tabId === null) return removed.add(id)
@@ -343,9 +349,7 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
               (t) => (t.url ?? '').toLowerCase().includes(q) || (t.title ?? '').toLowerCase().includes(q),
             )
           : tabs
-      ).sort(
-        (a, b) => (b.id === current) - (a.id === current) || (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0),
-      )
+      ).sort((a, b) => (b.id === current) - (a.id === current) || (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))
       const shown = matched.slice(0, max)
       const left =
         shown.length < matched.length
@@ -421,7 +425,8 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
         wanted()
         return browser.tabs.update(tabId, { url: target.href })
       }
-      if (sameSpot && tab.status === 'complete' && !tab.discarded) {
+      const loading = tab.status === 'loading'
+      if (sameSpot && !tab.discarded && (!loading || pageOf(tabId).parsed)) {
         await waitForDialog(tabId, update())
         let after = await browser.tabs.get(tabId)
         // A bare # can appear in the address just after the update resolves.
@@ -429,20 +434,17 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
           await new Promise((resolve) => setTimeout(resolve, 25))
           after = await browser.tabs.get(tabId)
         }
-        return describe(after, shown(tabId))
+        return describe(after, { ...shown(tabId), ...(after.status === 'loading' && { loading: true }) })
       }
-      return waitForDialog(tabId, load(target.href, update, { soon: !!snapshot }))
+      const stays = sameSpot && loading
+      return waitForDialog(tabId, load(target.href, update, { soon: !!snapshot, stays }))
     },
 
     async close_tab({ tabId }) {
       await waitForDialog(tabId, browser.tabs.remove(tabId))
       const gone = !(await browser.tabs.get(tabId).catch(() => null))
       const current = await currentTabId()
-      return {
-        tabId,
-        gone,
-        user: current === null ? "isn't on a browser tab now" : `is on tab ${current} now`,
-      }
+      return { tabId, gone, user: current === null ? "isn't on a browser tab now" : `is on tab ${current} now` }
     },
   }
 }

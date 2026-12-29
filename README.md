@@ -120,7 +120,7 @@ An action can return the page along with its result, which saves a call. Pass
 - `full` returns the whole page.
 
 The page is read [as soon as it is done](docs/how-it-works.md#when-a-page-is-done),
-often within a quarter of a second and after about 10 seconds at most. Its
+usually within about half a second and after about 10 seconds at most. Its
 header says if more was still on its way. If the page can't be shown, such as
 while a dialog is open or with an add-on older than 1.1.0, `snapshotSkipped`
 says why and the result is otherwise unchanged.

@@ -173,7 +173,8 @@ test('ambiguous dialogs warn on read and timeout, and a later definite match sto
   await assert.rejects(waiting, { code: 'DIALOG_OPEN' })
 })
 
-test('ordered classic scripts reuse one isolated receiver and accept only background reads', async () => {
+// The isolated world of a page, with the scripts that are put there in their order.
+function isolated(more) {
   const listeners = []
   const events = {}
   const sent = []
@@ -192,6 +193,7 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
     addEventListener: (type, handler) => {
       events[type] = handler
     },
+    ...more,
   })
   function inject() {
     for (const file of ['outline', 'actions', 'watch', 'entry']) {
@@ -203,6 +205,11 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
       if (file === 'entry') return result
     }
   }
+  return { listeners, events, sent, runtime, world, inject }
+}
+
+test('ordered classic scripts reuse one isolated receiver and accept only background reads', async () => {
+  const { listeners, events, sent, runtime, world, inject } = isolated()
   const first = inject()
   assert.ok(Object.isFrozen(world.__agentBridgeOutline))
   assert.equal(Object.getOwnPropertyDescriptor(world, '__agentBridgeOutline').enumerable, false)
@@ -234,6 +241,33 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
   assert.ok(sent.every((x) => x.receiverId === first.receiverId))
 })
 
+test('a document that is still being parsed is read once it has been, or is 3 seconds old', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
+  const { listeners, events, runtime, inject } = isolated({
+    document: { readyState: 'loading' },
+    performance: { now: () => Date.now() },
+    setTimeout: (...args) => setTimeout(...args),
+  })
+  inject()
+  let read
+  const isRead = async () => (await new Promise(setImmediate), read)
+  const start = () => {
+    read = false
+    listeners[0]({ op: 'snapshot', args: { rootId: 1 } }, runtime).then(() => (read = true))
+    return isRead()
+  }
+  t.mock.timers.tick(1000)
+  assert.equal(await start(), false)
+  events.DOMContentLoaded()
+  assert.equal(await isRead(), true)
+  assert.equal(await start(), false)
+  t.mock.timers.tick(1900)
+  assert.equal(await isRead(), false)
+  t.mock.timers.tick(100)
+  assert.equal(await isRead(), true)
+  assert.equal(await start(), true)
+})
+
 test('a page tells when its half second is over, and its next frame came if that takes no second more', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   for (const [frame, drawnAt, over] of [
@@ -258,48 +292,61 @@ test('a page tells when its half second is over, and its next frame came if that
   }
 })
 
-test('a page tells how much changed, when it last did and what it asked for', (t) => {
+test('a page tells whether it changed, when it last did and whether what it asked for may be due', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const page = watchedPage()
   const told = (args) => {
-    const { changes, quiet, asked } = page.pulse(args)
-    return [changes, quiet, asked]
+    const { changed, quiet, due } = page.pulse(args)
+    return [changed, quiet, due]
   }
   const wait = (ms) => t.mock.timers.tick(ms)
-  assert.deepEqual(told({ fresh: true }), [0, 0, 0])
+  // What it asked for before anyone looked isn't known.
+  assert.deepEqual(told(), [false, 0, true])
+  wait(499)
+  assert.deepEqual(told(), [false, 499, true])
+  wait(1)
+  assert.deepEqual(told(), [false, 500, false])
+  // What it does before an action is none of that.
   page.change()
+  page.timer(() => {}, 1000)
+  assert.deepEqual(told({ fresh: true }), [false, 0, false])
   page.change()
   page.timer(() => {}, 1000)
   wait(100)
-  assert.deepEqual(told(), [2, 100, 1])
+  assert.deepEqual(told(), [true, 100, true])
   // Style alone may change all the time.
   page.change({ type: 'attributes', attributeName: 'style' })
-  page.frame(() => {})
+  wait(100)
+  assert.deepEqual(told(), [true, 200, true])
+  // Half a second after it last asked for something, nothing counts as due.
   page.frame(() => {})
   wait(100)
-  assert.deepEqual(told(), [3, 200, 3])
-  // An action's start is what later numbers are compared with.
-  assert.deepEqual(told({ fresh: true }), [3, 200, 3])
+  told()
+  wait(499)
+  assert.deepEqual(told(), [true, 799, true])
+  wait(1)
+  assert.deepEqual(told(), [true, 800, false])
+  assert.deepEqual(told({ fresh: true }), [false, 0, false])
   page.change({ type: 'attributes', attributeName: 'class' })
   wait(50)
-  assert.deepEqual(told(), [4, 50, 3])
+  assert.deepEqual(told(), [true, 50, false])
   // A page that changes without end is busy, and not watched for more of that.
   page.change(undefined, 10_000)
-  assert.equal(page.isWatched(), false)
+  assert.equal(page.watched().length, 0)
   wait(1000)
-  assert.deepEqual(told(), [10_004, 0, 3])
-  assert.deepEqual(told({ fresh: true }), [10_004, 1000, 3])
-  assert.equal(page.isWatched(), true)
+  assert.deepEqual(told(), [true, 0, false])
+  assert.deepEqual(told({ fresh: true }), [false, 0, false])
+  assert.equal(page.watched().length, 1)
   // Nor is one that nobody has asked about for 5 seconds.
   wait(4900)
   told()
   wait(4900)
-  assert.equal(page.isWatched(), true)
+  assert.equal(page.watched().length, 1)
   wait(100)
-  assert.equal(page.isWatched(), false)
+  assert.equal(page.watched().length, 0)
   page.timer(() => {}, 0)
-  assert.deepEqual(told(), [0, 0, 4])
-  assert.equal(page.isWatched(), true)
+  assert.deepEqual(told(), [false, 0, true])
+  assert.equal(page.watched().length, 1)
 })
 
 test('a shadow root attached since the start is told of, or that there may be one', (t) => {
@@ -315,6 +362,12 @@ test('a shadow root attached since the start is told of, or that there may be on
   assert.equal(newRoot(), true)
   page.pulse({ fresh: true })
   assert.equal(newRoot(), false)
+  // Each is watched while it is there.
+  assert.deepEqual(page.watched().slice(1), [host.root, inner.root])
+  host.root.firstChild = null
+  page.pulse({ fresh: true })
+  assert.deepEqual(page.watched().slice(1), [host.root])
+  host.root.firstChild = inner
   // More than are looked for.
   for (let i = 0; i < 2000; i++)
     inner.root.firstChild = node({ root: {}, nextSibling: inner.root.firstChild })
@@ -725,29 +778,26 @@ test('a page shown without link addresses goes on so, and is compared only with 
   assert.equal(await look(), '- link "Two" [ref=e1] url=/a')
   assert.match(await look({ urls: false, diff: true }), /^- link "Two" \[ref=e1\]$/)
   assert.equal(await look({ urls: false, diff: true }), same)
-  assert.equal(await after('interactive'), '- link "Two" [ref=e1] url=/a')
-  assert.equal(await look({ urls: false, interactive: true }), '- link "Two" [ref=e1]')
+  // After a list of changes too.
+  page.name = 'Three'
+  assert.equal(await after('diff'), '+ - link "Three" [ref=e1]\n- - link "Two" [ref=e1]')
+  page.name = 'Four'
+  assert.equal(await look({ diff: true }), '- link "Four" [ref=e1] url=/a')
+  assert.equal(await after('interactive'), '- link "Four" [ref=e1] url=/a')
+  assert.equal(await look({ urls: false, interactive: true }), '- link "Four" [ref=e1]')
+  // So is another page, which has no list of changes.
+  page.documentId = 'other'
+  assert.equal(await after('diff'), '- link "Four" [ref=e2]')
 })
 
-test('a page that may not be done is shown only for its news since it was shown the same way', async () => {
-  const { pages, context, show, look } = shownPage()
-  const early = (how, more) =>
-    pages.snapshotAfter(1, how, { ...context, early: { fresh: false, ref: 'e9', ...more } })
-  show('Ready')
-  for (const how of ['diff', 'interactive', 'full']) assert.equal(await early(how), undefined, how)
-  await look()
-  assert.equal(await early('full'), undefined)
-  show('Saved')
-  assert.equal(await early('interactive'), undefined)
-  assert.match(await early('full'), /- text: Saved$/)
-  await look({ urls: false })
-  show('Sent')
-  assert.equal(await early('full'), undefined)
-  // A new one, once there is something on it.
+test('a new page is shown once there is something on it', async () => {
+  const { page, pages, context, show } = shownPage()
+  const fresh = (how) => pages.snapshotAfter(1, how, { ...context, fresh: true })
+  page.around = []
   show()
-  assert.equal(await early('full', { fresh: true }), undefined)
+  for (const how of ['diff', 'interactive', 'full']) assert.equal(await fresh(how), undefined, how)
   show('New')
-  assert.match(await early('full', { fresh: true }), /- text: New$/)
+  assert.match(await fresh('full'), /- text: New$/)
 })
 
 test('outline enforces node, time, UTF-8 and work budgets and reports the actual limit', () => {
@@ -822,6 +872,8 @@ test("links are shown from where they leave the tab's own address, or without th
   assert.equal(shown('/docs', { tabUrl: 'https://b.example/' }), 'https://a.example/docs')
   assert.equal(shown('file:///b.html', { tabUrl: 'file:///a.html' }), 'file:///b.html')
   assert.equal(shown('file:///a.html#b', { tabUrl: 'file:///a.html' }), '#b')
+  // A path leads nowhere from an address in a blob, though that has its site's origin.
+  assert.equal(shown('/docs', { tabUrl: 'blob:https://a.example/1' }), 'https://a.example/docs')
   assert.equal(shown('/docs'), 'https://a.example/docs')
   assert.equal(shown('/docs', { tabUrl, urls: false }), undefined)
 })

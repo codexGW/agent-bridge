@@ -5,10 +5,15 @@
 - Answer as soon as the page is done instead of after a fixed pause. A click
   that sets nothing off takes about 0.17 seconds instead of 0.6, and one whose
   changed page comes with it about 0.2 instead of 0.7. In a background tab
-  either took over a second. A page that waits for a timer or its server still
-  gets the time it needs.
+  either took over a second. A timer that the page asks for gets half a second,
+  and with `snapshot` its server gets up to 10 to answer. The result covers all
+  of that time.
 - Return from `open_tab` and `navigate` once the page is there. `loading: true`
   says that the rest of it, such as pictures, is still on its way.
+- Wait up to 10 seconds for a page that is still coming in before a snapshot
+  shows what is there, instead of failing after 5. A frame that never finishes
+  is shown as far as it has come, and no longer takes 5 seconds of every
+  snapshot.
 - Look for open dialogs in about 4 ms instead of 32, before and after every
   action and before every read.
 - Show the addresses of links in snapshots from where they leave the tab's own,

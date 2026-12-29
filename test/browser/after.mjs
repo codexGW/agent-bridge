@@ -3,6 +3,7 @@
 // timer, in a frame, or once the server has answered.
 import fs from 'node:fs'
 import path from 'node:path'
+import { until } from '../harness.mjs'
 
 const refOf = (text, role, name) => new RegExp(`- ${role} "${name}"[^\\n]*?\\[ref=(e\\d+)\\]`).exec(text)?.[1]
 
@@ -15,6 +16,30 @@ export async function after({ t, m, site, ok }) {
   const vain = m
     .call('click', { ref: refOf(other.page, 'button', 'Ask in vain'), snapshot: 'diff' })
     .then((r) => ({ ...r, ms: Date.now() - start }))
+
+  // Pages, and frames, whose end takes its time or never comes.
+  const looking = async (tabId) => {
+    const start = Date.now()
+    const { text } = await m.call('snapshot', { tabId })
+    return { got: text.match(/First half|Second half|wasn't done yet/g).join(), ms: Date.now() - start, text }
+  }
+  const halves = [900, 60_000].map(async (ms) => {
+    const url = site.url(`/halves?ms=${ms}`)
+    const { id } = (await m.call('browser_api', { method: 'tabs.create', args: [{ url, active: false }] }))
+      .json
+    const tab = async () => (await m.call('browser_api', { method: 'tabs.get', args: [id] })).json
+    await until(async () => (await tab()).url === url)
+    return looking(id)
+  })
+  const frames = (async () => {
+    const { tabId } = (await m.call('open_tab', { url: site.url('/page?title=Frames') })).json
+    const frame = (ms) => `{ src: '/halves?ms=${ms}' }`
+    await m.call('evaluate', {
+      tabId,
+      expression: `void [${[900, 60_000].map(frame)}].forEach((more) => document.body.append(Object.assign(document.createElement('iframe'), more)))`,
+    })
+    return [await looking(tabId), await looking(tabId)]
+  })()
 
   const first = await open()
   const { tabId } = first.json
@@ -40,6 +65,7 @@ export async function after({ t, m, site, ok }) {
     ['type', { ref: R('textbox', 'Search'), text: 'abc' }, 'value="abc"', 'text: Found abc'],
     ['select_option', { ref: R('combobox', 'Pick'), option: 'One' }, 'text: Picked One'],
     ['set_checked', { ref: R('checkbox', 'Show more'), checked: true }, 'text: More is true'],
+    ['set_checked', { ref: R('checkbox', 'Allow all'), checked: true }, 'text: Saving', 'text: Refused'],
     ['upload_file', { ref: R('button', 'Attachment'), paths: [file] }, 'text: Got after.txt'],
     ['evaluate', { tabId, expression: "document.getElementById('now').click()" }, 'text: Shown now'],
     ['click', { ref: R('button', 'Start a stream') }, 'text: Streamed one'],
@@ -58,6 +84,12 @@ export async function after({ t, m, site, ok }) {
       r.text,
     )
     last = changes.at(-1)
+    if (last === 'text: Refused')
+      ok(
+        '...and that the page took it back then',
+        r.json?.verified === false && /\bdidn't leave it checked\b/.test(r.json.note),
+        r.text,
+      )
   }
 
   await m.call('evaluate', { tabId, expression: "document.getElementById('now').click()" })
@@ -68,6 +100,12 @@ export async function after({ t, m, site, ok }) {
     r.text,
   )
 
+  r = await m.call('click', { ref: R('button', 'Send') })
+  ok(
+    'click: what a timer brings after a first change is told too',
+    r.json?.observed.addressChanged === true && r.json.observed.domChanged === true,
+    r.text,
+  )
   r = await m.call('click', { ref: R('button', 'Save and leave'), snapshot: 'diff' })
   ok(
     'click: a page it leads to later is shown whole, as the last snapshot showed the one before',
@@ -83,6 +121,21 @@ export async function after({ t, m, site, ok }) {
     r.json?.loaded === true && r.page.includes('text: Asked while loading'),
     r.text,
   )
+  // Its own timers aren't waited for, once it has something to show. What they bring is
+  // there for the next look.
+  const drawn = 'text: Drawn after loading'
+  const slowly = await m.call('navigate', {
+    tabId,
+    url: site.url('/pages/after.html?draw=430'),
+    snapshot: 'full',
+  })
+  const then = async () => (await m.call('snapshot', { tabId })).text.includes(drawn)
+  ok(
+    'navigate: its page is shown once it is calm, and what its timers bring later is there then',
+    /- heading "After an action"/.test(slowly.page) && (await until(then)),
+    slowly.text,
+  )
+  r = await m.call('navigate', { tabId, url: site.url('/pages/after.html?load=900'), snapshot: 'full' })
   r = await m.call('click', { ref: refOf(r.page, 'link', 'Slow page'), snapshot: 'diff' })
   ok(
     "click: a slow page it leads to is shown once it's there",
@@ -104,7 +157,7 @@ export async function after({ t, m, site, ok }) {
   r = await m.call('click', { ref: refOf(r.page, 'button', 'Leave soon'), snapshot: 'full' })
   ok(
     'click: a page that it leads to within its watch is shown once that has calmed down too',
-    r.json?.observed.navigated === true && r.page.includes('text: Drawn after loading'),
+    r.json?.observed.navigated === true && r.page.includes(drawn),
     r.text,
   )
   await m.call('close_tab', { tabId: front })
@@ -140,8 +193,26 @@ export async function after({ t, m, site, ok }) {
     'click: a page still waiting for an answer is shown after 10 seconds, and it says so',
     r.ms > 10_000 &&
       r.ms < 14_000 &&
-      /\nThe page was still loading or waiting for a server, so more may show up\.\n/.test(r.page) &&
+      /\nThe page wasn't done yet, so more may show up\.\n/.test(r.page) &&
       r.page.includes('text: Asking in vain'),
     `${r.ms} ms\n${r.text}`,
+  )
+  const [soon, late] = await Promise.all(halves)
+  ok(
+    'snapshot: a page still on its way is read once all of it has come, or after 10 seconds as far as it has',
+    soon.got === 'First half,Second half' &&
+      soon.ms < 2000 &&
+      late.got === "wasn't done yet,First half" &&
+      late.ms > 9000 &&
+      late.ms < 11_500,
+    JSON.stringify([soon, late]),
+  )
+  const looks = await frames
+  ok(
+    '...a frame too, but only until it is 3 seconds old, so a second look at the page takes no time',
+    looks.every(({ got }) => got === 'First half,Second half,First half') &&
+      looks[0].ms < 4000 &&
+      looks[1].ms < 500,
+    JSON.stringify(looks),
   )
 }

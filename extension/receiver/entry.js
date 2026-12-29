@@ -82,12 +82,12 @@
     return el ? fn(el) : { stale: true }
   }
 
-  // Until this document has been parsed, for 3 seconds at most.
+  // Until this document has been parsed, or is 3 seconds old: a frame may never be done.
   const parsed = () =>
     new Promise((done) => {
-      if (document.readyState !== 'loading') return done()
+      if (document.readyState !== 'loading' || performance.now() >= 3000) return done()
       addEventListener('DOMContentLoaded', done, { once: true })
-      setTimeout(done, 3000)
+      setTimeout(done, 3000 - performance.now())
     })
 
   const operations = {

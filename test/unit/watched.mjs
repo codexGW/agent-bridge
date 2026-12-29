@@ -15,7 +15,7 @@ export function watchedPage({
   const timers = new Map()
   const frames = new Map()
   let [timer, frame] = [0, 0]
-  let changed = null // the observer's, while it looks
+  const observers = new Map() // those that look: what they call, and the roots they watch
   const world = createContext({
     document: { documentElement },
     performance: { now: () => Date.now() },
@@ -32,9 +32,10 @@ export function watchedPage({
     cancelAnimationFrame: (id) => frames.delete(id),
     MutationObserver: class {
       constructor(fn) {
-        this.observe = () => (changed = fn)
+        this.observe = (root) =>
+          observers.set(this, { fn, roots: [...(observers.get(this)?.roots ?? []), root] })
       }
-      disconnect = () => (changed = null)
+      disconnect = () => observers.delete(this)
       takeRecords = () => []
     },
   })
@@ -43,8 +44,10 @@ export function watchedPage({
     timer: world.setTimeout,
     frame: world.requestAnimationFrame,
     pulse: world.__agentBridgeWatch({ outline: { shadowOf } }).pulse,
-    change: (record = { type: 'childList' }, times = 1) => changed?.(Array(times).fill(record)),
-    isWatched: () => changed !== null,
+    change(record = { type: 'childList' }, times = 1) {
+      for (const { fn } of [...observers.values()]) fn(Array(times).fill(record))
+    },
+    watched: () => [...observers.values()].flatMap(({ roots }) => roots),
     draw() {
       const due = [...frames.values()]
       frames.clear()

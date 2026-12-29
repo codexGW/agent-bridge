@@ -235,7 +235,7 @@ export function createDialogs({ probe = dialogsOf } = {}) {
     return { ...result, ...fields(found), ...(dialogCheck && { dialogCheck }) }
   }
 
-  return { beforeRead, whileWaiting, acting }
+  return { beforeRead, whileWaiting, acting, fields: dialogFields }
 }
 
 export const dialogs = createDialogs()

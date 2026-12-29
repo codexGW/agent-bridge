@@ -265,6 +265,21 @@ for (const [what, at, expected, events, params] of [
     ],
   ],
   [
+    'has sent the tab on before it was parsed',
+    310,
+    { loaded: true, loading: true, url: next },
+    [
+      [0, 'leaves'],
+      [100, 'comes'],
+      [105, 'leaves', next],
+      [110, 'parsed'],
+      [300, 'comes', next],
+      [310, 'parsed', next],
+      [3000, 'loaded', next],
+    ],
+    { snapshot: 'full' },
+  ],
+  [
     'moved to another process',
     130,
     { loaded: true },
@@ -350,6 +365,45 @@ for (const [what, at, expected, events, params] of [
     assert.deepEqual(result, { ...place, ...expected, ...(expected.note && { note: result.note }) })
     // Nothing of the call is left behind.
     assert.equal(api.webNavigation.onDOMContentLoaded.count(), 1)
+  })
+
+// Firefox tells of no navigation to where the tab is already.
+for (const part of ['#part', '#top'])
+  test(`going to ${part} of a page that is still loading answers once that is parsed`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 })
+    for (const parsedAt of [0, 1000]) {
+      const api = mock([win(1)])
+      const tab = await api.tabs.get(10)
+      const url = `${here}#top`
+      Object.assign(tab, { url, title: '', status: 'loading' })
+      const commands = createTabCommands(api)
+      const report = (name, more) =>
+        api.webNavigation[reports[name] ?? name].fire({
+          ...{ tabId: 10, frameId: 0, documentId: 'it', url, timeStamp: Date.now() },
+          ...more,
+        })
+      api.tabs.update = async (id, { url }) => {
+        if (url !== tab.url) report('onReferenceFragmentUpdated', { url })
+        return Object.assign(tab, { url })
+      }
+      report('comes')
+      if (!parsedAt) report('parsed')
+      const start = Date.now()
+      let result
+      commands.navigate({ tabId: 10, url: part }).then((r) => (result = r))
+      await tick()
+      while (!result) {
+        t.mock.timers.tick(5)
+        await tick()
+        // Its script may have changed its address by then.
+        if (Date.now() === start + parsedAt) report('parsed', { url: here })
+      }
+      const took = Date.now() - start
+      assert.deepEqual([result.loaded, result.loading, result.url], [true, true, `${here}${part}`])
+      // Its script may send the tab on at once.
+      const settled = parsedAt && parsedAt + 250
+      assert.ok(took >= settled && took <= settled + 5, `${took} ms`)
+    }
   })
 
 test('background requires ready, expires queued work and drops the old generation on re-enable', async (t) => {

@@ -203,14 +203,13 @@ are cut. `navigate` takes these short forms too. Many links on a page can
 have the same name and lead to different places, so addresses are only left
 out on request, with `urls: false`.
 
-The last complete outline per tab is the basis for `diff: true`. The
-documents, `interactive` and `urls` settings and subtree ref must match. Comparison
-counts duplicate lines and distinguishes reordering from an unchanged
-outline. The display limit applies after comparison. A shortened full
-display retains its baseline. A partial read or cut diff clears it. Once an
-action has returned [a list of changes](#the-page-after-an-action),
-`diff: true` without `ref` goes on from that list. It then covers text too,
-whatever `interactive` is.
+The last complete outline per tab is the basis for `diff: true`. The documents,
+`interactive` and `urls` settings and subtree ref must match. Comparison counts
+duplicate lines and distinguishes reordering from an unchanged outline. The
+display limit applies after comparison. A shortened full display retains its
+baseline. A partial read or cut diff clears it. Once an action has returned
+[a list of changes](#the-page-after-an-action), `diff: true` without `ref` goes
+on from that list. It then covers text too, whatever `interactive` is.
 
 Screenshots cover a viewport, full page or one ref. Element captures map
 boxes through clipping ancestors and scaled frames and account for tab
@@ -231,10 +230,11 @@ It cannot be combined with `real`.
   the expected click event arrived.
 - `observed` records evidence such as navigation, an address change, tab
   closure, child tabs and DOM changes. The watch starts before the step and
-  ends [once that has calmed down](#when-a-page-is-done), within half a
-  second. With nothing seen it waits for the page's own timers too, for up to
-  three seconds. `watchedMs` says how long it took. If the document
-  disappears or shadow coverage is incomplete, `domChanged` can be unknown.
+  ends [once that has calmed down](#when-a-page-is-done), about half a second
+  after the step at most. In a background tab, whose timers are held, that can
+  take up to three. With `snapshot` it goes on until the page is done.
+  `watchedMs` says how long it took. If the document disappears or shadow
+  coverage is incomplete, `domChanged` can be unknown.
 - `dialogCheck` explains a gap in dialog inspection. A successful action
   with this warning can still leave a dialog open.
 - `mayHaveReached` gives the id of another selected tab that could have
@@ -244,50 +244,58 @@ It cannot be combined with `real`.
 
 A page changes its DOM, asks its server, waits for a timer or an animation
 frame, or gives way to another page, each in its own time. `settle.js` counts
-it as done after a calm 150 ms, with no change seen and no answer awaited.
+it as done after a calm 150 ms, with no change seen, no answer awaited and
+nothing due that the page has asked for.
+
 The answers are those to requests for data, a script, a style sheet or a
 frame made since the action. One that has begun can be a stream that never
 ends, so it counts as answered three seconds after its request.
 
-If the page has asked for a timer or a frame since the action, more may be
-due. Then it gets half a second of its own time, and a frame for up to one
-second more, so its shorter timers run first. In a selected tab the page is
-shown before that if it has something new to show. The element acted on, a
-change of state such as the focus and a bare number such as a clock's don't
-count as new. Firefox numbers a page's timers and frames one by one, so
-asking for one tells how many others were asked for. Nothing in the page is
-changed or hooked for that.
+What may be due are timers and frames. Firefox numbers a page's timers and
+frames one by one, so asking for one tells how many others were asked for.
+Nothing in the page is changed or hooked for that. How long a timer takes
+can't be told that way, so one may be due for half a second of the page's own
+time, and a frame for up to a second more. That covers the usual delay before
+a search or a save. Half a second after the action, or after the server's last
+answer, the page is done even if it goes on changing or asking for timers, as
+one with an animation does. What a longer timer brings shows up in a later
+snapshot.
 
 Firefox runs a background tab's timers once a second and its frames less and
-less often. The extension warms such a tab up first, as Firefox does for one
-under the mouse pointer, which brings frames back to one a second. In a
-minimized window that has no effect, so no frame is awaited there and a page
-that draws in frames can lag behind. A few pages, such as YouTube, also wait
-for the browser to be idle, which takes a background tab 10 seconds or more.
-Select the tab for those, or take a snapshot later.
+less often, so half a second of such a page's time takes one or two. The
+extension warms the tab up first, as Firefox does for one under the mouse
+pointer, which brings frames back to one a second. In a minimized window that
+has no effect, so no frame is awaited there and a page that draws in frames
+can lag behind. A few pages, such as YouTube, also wait for the browser to be
+idle, which takes a background tab 10 seconds or more. Select the tab for
+those, or take a snapshot later.
 
 A new page counts from when its document has been parsed. Its own requests are
 waited for, but not its timers, which almost every page has, nor its pictures
 and what its frames ask for. Half a second after its last answer it is shown
 even if it goes on changing, and three seconds after it was parsed in any case.
 
-Some pages never stop asking for more, such as those full of ads. After 5
-seconds an answer gets them no further half second. After about 10 seconds the
-page is read even while it waits for one. The header says if something was
-still on its way, so that more may show up, or if some of the page, such as
-pictures, was still loading. Firefox doesn't tell extensions about messages on
-a WebSocket, so an answer that comes that way isn't waited for.
+Some pages never stop asking their server for more, such as those full of ads.
+Five seconds after the action an answer gets them no further half second. After
+ten the page is read even while it waits for one, or earlier if the call would
+otherwise run out of time. The header says if the page wasn't done, so that
+more may show up, or if some of it, such as pictures, was still loading.
+Firefox doesn't tell extensions about messages on a WebSocket or from a web
+worker, so what comes that way isn't waited for.
 
-A snapshot of a page that is still coming in waits the same way. A screenshot
-waits until all of the page has loaded, for up to 10 seconds.
+A snapshot of a page that is still coming in waits the same way. A frame in it
+is waited for until it has been parsed or is three seconds old, and is then
+shown as far as it has come. A screenshot waits until all of the page has
+loaded, for up to 10 seconds.
 
 ### The page after an action
 
 Every action except `close_tab` takes a `snapshot` argument and then returns
-the page with its result, once that is done. A load or request from before the
-action isn't waited for. All of this happens in the action's turn of the tab's
-queue. `handle_dialog` and `open_tab` bypass that queue, so they take a turn
-for it.
+the page with its result, once that is done. The result, too, covers all of
+that time: a server that takes a checkbox back after two seconds makes it
+`verified: false`. A load or request from before the action isn't waited for.
+All of this happens in the action's turn of the tab's queue. `handle_dialog`
+and `open_tab` bypass that queue, so they take a turn for it.
 
 `diff` compares the whole page, its text included, with the page at the last
 snapshot without `ref`. An interactive snapshot leaves that text out, so the
@@ -304,8 +312,9 @@ if that has changed.
 The outline's header says where the tab and the user are by then, so the
 result leaves out `url`, `title`, `loading`, `user` and `dialogCheck`. It
 shows the tab that was acted on, not one the action opened. With a dialog in
-the way, a page closed to extensions, no time left or an add-on older than
-1.1.0, the result comes as usual with the reason in `snapshotSkipped`.
+the way, a tab that has closed, a page closed to extensions, no time left or
+an add-on older than 1.1.0, the result comes as usual with the reason in
+`snapshotSkipped`. For a dialog it says which one it is and how to answer it.
 
 ### Uploads and scripts
 

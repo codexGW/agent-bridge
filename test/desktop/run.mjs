@@ -359,6 +359,35 @@ try {
       )
     }
 
+  // One that the page opens later still is waited for only with the page.
+  for (const [tab, where] of [
+    [soon, 'the selected tab'],
+    [timed, 'a background tab'],
+  ]) {
+    r = await m.call('click', { ref: tab.R('Save, then ask'), snapshot: 'diff' })
+    const answered = await m.call('handle_dialog', { tabId: tab.tabId, accept: true })
+    ok(
+      `a click whose page opens a dialog once its server has answered, in ${where}: the result says how to answer it instead of showing the page`,
+      !r.isError &&
+        r.json.dialog?.message === 'Saved?' &&
+        /call handle_dialog/.test(r.json.next) &&
+        r.json.observed.domChanged === true &&
+        /^a dialog is open/.test(r.json.snapshotSkipped) &&
+        answered.json?.dialogClosed,
+      `${r.text}\n${answered.text}`,
+    )
+  }
+  const loading = await m.call('open_tab', { url: dialogsUrl('picture') })
+  t0 = Date.now()
+  r = await m.call('screenshot', { tabId: loading.json.tabId })
+  ok(
+    'screenshot of a page that is still loading, under a dialog: answers with that, not once it has loaded',
+    code(r) === 'DIALOG_OPEN' && /"message":"Still loading"/.test(r.text) && Date.now() - t0 < 3000,
+    `${Date.now() - t0} ms\n${loading.text}\n${r.text}`,
+  )
+  await m.call('handle_dialog', { tabId: loading.json.tabId, accept: true })
+  await m.call('close_tab', { tabId: loading.json.tabId })
+
   // ---------- a navigation that only changes the fragment ----------
   const hashTab = await dialogsTab('hashalert', true)
   // The handler runs a moment after the address changed: its alert is in
