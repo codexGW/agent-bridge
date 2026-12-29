@@ -1,6 +1,6 @@
 # How Agent Bridge works
 
-Agent Bridge 1.1.0 connects an MCP client to a running Zen session on Linux
+Agent Bridge 1.2.0 connects an MCP client to a running Zen session on Linux
 with X11. The extension owns browser state. A Node.js native host handles
 local files and desktop operations. Each client starts its own Node.js MCP
 server. Both Node processes use only built-in modules at runtime.
@@ -96,11 +96,11 @@ or stay within a layer as long as the graph remains acyclic.
 | Layer | Modules | Responsibility |
 | --- | --- | --- |
 | 0 | `protocol.js`, `refs.js` | Shared constants, ref allocation and lookup |
-| 1 | `desktop.js`, `dialogs.js` | Host requests, input turns, focus and dialog checks |
+| 1 | `desktop.js`, `dialogs.js`, `network.js` | Host requests, input turns, focus, dialog checks and request history |
 | 2 | `tabs.js` | Window selection, tab lifecycle and load outcomes |
 | 3 | `pages.js` | Document access, page reads and geometry |
-| 4 | `actions.js` | Action steps, desktop gestures and observations |
-| 5 | `network.js`, `api.js` | Request history and Firefox API calls |
+| 4 | `actions.js`, `settle.js` | Action steps, desktop gestures and what they set off |
+| 5 | `api.js` | Firefox API calls |
 | 6 | `background.js` | Toolbar, native connection, queues and dispatch |
 
 The shared protocol imports nothing. The host and MCP server import its
@@ -121,10 +121,13 @@ minimized. Creation can briefly take focus. Even after it has been shown,
 this window supplies the default tab only if no other eligible window has
 a selected tab. Use the returned `tabId` to keep working there.
 
-Open and navigate wait up to 20 seconds for a load outcome. Check `loaded`,
-the final URL and any reported error. A download can leave the page in
-place. Reading a discarded tab reloads it in the background. A ref supplies
-its own tab and must agree with any explicit `tabId`.
+Open and navigate wait up to 20 seconds for a page. They answer once it has
+loaded, or a quarter of a second after its document has been parsed, in case
+a script sends the tab on at once. `loading: true` then says that the rest,
+such as pictures, is still on its way. Check `loaded`, the final URL and any
+reported error. A download can leave the page in place. Reading a discarded
+tab reloads it in the background. A ref supplies its own tab and must agree
+with any explicit `tabId`.
 
 ## Reading an exact document
 
@@ -220,43 +223,64 @@ It cannot be combined with `real`.
   is a separate question. A click returns `verified: false` even when
   the expected click event arrived.
 - `observed` records evidence such as navigation, an address change, tab
-  closure, child tabs and DOM changes. The watch starts before the step
-  and usually covers about half a second. Background timers can extend
-  it. If the document disappears or shadow coverage is incomplete,
-  `domChanged` can be unknown.
+  closure, child tabs and DOM changes. The watch starts before the step and
+  ends [once that has calmed down](#when-a-page-is-done), within half a
+  second. With nothing seen it waits for the page's own timers too, for up to
+  three seconds. `watchedMs` says how long it took. If the document
+  disappears or shadow coverage is incomplete, `domChanged` can be unknown.
 - `dialogCheck` explains a gap in dialog inspection. A successful action
   with this warning can still leave a dialog open.
 - `mayHaveReached` gives the id of another selected tab that could have
   received input during a switch. Check both tabs before retrying.
 
+### When a page is done
+
+A page changes its DOM, asks its server, waits for a timer or an animation
+frame, or gives way to another page, each in its own time. `settle.js` counts
+it as done after a calm 150 ms, with no change seen and no answer awaited.
+The answers are those to requests for data, a script, a style sheet or a
+frame made since the action. One that has begun can be a stream that never
+ends, so it counts as answered three seconds after its request.
+
+If the page has asked for a timer or a frame since the action, more may be
+due. Then it gets half a second of its own time, and a frame for up to one
+second more, so its shorter timers run first. In a selected tab the page is
+shown before that if it has something new to show. The element acted on, a
+change of state such as the focus and a bare number such as a clock's don't
+count as new. Firefox numbers a page's timers and frames one by one, so
+asking for one tells how many others were asked for. Nothing in the page is
+changed or hooked for that.
+
+Firefox runs a background tab's timers once a second and its frames less and
+less often. The extension warms such a tab up first, as Firefox does for one
+under the mouse pointer, which brings frames back to one a second. In a
+minimized window that has no effect, so no frame is awaited there and a page
+that draws in frames can lag behind. A few pages, such as YouTube, also wait
+for the browser to be idle, which takes a background tab 10 seconds or more.
+Select the tab for those, or take a snapshot later.
+
+A new page counts from when its document has been parsed. Its own requests are
+waited for, but not its timers, which almost every page has, nor its pictures
+and what its frames ask for. Half a second after its last answer it is shown
+even if it goes on changing, and three seconds after it was parsed in any case.
+
+Some pages never stop asking for more, such as those full of ads. After 5
+seconds an answer gets them no further half second. After about 10 seconds the
+page is read even while it waits for one. The header says if something was
+still on its way, so that more may show up, or if some of the page, such as
+pictures, was still loading. Firefox doesn't tell extensions about messages on
+a WebSocket, so an answer that comes that way isn't waited for.
+
+A snapshot of a page that is still coming in waits the same way. A screenshot
+waits until all of the page has loaded, for up to 10 seconds.
+
 ### The page after an action
 
 Every action except `close_tab` takes a `snapshot` argument and then returns
-the page with its result. The extension reads it once the page has had half a
-second and an animation frame since the last of what the action set off: a
-page load, or the answer to a request for data, a script, a style sheet or a
-frame. A load or request from before the action isn't waited for. A response
-that has begun can be a stream that never ends, so it counts as answered three
-seconds after its request. The animation frame is awaited for one second at
-most. All of this happens in the action's turn of the tab's queue.
-`handle_dialog` and `open_tab` bypass that queue, so they take a turn for it.
-
-Some pages never stop asking for more, such as those full of ads. After 5
-seconds the next half second is the last they get. After about 10 seconds the
-page is read even while it waits for an answer. The header says if something
-was still on its way, so that more may show up, or if the page is still
-loading. Firefox doesn't tell extensions about messages on a WebSocket, so an
-answer that comes that way isn't waited for.
-
-The page itself times the half second, so its own shorter timers run first.
-After a click, the watch behind `observed` has been that half second. Firefox
-runs a background tab's timers once a second and its frames less and less
-often. The extension warms the tab up first, as Firefox does for a tab under
-the mouse pointer, which brings frames back to one a second. In a minimized
-window that has no effect, so no frame is awaited there and a page that draws
-in frames can lag behind. A few pages, such as YouTube, also wait for the
-browser to be idle, which takes a background tab 10 seconds or more. Select
-the tab for those, or take a snapshot later.
+the page with its result, once that is done. A load or request from before the
+action isn't waited for. All of this happens in the action's turn of the tab's
+queue. `handle_dialog` and `open_tab` bypass that queue, so they take a turn
+for it.
 
 `diff` compares the whole page, its text included, with the page at the last
 snapshot without `ref`. An interactive snapshot leaves that text out, so the
@@ -348,6 +372,10 @@ discrepancies in observed flags. A right click tracks the page's handling
 of `contextmenu` and browser menu events separately. The bridge leaves
 an open menu for the user or `press_key` to close.
 
+The desktop counts two presses within about half a second at one spot as a
+double click, whoever sent them. So a real click where the last one was waits
+until half a second has passed since.
+
 A real double click requests two left press/release pairs. At least 50 ms
 after the first, the extension checks for tab switches, new tabs, navigation,
 address changes and closure. It skips the second pair at 200 ms or later.
@@ -361,8 +389,8 @@ A stopped second pair and an uncertain send are reported separately.
 
 ## Finding and answering dialogs
 
-The AT-SPI helper locates the browser by PID and reads dialog text,
-button labels, field state and the containing panel. Its first request
+The AT-SPI helper locates the browser by PID, remembers it and reads dialog
+text, button labels, field state and the containing panel. Its first request
 can enable session accessibility. The extension compares panel visibility
 with tab selection, excludes discarded tabs and compares known window
 titles after removing its own marks. It checks the exact page URL when

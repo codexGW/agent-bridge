@@ -333,37 +333,31 @@ try {
     r.json?.dialogClosed && JSON.stringify(await results(timed.ctx)) === '[["timer",false]]',
     r.text,
   )
-  // A click whose page opens a dialog from a timer just after it. In the
-  // selected tab the timer runs within the click's half-second watch, so the
-  // result carries the dialog.
+  // A click whose page opens a dialog from a timer just after it, which takes about a
+  // second in a background tab. The page goes on answering under the dialog, but its
+  // timers stand still, so only the dialog can end the watch.
   const soon = await dialogsTab('later', true)
-  r = await m.call('click', { ref: soon.R('Ask later') })
-  ok(
-    "a click whose page opens a dialog just after it, in the selected tab: reported in the click's result",
-    !r.isError && r.json.dialog?.message === 'Later?' && r.json.observed,
-    r.text,
-  )
-  await m.call('handle_dialog', { tabId: soon.tabId, accept: true })
-  ok(
-    '...answered',
-    JSON.stringify((await results(soon.ctx)).at(-1)) === '["later",true]',
-    JSON.stringify(await results(soon.ctx)),
-  )
-  // In a background tab Firefox holds the page's timer to about a second.
-  // Nothing has been seen after half a second, so the watch goes on until
-  // the page's own timer ends it, and the result carries the dialog there too.
-  r = await m.call('click', { ref: timed.R('Ask later') })
-  ok(
-    "a click whose page opens a dialog just after it, in a background tab: reported in the click's result",
-    !r.isError && r.json.dialog?.message === 'Later?' && r.json.observed,
-    r.text,
-  )
-  await m.call('handle_dialog', { tabId: timed.tabId, accept: true })
-  ok(
-    '...answered',
-    JSON.stringify((await results(timed.ctx)).at(-1)) === '["later",true]',
-    JSON.stringify(await results(timed.ctx)),
-  )
+  for (const [tab, where] of [
+    [soon, 'the selected tab'],
+    [timed, 'a background tab'],
+  ])
+    for (const more of [{}, { snapshot: 'diff' }]) {
+      t0 = Date.now()
+      r = await m.call('click', { ref: tab.R('Ask later'), ...more })
+      const ms = Date.now() - t0
+      const answered = await m.call('handle_dialog', { tabId: tab.tabId, accept: true })
+      ok(
+        `a click whose page opens a dialog just after it, in ${where}: reported in the click's result${more.snapshot ? ', which leaves out the page' : ''}`,
+        !r.isError &&
+          r.json.dialog?.message === 'Later?' &&
+          r.json.observed &&
+          !!r.json.snapshotSkipped === !!more.snapshot &&
+          ms < 3000 &&
+          answered.json?.dialogClosed &&
+          JSON.stringify((await results(tab.ctx)).at(-1)) === '["later",true]',
+        `${ms} ms\n${r.text}\n${answered.text}`,
+      )
+    }
 
   // ---------- a navigation that only changes the fragment ----------
   const hashTab = await dialogsTab('hashalert', true)
@@ -691,10 +685,11 @@ try {
     r.json?.dialogClosed && JSON.stringify((await results(stuck.ctx)).at(-1)) === '["confirm",true]',
     r.text,
   )
-  // While the dialogs can't be listed, the check around commands leaves them
-  // for a while: with the session's accessibility registry stopped, one
-  // command waits for the helper, the next doesn't.
-  // (It detaches from the session that starts it: it is told by its
+  // A helper finds the browser through the session's accessibility registry, and
+  // asks only the browser from then on. While the dialogs can't be listed, the
+  // check around commands leaves them for a while: with the registry stopped and
+  // a new helper, one command waits for that, the next doesn't.
+  // (The registry detaches from the session that starts it: it is told by its
   // environment, which names this test's session bus or runtime folder.)
   const ours = (pid) => {
     try {
@@ -717,6 +712,11 @@ try {
   if (!registry) throw Error('No unique registry in the test session')
   process.kill(registry, 'SIGSTOP')
   try {
+    r = await m.call('handle_dialog', { tabId: stuck.tabId, accept: true })
+    ok('a helper that has found the browser needs no registry', code(r) === 'NO_DIALOG', r.text)
+    hp = helperPid()
+    process.kill(hp, 'SIGKILL')
+    ok('setup: that helper is gone', await until(() => !fs.existsSync(`/proc/${hp}`), 5000))
     t0 = Date.now()
     r = await m.call('snapshot', { tabId: stuck.tabId })
     const firstMs = Date.now() - t0

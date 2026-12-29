@@ -176,7 +176,7 @@ export const cleanupFailure = (message, cleanup) =>
   `${message} The pointer's hover couldn't be cleaned up after (${cleanup}): the page may count the pointer as still over the element until the real pointer moves.`
 
 export function createActions(browser, pages, { userOn, load }, dialogs = defaultDialogs) {
-  const { framesOf, targetOf, ask, noAccess, askPage, screenPoint, topReceiver, loadIfUnloaded } = pages
+  const { framesOf, targetOf, ask, noAccess, askPage, screenPoint, loadIfUnloaded } = pages
   // ---------- acting on pages ----------
   // An action resolves its ref (its document must be the one its frame shows
   // now, else STALE_REF), asks the page whether the element can take the
@@ -197,13 +197,14 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   // and reads and steps that say truthfully how far the action got when the
   // page stops answering, goes away or loses the element.
   async function begin(tool, ref, action, args = {}, signal) {
-    const { b, rec } = await targetOf(ref)
+    const { b, rec, recs } = await targetOf(ref)
     const ran = [] // steps the page answered
     const sofar = () =>
       ran.length ? `after its ${ran.join(', ')} step${ran.length > 1 ? 's' : ''}` : 'before any step ran'
     const a = {
       b,
       rec,
+      recs,
       ran,
       tabId: b.tabId,
       // A check: changes nothing.
@@ -291,36 +292,6 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     return a
   }
 
-  // What the browser shows of a tab after an action happened in it:
-  // navigations, address changes in place, tabs it opened, its closing; with
-  // windows, also every browser window that opened (a link clicked with Shift
-  // opens one, and its tab names no opener).
-  function watchTab(tabId, { windows = false } = {}) {
-    const w = { navigated: false, addressChanged: false, closed: false, newTabs: [], newWindows: [] }
-    const on = [
-      ...(windows ? [[browser.windows.onCreated, (win) => w.newWindows.push(win.id)]] : []),
-      [
-        browser.webNavigation.onBeforeNavigate,
-        (d) => d.tabId === tabId && d.frameId === 0 && (w.navigated = true),
-      ],
-      [
-        browser.webNavigation.onHistoryStateUpdated,
-        (d) => d.tabId === tabId && d.frameId === 0 && (w.addressChanged = true),
-      ],
-      [
-        browser.webNavigation.onReferenceFragmentUpdated,
-        (d) => d.tabId === tabId && d.frameId === 0 && (w.addressChanged = true),
-      ],
-      [browser.tabs.onCreated, (t) => t.openerTabId === tabId && w.newTabs.push(t.id)],
-      [browser.tabs.onRemoved, (id) => id === tabId && (w.closed = true)],
-    ]
-    for (const [event, fn] of on) event.addListener(fn)
-    w.stop = () => {
-      for (const [event, fn] of on) event.removeListener(fn)
-    }
-    return w
-  }
-
   const describeTabs = (ids) =>
     Promise.all(
       ids.map((id) =>
@@ -336,65 +307,26 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       ),
     )
 
-  // Watching what a step causes, started just before it: the tab's events,
-  // and the page's DOM changing (read-only, for half a second from the start,
-  // so what the step itself changed counts). observed() waits that out.
-  // Firefox holds a background tab's timers to a second or more, so the half
-  // second is timed here, where timers aren't held back. If something has
-  // been seen by then, the page is told to finish. If nothing has, its own
-  // timer ends the watch: in a background tab that is about a second, by when
-  // the page's own held timers have run, so what it starts from one (a dialog,
-  // a navigation) is still in the result.
-  const WATCH_MS = 500
-  let watches = 0
-  function startWatching(a, { windows = false } = {}) {
-    const watch = watchTab(a.tabId, { windows })
-    const t0 = Date.now()
-    const id = ++watches
-    let domChanged = "unknown (the page went away or didn't answer)"
-    const settled = ask(a.rec, 'settle', { ms: WATCH_MS, watch: id }).then(
-      (s) =>
-        (domChanged =
-          typeof s?.domChanged === 'boolean'
-            ? s.domChanged
-            : 'unknown (the page has more shadow roots than could be watched, and nothing was seen to change)'),
-      () => {},
-    )
-    const finish = setTimeout(() => {
-      const seen =
-        watch.navigated ||
-        watch.addressChanged ||
-        watch.closed ||
-        watch.newTabs.length > 0 ||
-        watch.newWindows.length > 0
-      browser.tabs
-        .sendMessage(
-          a.rec.tabId,
-          { op: 'settleNow', args: { watch: id, ifChanged: !seen } },
-          { frameId: a.rec.frameId, documentId: a.rec.documentId },
-        )
-        .catch(() => {})
-    }, WATCH_MS)
+  // What came of the step that going (settle.js) followed from its start. windows: also
+  // of windows that opened.
+  const UNKNOWN = "unknown (the page went away or didn't answer)"
+  const TOO_MANY =
+    'unknown (the page has more shadow roots than could be watched, and nothing was seen to change)'
+  async function observedOf(going, { windows = false } = {}) {
+    const seen = await going.watched()
+    // The tabs of the windows that opened, those already in newTabs aside.
+    const inNew = []
+    for (const windowId of seen.newWindows)
+      for (const t of await browser.tabs.query({ windowId }).catch(() => []))
+        if (!seen.newTabs.includes(t.id)) inNew.push(t.id)
     return {
-      stop: () => (clearTimeout(finish), watch.stop()),
-      async observed() {
-        await Promise.all([settled, sleep(WATCH_MS - (Date.now() - t0))])
-        await sleep(100)
-        watch.stop()
-        // The tabs of the windows that opened, those already in newTabs aside.
-        const inNew = []
-        for (const windowId of watch.newWindows)
-          for (const t of await browser.tabs.query({ windowId }).catch(() => []))
-            if (!watch.newTabs.includes(t.id)) inNew.push(t.id)
-        return {
-          navigated: watch.navigated,
-          ...(watch.addressChanged ? { addressChanged: true } : {}),
-          newTabs: await describeTabs(watch.newTabs),
-          ...(windows ? { newWindowTabs: await describeTabs(inNew) } : {}),
-          closed: watch.closed,
-          domChanged,
-        }
-      },
+      navigated: seen.navigated,
+      ...(seen.addressChanged ? { addressChanged: true } : {}),
+      newTabs: await describeTabs(seen.newTabs),
+      ...(windows ? { newWindowTabs: await describeTabs(inNew) } : {}),
+      closed: seen.closed,
+      domChanged: seen.domChanged === undefined ? UNKNOWN : (seen.domChanged ?? TOO_MANY),
+      watchedMs: seen.ms,
     }
   }
 
@@ -424,20 +356,16 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
 
   // The click sequence and what followed it; a page that went away as the
   // click ran (it navigated or closed) still gets its observations.
-  async function clickAndWatch(a, force, gesture = {}, windows = false) {
-    const watch = startWatching(a, { windows })
-    let pc
-    try {
-      pc = await a.step('pointerClick', { force, ...gesture })
-    } catch (e) {
-      if (!e.pageGone) {
-        watch.stop()
-        throw e
-      }
-      pc = { gone: true }
-    }
-    return { pc, observed: await watch.observed() }
+  async function clickAndWatch(a, going, force, gesture = {}, windows = false) {
+    going.start(a.recs, { windows })
+    const pc = await clickStep(a, { force, ...gesture })
+    return { pc, observed: await observedOf(going, { windows }) }
   }
+  const clickStep = (a, args) =>
+    a.step('pointerClick', args).catch((e) => {
+      if (!e.pageGone) throw e
+      return { gone: true }
+    })
 
   // What a synthetic right click's contextmenu came to.
   const CONTEXT_MENU = {
@@ -464,7 +392,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
 
   async function click(
     { ref, force = false, real = false, activate = true, button, modifiers, count },
-    { wanted, signal } = {},
+    { going, wanted, signal } = {},
   ) {
     const g = gestureOf({ button, modifiers, count })
     if (real === true && force === true)
@@ -483,13 +411,14 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     if (real === true)
       return realClick(a, ref, {
         activate: activate !== false,
+        going,
         wanted,
         signal,
         gesture: g.given ? g : null,
       })
-    if (g.count === 2) return doubleClick(a, ref, force === true, g)
+    if (g.count === 2) return doubleClick(a, ref, going, force === true, g)
     const events = { button: g.button, modifiers: g.modifiers }
-    const { pc, observed } = await clickAndWatch(a, force === true, events, g.given)
+    const { pc, observed } = await clickAndWatch(a, going, force === true, events, g.given)
     const after =
       g.button === 'right' && g.modifiers.includes('Shift') ? 'then an auxclick' : AFTER_PRESS[g.button]
     return {
@@ -570,50 +499,28 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   // page), the second at the same point with detail 2 and the dblclick. The
   // second goes to whatever is at the point by then, as a mouse's would.
   const DOUBLE_GAP_MS = 50
-  async function doubleClick(a, ref, force, g) {
-    const events = { button: g.button, modifiers: g.modifiers }
+  async function doubleClick(a, ref, going, force, g) {
+    const events = { force, button: g.button, modifiers: g.modifiers }
     const guard = await secondClickGuard(a, ref)
-    const watch = startWatching(a, { windows: true })
-    let watch2 = null // the second click's own half second
     let first
     let second = null
     let stopped = null
     try {
-      try {
-        first = await a.step('pointerClick', { force, ...events })
-      } catch (e) {
-        if (!e.pageGone) throw e
-        first = { gone: true }
-      }
+      going.start(a.recs, { windows: true })
+      first = await clickStep(a, events)
       if (!first.gone) {
         await sleep(DOUBLE_GAP_MS)
         stopped = await guard.why()
-      }
-      if (!first.gone && !stopped) {
-        watch2 = startWatching(a)
-        try {
-          second = await a.step('pointerClick', { force, ...events, second: true, point: first.point })
-        } catch (e) {
-          if (!e.pageGone) throw e
-          second = { gone: true }
+        if (!stopped) second = await clickStep(a, { ...events, second: true, point: first.point })
+        if (second?.elementGone) {
+          second = null
+          stopped = `${ref}'s element left the page after the first click, and with force every event goes to the element itself`
         }
-        if (second.elementGone)
-          (stopped = `${ref}'s element left the page after the first click, and with force every event goes to the element itself`),
-            (second = null)
       }
-    } catch (e) {
-      watch.stop()
-      watch2?.stop()
-      throw e
     } finally {
       guard.stop()
     }
-    // The first watch saw the tab the whole time; the second adds what the
-    // DOM did in its own half second, which the first's may have ended before.
-    const late = watch2 ? (await watch2.observed()).domChanged : null
-    const observed = await watch.observed()
-    if (watch2 && observed.domChanged !== true && (late === true || observed.domChanged === false))
-      observed.domChanged = late
+    const observed = await observedOf(going, { windows: true })
     const how = `synthetic pointer and mouse events at its centre${force ? ', all sent to the element itself (force)' : ''}`
     // Where each click went, by the facts each sequence reports.
     const onRef = (pc) => !pc.gone && !pc.clickSkipped && !pc.clickedElsewhere
@@ -664,9 +571,10 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     }
   }
 
-  async function type({ ref, text, clear = true, submit = false }, { signal } = {}) {
+  async function type({ ref, text, clear = true, submit = false }, { going, signal } = {}) {
     text = String(text ?? '')
     const a = await begin('type', ref, 'type', { text, clear }, signal)
+    if (going.wantsPage) going.start(a.recs)
     const id = a.b.localId
     const how = clear === false ? 'inserted at the caret' : 'replacing what it held'
     let verified
@@ -738,14 +646,8 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       ...extra,
     }
     if (submit) {
-      const watch = startWatching(a)
-      let en
-      try {
-        en = await a.step('pressEnter')
-      } catch (e) {
-        watch.stop()
-        throw e
-      }
+      going.start(a.recs)
+      const en = await a.step('pressEnter')
       result.submitted = en.keyCancelled
         ? en.pageSubmitted
           ? 'not by Enter: the page cancelled the Enter key, and submitted the form itself (its submit event went through)'
@@ -753,12 +655,12 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         : en.submit?.done
           ? `yes, through ${en.submit.via}: the form's submit event went through`
           : `no: ${en.submit?.why ?? 'nothing said why'}`
-      result.observed = await watch.observed()
+      result.observed = await observedOf(going)
     }
     return { ...result, ...(await where(a.tabId)) }
   }
 
-  async function selectOption({ ref, option, options }, { signal } = {}) {
+  async function selectOption({ ref, option, options }, { going, signal } = {}) {
     const values = Array.isArray(options) ? options.map(String) : option != null ? [String(option)] : []
     if (!values.length)
       throw failure('give option (a value or label) or options (several, for a multi-select)')
@@ -775,6 +677,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         verified: true,
         ...(await where(a.tabId)),
       }
+    if (going.wantsPage) going.start(a.recs)
     // The steps act on the select, which is the ref or holds the option the ref names.
     const on = (name, more = {}) => a.step(name, { ...more, id: sid })
     await on('focus')
@@ -799,7 +702,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     }
   }
 
-  async function setChecked({ ref, checked }, { signal } = {}) {
+  async function setChecked({ ref, checked }, { going, signal } = {}) {
     if (typeof checked !== 'boolean') throw failure('checked must be true or false')
     const a = await begin('set_checked', ref, 'check', { checked }, signal)
     const state = checked ? 'checked' : 'unchecked'
@@ -816,7 +719,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       throw failure(
         `${ref} wasn't clicked: ${hit.why ?? "it couldn't be checked"}. It was scrolled into view first; click with force: true clicks it anyway.`,
       )
-    const { pc, observed } = await clickAndWatch(a, false)
+    const { pc, observed } = await clickAndWatch(a, going, false)
     const after = pc.gone ? null : await a.read('readState', { id: a.b.localId }).catch(() => null)
     // The three states the check before the click and the snapshot see:
     // a native box's indeterminate, or aria-checked="mixed", reads as mixed.
@@ -848,12 +751,13 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     }
   }
 
-  async function uploadFile({ ref, paths }, { askHost, deadline, signal }) {
+  async function uploadFile({ ref, paths }, { going, askHost, deadline, signal }) {
     if (!Array.isArray(paths) || !paths.length || !paths.every((p) => typeof p === 'string' && p))
       throw failure('paths must be a list of absolute file paths')
     const a = await begin('upload_file', ref, 'upload', { count: paths.length }, signal)
     const files = []
     for (const p of paths) files.push(await readFromDisk(p, askHost, deadline, signal))
+    if (going.wantsPage) going.start(a.recs)
     // The steps act on the file input: the ref, or the input its label is
     // for, or the only one next to the button it names.
     const on = (name, more = {}) => a.step(name, { ...more, id: a.pre.inputId })
@@ -893,7 +797,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   const EVAL_MS = 30_000
   const MAX_EVAL_CHARS = 50_000
 
-  async function evaluate({ tabId, ref, expression }, { signal } = {}) {
+  async function evaluate({ tabId, ref, expression }, { going, signal } = {}) {
     if (typeof browser.userScripts?.execute !== 'function') {
       throw failure(
         'evaluate needs the add-on\'s optional permission to run user scripts, which only the user can turn on: about:addons > Agent Bridge > Permissions > "Allow unverified third-party scripts to access your data". It works as soon as it\'s on. Ask the user, or use snapshot and the action tools instead.',
@@ -902,14 +806,18 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     }
     let documentId
     let place
+    let recs = null
     if (ref != null) {
-      const { b } = await targetOf(ref)
+      const { b, ...target } = await targetOf(ref)
+      recs = target.recs
       documentId = b.documentId
       place = b.frameId === 0 ? 'the page' : `the frame ${ref} is in`
     } else {
       documentId = (await framesOf(tabId)).top.documentId
       place = 'the page'
     }
+    if (going.wantsPage) await going.start(recs)
+    else going.listen()
     signal?.throwIfAborted()
     // Firefox answers with one entry per document it ran the code in: the
     // code's value, or what it threw. No entry means nothing ran (a page
@@ -917,9 +825,9 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     // (its JSON viewer and PDF viewer: no host permission; a value that can't
     // be copied out of the page).
     // Code that opens a dialog waits for it: the dialog is reported instead.
-    const watch = watchTab(tabId)
     let entry
     let refused = null
+    let newTabs
     try {
       const run = browser.userScripts
         .execute({ target: { tabId, documentIds: [documentId] }, js: [{ code: expression }], world: 'MAIN' })
@@ -933,15 +841,14 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
           ERRORS.PAGE_TIMEOUT,
         )
       await dialogs.whileWaiting(tabId, run, { ms: EVAL_MS, late })
-      await sleep(200) // a tab the code opened shows up
+      newTabs = going.stepped().newTabs
+      await sleep(50) // a tab the code opened shows up within a few milliseconds
     } catch (e) {
       if (e.found)
         e.done = e.found.sure
           ? `ran the code in ${place}, which opened a dialog and is waiting for it to be answered: its value isn't known yet`
           : `ran the code in ${place}; it didn't finish, and a dialog that may be over the tab is open: its value isn't known`
       throw e
-    } finally {
-      watch.stop()
     }
     const url = (await browser.tabs.get(tabId).catch(() => null))?.url ?? ''
     if (refused !== null) {
@@ -954,8 +861,8 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     }
     if (!entry) throw noAccess(tabId, url, 'Firefox ran nothing in it and gave no reason')
     if ('error' in entry) throw failure(`the code threw in the page: ${String(entry.error).slice(0, 1000)}`)
-    const newTabs = watch.newTabs.length ? { newTabs: await describeTabs(watch.newTabs) } : {}
-    const tail = { ...newTabs, ...(await where(tabId)) }
+    const opened = newTabs.length ? { newTabs: await describeTabs(newTabs) } : {}
+    const tail = { ...opened, ...(await where(tabId)) }
     if (entry.result === undefined)
       return { tabId, done: `ran the code in ${place}; its value is undefined`, ...tail }
     // The value itself, as JSON carries it; past the size limit, the start of
@@ -985,15 +892,10 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     return { tabId, done: `ran the code in ${place}`, value: JSON.parse(json), ...tail }
   }
 
-  async function watchPage(tabId) {
-    const { top } = await framesOf(tabId)
-    return startWatching({ tabId, rec: await topReceiver(tabId, top) })
-  }
-
   const MAX_F6 = 8
   const pressKey = (params, ctx = {}) => oneKeyboard(() => pressKeyNow(params, ctx), ctx.wanted)
 
-  async function pressKeyNow({ tabId, key, activate = true }, { wanted, signal }) {
+  async function pressKeyNow({ tabId, key, activate = true }, { going, wanted, signal }) {
     if (typeof key !== 'string' || !key)
       throw invalid(
         'key must be a key name (Enter, Tab, Escape, ArrowDown...), one character, or a combination such as Control+A',
@@ -1012,7 +914,6 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     signal?.throwIfAborted()
     const front = await toFront(tabId, activate, `${key} wasn't sent`)
     const hasFocus = async () => (await askPage(tabId, 'hasFocus')) === true
-    let watch
     let gave = null
     let f6 = false
     let after
@@ -1024,7 +925,8 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       // bar, the page, and any dialog open in another tab), so it is pressed
       // until the page has it. It goes to the page itself, so the element
       // the page had focused is given it back.
-      let focus = await until(hasFocus, 1000)
+      // The focus follows a tab or window that was brought forward after a moment.
+      let focus = await until(hasFocus, front.brought.length ? 1000 : 200)
       if (!focus) {
         const had = await askPage(tabId, 'focusedId')
         for (let i = 0; i < MAX_F6 && !focus; i++) {
@@ -1059,7 +961,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
           Number.isSafeInteger(had) && (await askPage(tabId, 'refocus', { id: had }, signal)) === true
         gave = `the browser's own controls (such as the address bar) had the keyboard focus, so F6 was pressed first to move it into the page${back ? ', and the element the page had focused was given it back' : ''}`
       }
-      watch = await watchPage(tabId)
+      await going.start()
       // Right before the key: still the selected tab, the page still focused.
       const m = await moved(front)
       if (m)
@@ -1078,7 +980,6 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       after = await moved(front)
       lost = sent.focused === false
     } catch (e) {
-      watch?.stop()
       if (e.found)
         e.done = `nothing: ${key} wasn't sent${f6 ? ' (F6 was, to move the focus into the page)' : ''}`
       if (e.code === ERRORS.NO_ACCESS)
@@ -1097,7 +998,6 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     if (after || lost) {
       // The key went to the window, but the tab it shows, or the window
       // that has the keyboard, changed meanwhile.
-      watch.stop()
       const what = [
         after &&
           `${after.why} while it was being sent${after.selected ? `: tab ${after.selected} was selected then, and the key may have reached it instead` : ''}`,
@@ -1112,7 +1012,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         ...(await where(tabId)),
       }
     }
-    const observed = await watch.observed()
+    const observed = await observedOf(going)
     const stillFocused = await hasFocus().catch(() => null)
     return {
       tabId,
@@ -1162,10 +1062,14 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   const CLICK_MS = 1000 // how long the click may take to reach it after the press
   const SECOND_AFTER_MS = 50 // a double click's check, no sooner than this after the first pair was sent
   const SECOND_WITHIN_MS = 200 // and its second pair only before this
+  // The desktop counts a press this soon after another at about the same point as part
+  // of a double click, so a new click there waits until that is over.
+  const APART_MS = 500
+  let pressed = { x: NaN, y: NaN, at: 0 } // the last press
 
   const realClick = (a, ref, ctx) => oneKeyboard(() => realClickNow(a, ref, ctx), ctx.wanted)
 
-  async function realClickNow(a, ref, { activate, wanted, signal, gesture: g = null }) {
+  async function realClickNow(a, ref, { activate, going, wanted, signal, gesture: g = null }) {
     const tabId = a.tabId
     const front = await toFront(tabId, activate, 'nothing was clicked', { keyboard: false })
     // The element's record so far ({ events, menuCancelled }); null once it
@@ -1184,7 +1088,6 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     let pressing = false
     let gone = false // the page couldn't be asked any more after the press
     let failed = null
-    let watch
     let guard = null
     let record = null // the element's record, as last read
     let menuCancelled = null // whether the page cancelled contextmenu, once a read showed one
@@ -1206,22 +1109,19 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       await a.read('realArm', { id: a.b.localId, ...point.inDoc })
       armed = true
       const at = { x: point.x, y: point.y }
+      if (Math.hypot(at.x - pressed.x, at.y - pressed.y) < 10) await sleep(pressed.at + APART_MS - Date.now())
       const m = await moved(front)
       if (m) throw failure(`${m.why} before the click was sent, so nothing was sent.`, ERRORS.TAB_CHANGED)
       let sentAt = 0
-      const hovered = await until(
-        async () => {
-          if (Date.now() - sentAt >= HOVER_AGAIN_MS) {
-            signal?.throwIfAborted()
-            hovering = true
-            await host('pointer', { mark: front.mark, action: 'hover', ...at })
-            sentAt = Date.now()
-          }
-          return (await seen())?.events.some((e) => HOVER.has(e.type))
-        },
-        HOVER_MS,
-        25,
-      )
+      const hovered = await until(async () => {
+        if (Date.now() - sentAt >= HOVER_AGAIN_MS) {
+          signal?.throwIfAborted()
+          hovering = true
+          await host('pointer', { mark: front.mark, action: 'hover', ...at })
+          sentAt = Date.now()
+        }
+        return (await seen())?.events.some((e) => HOVER.has(e.type))
+      }, HOVER_MS)
       if (!hovered) {
         const why =
           menuState().menuOpen?.tabId === tabId
@@ -1239,7 +1139,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
           ERRORS.TAB_CHANGED,
         )
       if (double) guard = await secondClickGuard(a, ref)
-      watch = startWatching(a, { windows: !!g })
+      await going.start(a.recs, { windows: !!g })
       const press = g
         ? { action: 'pressButton', button: g.button, modifiers: g.modifiers }
         : { action: 'press' }
@@ -1292,17 +1192,12 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       }
       // Until the last event comes, or the page can't be asked any more.
       const want = pairs === 2 ? 'dblclick' : last
-      await until(
-        async () => {
-          const s = await seen()
-          if (!s) return (gone = true)
-          return keep(s).events.some((e) => e.type === want)
-        },
-        CLICK_MS,
-        25,
-      )
+      await until(async () => {
+        const s = await seen()
+        if (!s) return (gone = true)
+        return keep(s).events.some((e) => e.type === want)
+      }, CLICK_MS)
     } catch (e) {
-      watch?.stop()
       failed = e
       if (e.code === ERRORS.NOT_REACHED) {
         const unshown = await unshownNote(tabId, front.windowId, isAgentsWindow)
@@ -1311,6 +1206,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       throw e
     } finally {
       guard?.stop()
+      if (pressing) pressed = { x: point.x, y: point.y, at: Date.now() }
       if (hovering)
         cleanup = await host('pointer', { mark: front.mark, action: 'unhover' }).then(
           () => null,
@@ -1340,7 +1236,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     // A plain real click lists each press event once, as it always has; a
     // gesture's, the record as it came.
     const received = g ? events.map((e) => e.type) : PRESS.filter((t) => events.some((e) => e.type === t))
-    const observed = await watch.observed()
+    const observed = await observedOf(going, { windows: !!g })
     const place = `at its point (${point.x}, ${point.y} on the screen)`
     // The page went away (navigated or closed) before it said whether the
     // element got the rest: what it was seen to get is all that is known.

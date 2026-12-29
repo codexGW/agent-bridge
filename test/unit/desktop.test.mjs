@@ -13,6 +13,7 @@ import {
   handleDialog,
 } from '../../extension/dialogs.js'
 import { modifierNote, cleanupFailure, createActions } from '../../extension/actions.js'
+import { createFollow } from '../../extension/settle.js'
 
 const state = {}
 const event = () => {
@@ -624,6 +625,16 @@ test('mismatched press flags are reported separately from the requested modifier
   assert.equal(modifierNote(events, { modifiers: ['Control'] }), null)
 })
 
+// What a call on tab 9 follows it with. Its page stays, and does nothing.
+const still = { changes: 0, asked: 0, quiet: 1000, rested: true }
+const following = (pages) =>
+  createFollow(
+    browser,
+    pages,
+    { pageOf: () => ({ left: -Infinity, parsed: 1 }) },
+    { whileWaiting: (_tabId, task) => task },
+  )(9)
+
 test('a real click failure preserves both the press and unhover errors', async () => {
   assert.match(cleanupFailure('primary', 'secondary'), /primary.*secondary/)
   state.tabs = [{ id: 9, windowId: 1, active: true }]
@@ -634,9 +645,11 @@ test('a real click failure preserves both the press and unhover errors', async (
     onReferenceFragmentUpdated: event(),
   }
   const pages = {
-    targetOf: async () => ({ b: { tabId: 9, localId: 1 }, rec: { tabId: 9 } }),
+    targetOf: async () => ({ b: { tabId: 9, localId: 1 }, rec: { tabId: 9 }, recs: [{ tabId: 9 }] }),
     ask: async (_, op) =>
-      op === 'realSeen' ? { events: [{ type: 'pointerover' }] } : op === 'realDisarm' ? null : { ok: true },
+      ({ realSeen: { events: [{ type: 'pointerover' }] }, realDisarm: null, pulse: still })[op] ?? {
+        ok: true,
+      },
     screenPoint: async () => ({ x: 10, y: 20, inDoc: {} }),
   }
   const sent = []
@@ -646,7 +659,7 @@ test('a real click failure preserves both the press and unhover errors', async (
     return action === 'hover' ? { ok: true } : { ok: false, code: 'NOT_SENT', error: action + ' failed' }
   })
   const { commands } = createActions(browser, pages, {})
-  await assert.rejects(commands.click({ ref: 'e1', real: true }), {
+  await assert.rejects(commands.click({ ref: 'e1', real: true }, { going: following(pages) }), {
     code: 'NOT_SENT',
     message: /press failed.*unhover failed/,
   })
@@ -657,7 +670,9 @@ test('a real click failure preserves both the press and unhover errors', async (
 test('a real double click that opens and selects a child tab on the first press does not claim mayHaveReached', async () => {
   state.tabs = [{ id: 9, windowId: 1, active: true, url: 'https://a.test/', title: 'A' }]
   browser.windows.update = async () => {}
+  browser.windows.get = async () => ({ state: 'normal' })
   browser.windows.onCreated = event()
+  browser.tabs.warmup = async () => {}
   browser.tabs.sendMessage = async () => {}
   browser.webNavigation = {
     onBeforeNavigate: event(),
@@ -669,7 +684,11 @@ test('a real double click that opens and selects a child tab on the first press 
     framesOf: async () => ({
       byId: new Map([[0, { frameId: 0, parentFrameId: -1, documentId: 'd1', url: 'https://a.test/' }]]),
     }),
-    targetOf: async () => ({ b: { tabId: 9, frameId: 0, documentId: 'd1', localId: 1 }, rec: { tabId: 9 } }),
+    targetOf: async () => ({
+      b: { tabId: 9, frameId: 0, documentId: 'd1', localId: 1 },
+      rec: { tabId: 9 },
+      recs: [{ tabId: 9 }],
+    }),
     ask: async (_, op) => {
       if (op === 'realSeen' || op === 'realDisarm')
         return {
@@ -685,7 +704,7 @@ test('a real double click that opens and selects a child tab on the first press 
             : [{ type: 'pointerover' }],
           menuCancelled: null,
         }
-      if (op === 'settle') return { domChanged: false }
+      if (op === 'pulse') return still
       return { ok: true }
     },
     screenPoint: async () => ({ x: 10, y: 20, inDoc: {} }),
@@ -711,7 +730,7 @@ test('a real double click that opens and selects a child tab on the first press 
     return { ok: true }
   })
   const { commands } = createActions(browser, pages, { userOn: async () => 'is on tab 10 now, not this one' })
-  const res = await commands.click({ ref: 'e1', real: true, count: 2 })
+  const res = await commands.click({ ref: 'e1', real: true, count: 2 }, { going: following(pages) })
   assert.match(res.done, /The second pair wasn't sent: another tab of tab 9's window was selected$/)
   assert.equal(res.mayHaveReached, undefined)
   assert.deepEqual(res.observed.newTabs, [{ tabId: 10, url: 'https://b.test/', title: 'B' }])

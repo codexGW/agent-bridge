@@ -1,10 +1,11 @@
 import { ERRORS, PROTOCOL_VERSION as protocol } from './protocol.js'
-import { sleep, useHost } from './desktop.js'
+import { until, useHost } from './desktop.js'
 import { dialogs, handleDialog } from './dialogs.js'
 import { createActions } from './actions.js'
-import { lastAnswer, startCapture, stopCapture, networkRequests } from './network.js'
+import { startCapture, stopCapture, networkRequests } from './network.js'
 import { browserApi } from './api.js'
 import { createPages } from './pages.js'
+import { createFollow, SETTLE_MS } from './settle.js'
 import { createTabCommands } from './tabs.js'
 
 const version = browser.runtime.getManifest().version
@@ -15,6 +16,7 @@ const { list_tabs, open_tab, navigate, close_tab } = tabs
 const commands = { list_tabs, open_tab, navigate, close_tab }
 const pages = createPages(browser, dialogs)
 const { commands: actions, where } = createActions(browser, pages, tabs)
+const follow = createFollow(browser, pages, tabs, dialogs)
 const independent = {
   network_requests: (params, signal) => networkRequests(params, { userOn: tabs.userOn, signal }),
   browser_api: (params) => browserApi(params),
@@ -80,50 +82,33 @@ function askHost(source, op, args, deadline) {
 
 useHost((op, args) => askHost(connection, op, args))
 
-// tabId -> when its page last began to give way to another, and when one last loaded.
-const navigations = new Map()
-const loads = new Map()
-for (const [event, times] of Object.entries({ onBeforeNavigate: navigations, onCompleted: loads })) {
-  browser.webNavigation[event].addListener((d) => d.frameId === 0 && times.set(d.tabId, d.timeStamp))
-  browser.tabs.onRemoved.addListener((id) => times.delete(id))
-}
-
-// What an action sets off can take a moment: a page that loads, an answer from
-// the page's server. Waits until the page has had half a second and a frame to
-// draw in since the last of it. A click's own watch (watched) has been that half
-// second. A page that keeps asking for more is given them once more after half of
-// SETTLE_MS, and one that waits for something until the end of it isn't. Gives
-// whether the page has had them since the last of it.
-// The page times this itself, so that its own timers and frames come first. A
-// background tab gets both once a second at best, and frames only once it is
-// warmed up. In a minimized window it may get none for long.
-const SETTLE_MS = 10_000
-async function settled(tabId, since, watched, signal) {
-  const end = Date.now() + SETTLE_MS
-  let seen = Date.now() - (watched ? 500 : 0) // the action, then what it set off going on
-  let given = 0 // what came by then has had its half second and its frame
-  let enough = false
-  for (;;) {
+// A look at a tab's page, which read gives with what else its header says. late: the page
+// had its time and wasn't done. early: it may not be, so it is shown only if it has
+// something to show (fresh), or something new since it was last shown (see pages.js),
+// the line of ref's element aside, on which the action was.
+const MORE = 'The page was still loading or waiting for a server, so more may show up.'
+const SOME = 'Some of the page, such as pictures, is still loading.'
+const lookAt =
+  (tabId, read, ref) =>
+  async ({ early = false, fresh = false, late = false, signal }) => {
+    const { status } = await browser.tabs.get(tabId)
+    const notes = [await dialogs.beforeRead(tabId), late ? MORE : status === 'loading' && SOME]
     signal.throwIfAborted()
-    const { windowId, status } = await browser.tabs.get(tabId)
-    const loading = status === 'loading' && navigations.get(tabId) >= since
-    const last = loading ? Infinity : Math.max(seen, loads.get(tabId) ?? 0, lastAnswer(tabId, since))
-    if (last === Infinity) seen = Date.now()
-    if (last <= given) return true
-    if (enough || Date.now() >= end) return false
-    if (last <= Date.now()) {
-      const frame = (await browser.windows.get(windowId)).state !== 'minimized'
-      browser.tabs.warmup(tabId).catch(() => {})
-      try {
-        const ago = await pages.askPage(tabId, 'rest', { ms: last + 500 - Date.now(), frame })
-        given = Date.now() - Math.max(450, ago)
-        enough = Date.now() > end - SETTLE_MS / 2
-      } catch {
-        given = last // the page went away, or can't be asked
-      }
-    }
-    await sleep(100)
+    const maybe = notes.filter(Boolean).join('\n')
+    return read({ userOn: tabs.userOn, load: tabs.load, maybe, signal, early: early && { fresh, ref } })
   }
+
+// A page that is still coming in is waited for, as after an action. For a picture of it,
+// that is until all of it has loaded, for as long.
+async function readPage(method, params, signal) {
+  const { tabId, ref } = params
+  const look = lookAt(tabId, (context) => reads[method](params, context))
+  const loading = async () => !signal.aborted && (await browser.tabs.get(tabId)).status === 'loading'
+  if (ref != null || !(await loading())) return look({ signal })
+  const { left } = tabs.pageOf(tabId)
+  if (method === 'snapshot') return follow(tabId, { since: left }).page(look, signal)
+  await until(async () => !(await loading()), left + SETTLE_MS - Date.now())
+  return look({ signal })
 }
 
 // An action's result with the page it led to, for a caller that asked to see it.
@@ -131,20 +116,13 @@ async function settled(tabId, since, watched, signal) {
 // tab's queue, which the action may have gone around (not queued). The result is
 // never lost to that: where the page can't be read, or not in the call's time (a
 // minute, if it came with no deadline), it says why.
-async function withPage(result, how, { since, deadline = since + 60_000, signal, queued }) {
-  const { tabId, observed, next } = result
-  const time = AbortSignal.timeout(Math.max(0, deadline - Date.now()))
-  const limit = AbortSignal.any([signal, time])
-  const read = async () => {
-    const done = await settled(tabId, since, !!observed, limit)
-    const { status } = await browser.tabs.get(tabId)
-    const notes = [await dialogs.beforeRead(tabId)]
-    if (status === 'loading') notes.push('The page is still loading.')
-    else if (!done) notes.push('The page was still loading or waiting for a server, so more may show up.')
-    limit.throwIfAborted()
-    const maybe = notes.filter(Boolean).join('\n')
-    return pages.snapshotAfter(tabId, how, { userOn: tabs.userOn, load: tabs.load, maybe, signal: limit })
-  }
+async function withPage(result, { snapshot: how, ref }, { going, deadline, signal, queued }) {
+  const { tabId, next } = result
+  const time = AbortSignal.timeout(Math.max(0, (deadline ?? going.since + 60_000) - Date.now()))
+  const look = lookAt(tabId, (context) => pages.snapshotAfter(tabId, how, context), ref)
+  const read = () => going.page(look, AbortSignal.any([signal, time]))
+  // A page that had come in may have given way to one that didn't.
+  const told = (more) => ({ ...result, ...(result.loaded && tabs.shown(tabId)), ...more })
   try {
     if (next) throw Error('a dialog is open over the page, or may be') // next says how to answer it
     const late = new Promise((_, reject) =>
@@ -152,9 +130,9 @@ async function withPage(result, how, { since, deadline = since + 60_000, signal,
     )
     const snapshot = await Promise.race([queued ? read() : inQueue(tabId, read), late])
     for (const field of ['url', 'title', 'loading', 'user', 'dialogCheck']) delete result[field]
-    return { ...result, snapshot }
+    return told({ snapshot })
   } catch (e) {
-    return { ...result, snapshotSkipped: String(e.message ?? e) }
+    return told({ snapshotSkipped: String(e.message ?? e) })
   }
 }
 
@@ -172,7 +150,7 @@ async function handle(source, { id, method, params, deadline }) {
   const reading = Object.hasOwn(reads, method)
   const acting = Object.hasOwn(actions, method)
   const direct = Object.hasOwn(independent, method)
-  const act = async () => {
+  const act = async (going) => {
     wanted()
     if (method === 'handle_dialog')
       return handleDialog(params, { userOn: tabs.userOn, wanted, signal, where })
@@ -183,6 +161,7 @@ async function handle(source, { id, method, params, deadline }) {
         () => {
           wanted()
           return actions[method](params, {
+            going,
             deadline,
             wanted,
             signal,
@@ -192,11 +171,7 @@ async function handle(source, { id, method, params, deadline }) {
         { where },
       )
     }
-    if (reading) {
-      const maybe = await dialogs.beforeRead(params.tabId)
-      wanted()
-      return reads[method](params, { userOn: tabs.userOn, load: tabs.load, maybe, signal })
-    }
+    if (reading) return readPage(method, params, signal)
     if (!Object.hasOwn(commands, method))
       throw failure(ERRORS.UNKNOWN_COMMAND, `Unknown command "${method}" in add-on ${version}`)
     if (method === 'navigate' || method === 'close_tab') {
@@ -224,9 +199,16 @@ async function handle(source, { id, method, params, deadline }) {
     return commands[method](params, wanted)
   }
   const run = async (queued) => {
-    const since = Date.now()
-    const result = await act()
-    return params.snapshot ? withPage(result, params.snapshot, { since, deadline, signal, queued }) : result
+    let going = follow(params.tabId, { wantsPage: !!params.snapshot })
+    let result
+    try {
+      result = await act(going)
+    } finally {
+      going.stop()
+    }
+    if (!params.snapshot) return result
+    if (params.tabId === undefined) going = follow(result.tabId, { since: going.since }) // a new tab
+    return withPage(result, params, { going, deadline, signal, queued })
   }
   let reply
   try {

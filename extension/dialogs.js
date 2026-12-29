@@ -143,6 +143,10 @@ function dialogOpen(tabId, found, opts) {
   })
 }
 
+// While something is waited for, most of which comes sooner, the dialogs are looked at
+// after this long, and then this often.
+const FIRST_LOOK_MS = 100
+const NEXT_LOOK_MS = 250
 // Keep polling serial. An ambiguous match warns on reads and stops a stalled
 // command at its deadline. Never let a stuck probe extend that deadline.
 export function createDialogs({ probe = dialogsOf } = {}) {
@@ -181,11 +185,10 @@ export function createDialogs({ probe = dialogsOf } = {}) {
         if (over) return
         latest = found
         if (found.sure || (leaving && found.dialogs?.length)) throw dialogOpen(tabId, found, { leaving })
-        poll = setTimeout(start, 500)
+        poll = setTimeout(start, NEXT_LOOK_MS)
       }
       const start = () => check().catch(reject)
-      if (probe === dialogsOf && (!ms || ms > 1000)) poll = setTimeout(start, 1000)
-      else start()
+      poll = setTimeout(start, ms ? Math.min(FIRST_LOOK_MS, ms / 2) : FIRST_LOOK_MS)
       if (ms)
         timer = setTimeout(
           () =>
@@ -226,6 +229,7 @@ export function createDialogs({ probe = dialogsOf } = {}) {
         ...(await where(tabId)),
       }
     }
+    if (result.gone) return result // the tab closed, and what was open over it with it
     found ??= await checkDialogs(tabId)
     const dialogCheck = found.unavailable ? warning(found) : prior.unavailable ? warning(prior) : null
     return { ...result, ...fields(found), ...(dialogCheck && { dialogCheck }) }

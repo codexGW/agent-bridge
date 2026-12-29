@@ -184,7 +184,8 @@ async function outline({ t, m, site, snap }) {
   r = await snap({ maxChars: 1000 })
   ok(
     'snapshot: maxChars cuts the outline and says so',
-    r.text.length <= 1100 && /\n… truncated at \d+ characters \(pass a larger maxChars/.test(r.text),
+    r.text.lastIndexOf('\n… truncated at ') <= 1000 &&
+      /\n… truncated at \d+ characters \(pass a larger maxChars[^\n]*$/.test(r.text),
     `${r.text.length}\n${r.text.slice(-200)}`,
   )
 

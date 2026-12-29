@@ -60,96 +60,125 @@
     }
     return { arm, seen, disarm }
   }
-  function createOperations({ withElement, outline: { shadowOf } }) {
-    const recorder = createRecorder(globalThis, globalThis)
-    // DOM changes for a short while after an action (bounded; read-only),
-    // shadow trees included, open and closed: one observer on the document
-    // and on every shadow root a bounded walk finds. If the walk was cut short
-    // and nothing was seen, whether anything changed isn't known (null).
-    // finish() ends it now, or with ifChanged only if a change has been seen
-    // (the background times it, since a background tab's timers are held to a
-    // second or more); the timer ends it otherwise.
-    function settle(ms) {
-      let changes = 0
-      let finish = () => {}
-      const done = new Promise((resolve) => {
-        const mo = new MutationObserver((list) => {
-          changes += list.length
-          if (changes > 10_000) mo.disconnect()
-        })
-        const opts = { subtree: true, childList: true, attributes: true, characterData: true }
-        mo.observe(document, opts)
-        // The shadow roots, found by a bounded walk; complete: false if it was
-        // cut short.
-        const shadowRoots = () => {
-          const found = []
-          const cursors = document.documentElement ? [document.documentElement] : []
-          let n = 0
-          while (cursors.length) {
-            const c = cursors.pop()
-            if (++n > 200_000 || found.length > 2_000) return { found, complete: false }
-            if (c.nextSibling) cursors.push(c.nextSibling)
-            if (c.nodeType !== 1) continue
-            if (c.firstChild) cursors.push(c.firstChild)
-            const sr = shadowOf(c)
-            if (sr) {
-              found.push(sr)
-              if (sr.firstChild) cursors.push(sr.firstChild)
-            }
-          }
-          return { found, complete: true }
-        }
-        const start = shadowRoots()
-        for (const sr of start.found) mo.observe(sr, opts)
-        // A shadow root attached meanwhile (to an element already there) is
-        // no mutation of the trees watched: looked for again at the end.
-        const newRoot = () => {
-          const known = new Set(start.found)
-          const end = shadowRoots()
-          return end.found.some((sr) => !known.has(sr)) ? true : start.complete && end.complete ? false : null
-        }
-        let ended = false
-        // ifChanged: only if a change has been seen by now; if none has, the
-        // timer ends the watch.
-        finish = (ifChanged) => {
-          if (ended) return
-          changes += mo.takeRecords().length
-          if (ifChanged && !changes) return
-          ended = true
-          clearTimeout(timer)
-          mo.disconnect()
-          resolve({ domChanged: changes > 0 ? true : newRoot() })
-        }
-        const timer = setTimeout(() => finish(false), Math.max(0, Math.min(ms, 1000)))
-      })
-      return { done, finish: (ifChanged) => finish(ifChanged === true) }
+  // The page's timers and its frames are each numbered one by one, whoever asks for
+  // them (an interval counts once). So one asked for here tells how many others were
+  // since the last one, with nothing in the page changed.
+  function createClock(target) {
+    const last = {}
+    let asked = 0
+    const take = (ask, ...args) => {
+      const id = target[ask](...args)
+      asked += id - (last[ask] ?? id - 1) - 1
+      last[ask] = id
+      return id
     }
-    const watching = new Map()
+    const setTimeout = (fn, ms) => take('setTimeout', fn, ms)
+    const requestAnimationFrame = (fn) => take('requestAnimationFrame', fn)
     return {
-      // Whether the page's DOM changes over the next moment (read-only), and
-      // ending that watch now, when the background has timed it (with
-      // ifChanged, only if a change has been seen by then).
-      realArm: ({ id, ...point }) => withElement(id, (el) => recorder.arm(el, point)),
-      realSeen: recorder.seen,
-      realDisarm: recorder.disarm,
-      settle: ({ ms, watch }) => {
-        const s = settle(Number(ms) || 400)
-        watching.set(watch, s)
-        return s.done.finally(() => watching.delete(watch))
-      },
-      settleNow: ({ watch, ifChanged }) => (watching.get(watch)?.finish(ifChanged === true), true),
-      // Ends once the page's timers due in ms have run and, with frame, its next
-      // frame too, if that comes within another second. Gives how many ms ago that
-      // was drawn, or 0.
-      rest: async ({ ms, frame }) => {
-        const wait = (ms) => new Promise((done) => setTimeout(done, ms))
-        const drawn = frame && new Promise((done) => requestAnimationFrame(() => done(performance.now())))
-        await wait(ms)
-        const at = await Promise.race([drawn, wait(1000)])
-        return at ? performance.now() - at : 0
+      setTimeout,
+      requestAnimationFrame,
+      clearTimeout: (id) => target.clearTimeout(id),
+      now: () => target.performance.now(),
+      // How many timers and frames the page asked for since the first call here, up to
+      // the last timer that was taken.
+      asked() {
+        target.cancelAnimationFrame(requestAnimationFrame(() => {}))
+        return asked
       },
     }
   }
-  createOperations.createRecorder = createRecorder
+  // How the page is getting on: what its DOM did (read-only), shadow trees included,
+  // open and closed, and what it asked for. One observer watches the document and every
+  // shadow root a bounded walk finds, until nobody has asked for 5 seconds. The numbers
+  // go on counting from its start.
+  function createPulse(clock, shadowOf) {
+    const MAX_CHANGES = 10_000 // from one start; past that the page counts as busy
+    let watching = null // { mo, roots, complete, changes, most, last }
+    let quit // the timer that ends it
+    let rest = null // the page's half second: { over }
+    function noted(list) {
+      watching.changes += list.length
+      // A style attribute alone may change all the time, as in an animation.
+      if (list.some((r) => r.type !== 'attributes' || r.attributeName !== 'style'))
+        watching.last = clock.now()
+      if (watching.changes > watching.most) watching.mo.disconnect()
+    }
+    // The shadow roots; complete: false if the walk was cut short.
+    function shadowRoots() {
+      const roots = new Set()
+      const cursors = document.documentElement ? [document.documentElement] : []
+      for (let n = 0; cursors.length;) {
+        const c = cursors.pop()
+        if (++n > 200_000 || roots.size > 2_000) return { roots, complete: false }
+        if (c.nextSibling) cursors.push(c.nextSibling)
+        if (c.nodeType !== 1) continue
+        if (c.firstChild) cursors.push(c.firstChild)
+        const root = shadowOf(c)
+        if (!root) continue
+        roots.add(root)
+        if (root.firstChild) cursors.push(root.firstChild)
+      }
+      return { roots, complete: true }
+    }
+    function start() {
+      rest = null
+      watching ??= { mo: new MutationObserver(noted), changes: 0, last: clock.now() }
+      Object.assign(watching, shadowRoots(), { most: watching.changes + MAX_CHANGES })
+      for (const root of [document, ...watching.roots])
+        watching.mo.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
+    }
+    function stop() {
+      watching.mo.disconnect()
+      watching = null
+    }
+    // A shadow root attached since the start (to an element already there) is no
+    // mutation of the trees watched. null if that can't be told.
+    function newRoot() {
+      const now = shadowRoots()
+      if ([...now.roots].some((root) => !watching.roots.has(root))) return true
+      return watching.complete && now.complete ? false : null
+    }
+    // The page's own half second, and with frame its next frame too if that comes within
+    // another second: by then, what it asked for before this has come if it was due.
+    function begin(frame) {
+      const mine = (rest = { over: false })
+      const over = () => (mine.over = true)
+      let drawn = !frame
+      let due = false
+      if (frame) clock.requestAnimationFrame(() => ((drawn = true), due && over()))
+      clock.setTimeout(() => {
+        due = true
+        if (drawn) over()
+        else clock.setTimeout(over, 1000)
+      }, 500)
+    }
+    // fresh: an action starts. rest: begins the page's half second anew. end: tells of
+    // new shadow roots too.
+    return function pulse({ fresh = false, rest: again = false, frame = false, end = false } = {}) {
+      if (fresh || !watching) start()
+      clock.clearTimeout(quit)
+      quit = clock.setTimeout(stop, 5000) // a new one each time, which counts the page's
+      if (again) begin(frame)
+      noted(watching.mo.takeRecords())
+      return {
+        changes: watching.changes,
+        quiet: watching.changes > watching.most ? 0 : clock.now() - watching.last,
+        asked: clock.asked(),
+        rested: rest?.over === true,
+        ...(end && { newRoot: newRoot() }),
+      }
+    }
+  }
+  function createOperations({ withElement, outline: { shadowOf } }) {
+    const clock = createClock(globalThis)
+    const recorder = createRecorder(globalThis, clock)
+    return {
+      realArm: ({ id, ...point }) => withElement(id, (el) => recorder.arm(el, point)),
+      realSeen: recorder.seen,
+      realDisarm: recorder.disarm,
+      pulse: createPulse(clock, shadowOf),
+    }
+  }
+  Object.assign(createOperations, { createRecorder, createClock, createPulse })
   Object.defineProperty(globalThis, '__agentBridgeWatch', { value: Object.freeze(createOperations) })
 })()

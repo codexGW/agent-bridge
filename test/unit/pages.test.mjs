@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { setImmediate as tick } from 'node:timers/promises'
 import { createContext, runInContext } from 'node:vm'
 import { createDialogs, dialogs } from '../../extension/dialogs.js'
 import { capLines, createPages, diffLines } from '../../extension/pages.js'
 import { createRefs, RefError } from '../../extension/refs.js'
+import { watchedPage } from './watched.mjs'
 
 function storage(initial = {}) {
   return {
@@ -222,7 +222,7 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
   assert.equal((await read(msg, runtime)).value.pageWidth, 800)
   assert.equal((await read({ op: 'rect', args: { id: 1 } }, runtime)).value.stale, true)
   assert.equal((await read({ op: 'preflight', args: { id: 1 } }, runtime)).value.stale, true)
-  assert.equal((await read({ op: 'settleNow' }, runtime)).value, true)
+  assert.equal((await read({ op: 'realDisarm' }, runtime)).value, null)
   assert.match((await read({ op: 'step', args: { name: 'constructor' } }, runtime)).error, /unknown step/)
   assert.match((await read({ op: 'constructor' }, runtime)).error, /unknown operation/)
   events.pagehide({ persisted: true })
@@ -234,29 +234,92 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
   assert.ok(sent.every((x) => x.receiverId === first.receiverId))
 })
 
-test('a page gets its time and a frame, unless that takes more than another second', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const file = new URL('../../extension/receiver/watch.js', import.meta.url)
-  for (const [frame, drawnAt, end, drawnAgo] of [
-    [true, 100, 500, 400],
-    [true, 900, 900, 0],
-    [true, null, 1500, 0],
-    [false, 900, 500, 0],
+test('a page tells when its half second is over, and its next frame came if that takes no second more', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  for (const [frame, drawnAt, over] of [
+    [true, 100, 500],
+    [true, 900, 900],
+    [true, null, 1500],
+    [false, null, 500],
   ]) {
-    let now = 0
-    let ago = null
-    const requestAnimationFrame = (draw) => drawnAt && setTimeout(draw, drawnAt)
-    const world = createContext({ setTimeout, requestAnimationFrame, performance: { now: () => now } })
-    runInContext(readFileSync(file, 'utf8'), world)
-    const { rest } = world.__agentBridgeWatch({ outline: {} })
-    rest({ ms: 500, frame }).then((ms) => (ago = ms))
-    while (ago === null && now < 3000) {
-      now += 100
+    const page = watchedPage()
+    const start = Date.now()
+    assert.equal(page.pulse({ rest: true, frame }).rested, false)
+    for (let at = 100; at <= over; at += 100) {
       t.mock.timers.tick(100)
-      await tick()
+      if (at === drawnAt) page.draw()
+      assert.equal(page.pulse().rested, at === over, `${Date.now() - start} ms`)
     }
-    assert.deepEqual([now, ago], [end, drawnAgo])
+    // It begins anew when told to, and is none of a new action's.
+    assert.equal(page.pulse({ rest: true }).rested, false)
+    t.mock.timers.tick(500)
+    assert.equal(page.pulse().rested, true)
+    assert.equal(page.pulse({ fresh: true }).rested, false)
   }
+})
+
+test('a page tells how much changed, when it last did and what it asked for', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const page = watchedPage()
+  const told = (args) => {
+    const { changes, quiet, asked } = page.pulse(args)
+    return [changes, quiet, asked]
+  }
+  const wait = (ms) => t.mock.timers.tick(ms)
+  assert.deepEqual(told({ fresh: true }), [0, 0, 0])
+  page.change()
+  page.change()
+  page.timer(() => {}, 1000)
+  wait(100)
+  assert.deepEqual(told(), [2, 100, 1])
+  // Style alone may change all the time.
+  page.change({ type: 'attributes', attributeName: 'style' })
+  page.frame(() => {})
+  page.frame(() => {})
+  wait(100)
+  assert.deepEqual(told(), [3, 200, 3])
+  // An action's start is what later numbers are compared with.
+  assert.deepEqual(told({ fresh: true }), [3, 200, 3])
+  page.change({ type: 'attributes', attributeName: 'class' })
+  wait(50)
+  assert.deepEqual(told(), [4, 50, 3])
+  // A page that changes without end is busy, and not watched for more of that.
+  page.change(undefined, 10_000)
+  assert.equal(page.isWatched(), false)
+  wait(1000)
+  assert.deepEqual(told(), [10_004, 0, 3])
+  assert.deepEqual(told({ fresh: true }), [10_004, 1000, 3])
+  assert.equal(page.isWatched(), true)
+  // Nor is one that nobody has asked about for 5 seconds.
+  wait(4900)
+  told()
+  wait(4900)
+  assert.equal(page.isWatched(), true)
+  wait(100)
+  assert.equal(page.isWatched(), false)
+  page.timer(() => {}, 0)
+  assert.deepEqual(told(), [0, 0, 4])
+  assert.equal(page.isWatched(), true)
+})
+
+test('a shadow root attached since the start is told of, or that there may be one', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const node = (more) => ({ nodeType: 1, nextSibling: null, firstChild: null, ...more })
+  const inner = node()
+  const host = node({ root: { firstChild: inner } })
+  const page = watchedPage({ documentElement: node({ firstChild: host }), shadowOf: (el) => el.root })
+  const newRoot = () => page.pulse({ end: true }).newRoot
+  assert.equal('newRoot' in page.pulse({ fresh: true }), false)
+  assert.equal(newRoot(), false)
+  inner.root = { firstChild: null }
+  assert.equal(newRoot(), true)
+  page.pulse({ fresh: true })
+  assert.equal(newRoot(), false)
+  // More than are looked for.
+  for (let i = 0; i < 2000; i++)
+    inner.root.firstChild = node({ root: {}, nextSibling: inner.root.firstChild })
+  page.pulse({ fresh: true })
+  assert.equal(newRoot(), null)
 })
 
 test('frame reads target exact documents, honor ref ownership, and discard incomplete baselines', async () => {
@@ -301,6 +364,7 @@ test('frame reads target exact documents, honor ref ownership, and discard incom
     ['doc', 'child'].map((documentId) => ({
       target: { tabId: 1, documentIds: [documentId] },
       files: ['receiver/outline.js', 'receiver/actions.js', 'receiver/watch.js', 'receiver/entry.js'],
+      injectImmediately: true,
     })),
   )
   assert.equal(await pages.tabFor({ ref: 'e2' }, async () => 4), 1)
@@ -330,7 +394,7 @@ function shownPage() {
         const { documentId } = page
         page.documentId = page.next ?? documentId
         return [
-          { documentId, frameId: 0 },
+          { documentId, frameId: 0, url: page.url },
           ...page.around
             .filter((x) => x.frame)
             .map(({ frame }) => ({

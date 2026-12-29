@@ -82,8 +82,17 @@
     return el ? fn(el) : { stale: true }
   }
 
+  // Until this document has been parsed, for 3 seconds at most.
+  const parsed = () =>
+    new Promise((done) => {
+      if (document.readyState !== 'loading') return done()
+      addEventListener('DOMContentLoaded', done, { once: true })
+      setTimeout(done, 3000)
+    })
+
   const operations = {
-    snapshot: ({ rootId = null, interactive = false, fewRefs = false, ...budgets }) => {
+    snapshot: async ({ rootId = null, interactive = false, fewRefs = false, ...budgets }) => {
+      await parsed()
       reading++
       const root = rootId == null ? null : reg.elementOf(rootId)
       if (rootId != null && !root) return { stale: true }

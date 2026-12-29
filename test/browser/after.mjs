@@ -89,7 +89,7 @@ export async function after({ t, m, site, ok }) {
     r.json?.observed.navigated === true && /\nTab \d+: Slow page\n[^]*- heading "Slow page"/.test(r.page),
     r.text,
   )
-  // A selected tab's timers aren't held, so this page loads within the click's watch.
+  // A selected tab's timers aren't held, so a page can come within the click's watch.
   r = await m.call('open_tab', { url: site.url('/pages/after.html'), active: true, snapshot: 'interactive' })
   const front = r.json.tabId
   const search = refOf(r.page, 'textbox', 'Search')
@@ -97,13 +97,13 @@ export async function after({ t, m, site, ok }) {
   r = await m.call('type', { ref: search, text: 'x', snapshot: 'diff' })
   ok(
     'type: on a page that another is about to replace, it is shown at once and its header says so',
-    /\nThe page is still loading\.\n/.test(r.page) && r.page.includes('value="x"'),
+    /\nSome of the page, such as pictures, is still loading\.\n/.test(r.page) && r.page.includes('value="x"'),
     r.text,
   )
   r = await m.call('navigate', { tabId: front, url: site.url('/pages/after.html'), snapshot: 'interactive' })
   r = await m.call('click', { ref: refOf(r.page, 'button', 'Leave soon'), snapshot: 'full' })
   ok(
-    'click: a page that loads before the click has been watched to its end gets its time too',
+    'click: a page that it leads to within its watch is shown once that has calmed down too',
     r.json?.observed.navigated === true && r.page.includes('text: Drawn after loading'),
     r.text,
   )

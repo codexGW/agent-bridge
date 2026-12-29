@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0
+
+- Answer as soon as the page is done instead of after a fixed pause. A click
+  that sets nothing off takes about 0.17 seconds instead of 0.6, and one whose
+  changed page comes with it about 0.2 instead of 0.7. In a background tab
+  either took over a second. A page that waits for a timer or its server still
+  gets the time it needs.
+- Return from `open_tab` and `navigate` once the page is there. `loading: true`
+  says that the rest of it, such as pictures, is still on its way.
+- Look for open dialogs in about 4 ms instead of 32, before and after every
+  action and before every read.
+- Keep two real clicks on one spot far enough apart that the browser doesn't
+  count them as a double click.
+
 ## 1.1.0
 
 - Get the page back with an action's result, without a second call. Pass

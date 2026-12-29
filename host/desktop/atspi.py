@@ -382,7 +382,7 @@ def answer(app, req):
     end = time.time() + CLOSE_WAIT_S
     closed = False
     while time.time() < end:
-        time.sleep(0.05)
+        time.sleep(0.02)
         try:
             app.clear_cache()
         except Exception:

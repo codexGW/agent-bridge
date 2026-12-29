@@ -123,10 +123,8 @@ test('absolute addresses and Firefox network and blocked page details', () => {
   assert.equal(parseAddress('https://example.org').href, 'https://example.org/')
   assert.equal(errorPage('https://example.org/'), null)
   for (const page of ['neterror', 'blocked']) {
-    assert.deepEqual(errorPage(`about:${page}?u=https%3A%2F%2Fexample.org%2F&e=blocked&d=No+access`), {
-      failed: 'https://example.org/',
-      error: 'blocked: No access',
-    })
+    const address = `about:${page}?u=https%3A%2F%2Fexample.org%2F&e=blocked&d=No+access`
+    assert.equal(errorPage(address), 'blocked: No access')
   }
 })
 
@@ -181,12 +179,163 @@ test('closing a navigating tab rejects and removes temporary listeners', async (
   const commands = createTabCommands(api)
   const task = commands.navigate({ tabId: 10, url: 'https://example.org/new' })
   await tick()
-  assert.equal(api.webNavigation.onCompleted.count(), 1)
+  assert.equal(api.webNavigation.onCompleted.count(), 2) // one follows every tab
   api.tabs.onRemoved.fire(10)
   await assert.rejects(task, /closed while it loaded/)
-  assert.equal(api.webNavigation.onCompleted.count(), 0)
+  assert.equal(api.webNavigation.onCompleted.count(), 1)
   assert.equal(api.tabs.onRemoved.count(), 1)
 })
+
+// What Firefox reports of a tab's top page: that it leaves, that a document comes in, is
+// parsed, has loaded, or that this stopped.
+const reports = {
+  leaves: 'onBeforeNavigate',
+  comes: 'onCommitted',
+  parsed: 'onDOMContentLoaded',
+  loaded: 'onCompleted',
+  stops: 'onErrorOccurred',
+}
+const [here, there, next] = ['', 'there', 'next'].map((path) => `https://example.org/${path}`)
+const refused = 'about:neterror?e=connectionFailure&u=https%3A//example.org/there&d=Refused'
+const NO_PAGE = /^Firefox showed no new page for this address/
+// Each with when navigate gives its result, what that says, and what was reported when.
+for (const [what, at, expected, events, params] of [
+  [
+    'has loaded',
+    120,
+    { loaded: true },
+    [
+      [0, 'leaves'],
+      [100, 'comes'],
+      [110, 'parsed'],
+      [120, 'loaded'],
+    ],
+  ],
+  [
+    'is there, though its pictures take long',
+    360,
+    { loaded: true, loading: true },
+    [
+      [0, 'leaves'],
+      [100, 'comes'],
+      [110, 'parsed'],
+      [3000, 'loaded'],
+    ],
+  ],
+  [
+    'is there, if the page is waited for next',
+    110,
+    { loaded: true, loading: true },
+    [
+      [0, 'leaves'],
+      [100, 'comes'],
+      [110, 'parsed'],
+      [3000, 'loaded'],
+    ],
+    { snapshot: 'full' },
+  ],
+  [
+    'has sent the tab on',
+    330,
+    { loaded: true, url: next },
+    [
+      [0, 'leaves'],
+      [100, 'comes'],
+      [110, 'parsed'],
+      [200, 'leaves', next],
+      [205, 'stops'],
+      [300, 'comes', next],
+      [310, 'parsed', next],
+      [330, 'loaded', next],
+    ],
+  ],
+  [
+    'moved to another process',
+    130,
+    { loaded: true },
+    [
+      [0, 'leaves'],
+      [50, 'stops'],
+      [52, 'leaves'],
+      [110, 'comes'],
+      [120, 'parsed'],
+      [130, 'loaded'],
+    ],
+  ],
+  [
+    "can't be reached",
+    110,
+    { loaded: false, error: 'connectionFailure: Refused', url: refused },
+    [
+      [0, 'leaves'],
+      [100, 'stops'],
+      [100, 'comes', refused],
+      [110, 'parsed', refused], // its last event
+    ],
+  ],
+  [
+    'turns out to be a download',
+    350,
+    { loaded: false, note: NO_PAGE },
+    [
+      [0, 'leaves'],
+      [100, 'stops'],
+    ],
+  ],
+  [
+    'comes from the back/forward cache, unparsed',
+    110,
+    { loaded: true },
+    [
+      [0, 'leaves'],
+      [100, 'comes'],
+      [110, 'loaded'],
+    ],
+  ],
+  [
+    "is only another part of the tab's own",
+    5,
+    { loaded: true, url: `${here}#part` },
+    [[5, 'onReferenceFragmentUpdated', `${here}#part`]],
+    { url: `${here}#part` },
+  ],
+  ['takes too long to come', 20_000, { loaded: false, note: /^still loading after 20 s$/ }, [[0, 'leaves']]],
+])
+  test(`navigate answers as soon as its page ${what}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+    const api = mock([win(1)])
+    const tab = await api.tabs.get(10)
+    Object.assign(tab, { url: here, title: '', status: 'complete' })
+    api.tabs.update = async () => tab
+    const commands = createTabCommands(api)
+    let result
+    const task = commands.navigate({ tabId: 10, url: there, ...params }).then((r) => (result = r))
+    const pass = async (ms) => {
+      await tick()
+      for (; ms > 0 && !result; ms -= 5) {
+        t.mock.timers.tick(5)
+        await tick()
+      }
+    }
+    for (const [time, name, url = there] of events) {
+      await pass(time - Date.now())
+      if (result) break
+      if (name === 'comes') tab.url = url
+      tab.status = ['loaded', 'stops'].includes(name) || url === refused ? 'complete' : 'loading'
+      if (name.startsWith('on')) Object.assign(tab, { url, status: 'complete' })
+      const event = api.webNavigation[reports[name] ?? name]
+      event.fire({ tabId: 10, frameId: 0, documentId: url, url, timeStamp: Date.now() })
+      await tick()
+    }
+    await pass(30_000)
+    await task
+    assert.ok(Date.now() >= at && Date.now() <= at + 5, `${Date.now()} ms`)
+    const place = { tabId: 10, windowId: 1, url: tab.url, title: '', user: 'is on this tab now' }
+    if (expected.note) assert.match(result.note, expected.note)
+    assert.deepEqual(result, { ...place, ...expected, ...(expected.note && { note: result.note }) })
+    // Nothing of the call is left behind.
+    assert.equal(api.webNavigation.onDOMContentLoaded.count(), 1)
+  })
 
 test('background requires ready, expires queued work and drops the old generation on re-enable', async (t) => {
   const api = mock([win(1)])

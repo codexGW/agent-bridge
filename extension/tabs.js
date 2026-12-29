@@ -86,17 +86,12 @@ export function parseAddress(url) {
   }
 }
 
+// What Firefox's error page says went wrong, by its address. null for another page.
 export function errorPage(url) {
   if (!/^about:(\w*error|blocked)\?/.test(url)) return null
   const q = new URL(url).searchParams
-  return {
-    failed: q.get('u'),
-    error:
-      [q.get('e'), q.get('d')]
-        .map((s) => s?.trim())
-        .filter(Boolean)
-        .join(': ') || url,
-  }
+  const said = [q.get('e'), q.get('d')].map((s) => s?.trim()).filter(Boolean)
+  return said.join(': ') || url
 }
 
 export function createTabCommands(browser, { waitForDialog = (_id, task) => task } = {}) {
@@ -123,48 +118,70 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
     }
   }
 
-  // Each tab's top document as its commit gave it (address and id), and
-  // Firefox's error if it is an error page, which only this records. An earlier
-  // error page's late event counts only if its failed address is this one's.
+  // Each tab's top document as its commit gave it (address, id and when), when that
+  // was parsed, and Firefox's error if it is an error page, which only this records.
   const documents = new Map()
+  const leaving = new Map() // when each tab last began to leave for another page
+  // The document an event is about, unless another has come since.
+  const latest = (d) => {
+    const doc = d.frameId === 0 && documents.get(d.tabId)
+    return doc?.id === d.documentId ? doc : null
+  }
+  browser.webNavigation.onBeforeNavigate.addListener(
+    (d) => d.frameId === 0 && leaving.set(d.tabId, d.timeStamp),
+  )
   browser.webNavigation.onCommitted.addListener(
-    (d) => d.frameId === 0 && documents.set(d.tabId, { url: d.url, id: d.documentId }),
+    (d) => d.frameId === 0 && documents.set(d.tabId, { url: d.url, id: d.documentId, since: d.timeStamp }),
   )
   browser.webNavigation.onDOMContentLoaded.addListener((d) => {
-    const page = d.frameId === 0 && errorPage(d.url)
-    const doc = page && documents.get(d.tabId)
-    if (doc && doc.url === page.failed) doc.error = page.error
+    const doc = latest(d)
+    if (doc) Object.assign(doc, { parsed: d.timeStamp, error: errorPage(d.url) })
   })
-  browser.tabs.onRemoved.addListener((id) => documents.delete(id))
-  const errorOf = (tabId) => documents.get(tabId)?.error
   // A document completes with the address it committed with (whatever its
   // script did to the address since); a download completes with the
   // document's id but its own address.
-  const isLatest = (d) => documents.get(d.tabId)?.id === d.documentId && documents.get(d.tabId)?.url === d.url
+  const isLatest = (d) => latest(d)?.url === d.url
+  browser.webNavigation.onCompleted.addListener((d) => {
+    // One from the back/forward cache isn't parsed again.
+    if (isLatest(d)) documents.get(d.tabId).parsed ??= d.timeStamp
+  })
+  browser.tabs.onRemoved.addListener((id) => (documents.delete(id), leaving.delete(id)))
+  // When the tab last began to leave for another page (some error pages come without
+  // that), and when that page was parsed, if it has been.
+  const pageOf = (tabId) => {
+    const doc = documents.get(tabId)
+    const left = leaving.get(tabId) ?? -Infinity
+    return doc?.since >= left ? { left: doc.since, parsed: doc.parsed } : { left }
+  }
+  const errorOf = (tabId) => documents.get(tabId)?.error
   const shown = (tabId) => (errorOf(tabId) ? { loaded: false, error: errorOf(tabId) } : { loaded: true })
 
   const NO_PAGE = {
     loaded: false,
     note: 'Firefox showed no new page for this address: it may have started a download, or the server sent nothing to show.',
   }
-  // How long a tab must be quiet after a load stops before it is looked at:
-  // Firefox restarts a load it moves to another process within milliseconds.
-  const SETTLE_MS = 500
+  // How long a tab must be quiet before it is looked at, after a load stops (Firefox
+  // restarts one it moves to another process within milliseconds) or its page was
+  // parsed (a script may send the tab on at once).
+  const SETTLE_MS = 250
 
   // Runs start() (which creates or updates a tab and returns it), waits for the
   // tab's top frame to settle and describes the document it ends on, whoever
-  // put it there. When a document finishes (loads, or is an error page) or a
-  // load stops, the tab is looked at: still loading, the call waits on; if not,
-  // the result is that document, or no new page if none finished. gate: the
-  // address navigate's own navigation starts with; events before it are from
-  // an earlier navigation. A new tab has none, so open_tab passes no gate.
-  function load(gate, start) {
+  // put it there. When a document finishes (loads, or is an error page), has been
+  // parsed or a load stops, the tab is looked at: if it is still loading a document
+  // that hasn't been parsed, the call waits on; if not, the result is that document,
+  // or no new page if none came. Pictures and frames can take long, so those still
+  // coming are only told. gate: the address navigate's own navigation starts with;
+  // events before it are from an earlier navigation. A new tab has none, so open_tab
+  // passes no gate. soon: the caller itself waits for a parsed page to settle.
+  function load(gate, start, { soon = false } = {}) {
     return new Promise((resolve, reject) => {
       let tabId = null
       let over = false
       let open = !gate // this call's navigation has begun
       let doc = false // a document came in since then
       let done = false // the latest document has loaded, or is an error page
+      let parsed = false // ...or has at least been parsed
       let newer = false // a navigation began since the latest document came in
       let seen = 0 // events that take over, so check() knows if one came meanwhile
       let quiet = null // timer for wait()
@@ -185,12 +202,16 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
         const at = seen
         const loading = (await browser.tabs.get(tabId).catch(() => null))?.status === 'loading'
         if (over || at !== seen) return
-        if (loading) return wait()
-        finish(done ? shown(tabId) : { ...NO_PAGE, ...(errorOf(tabId) ? { error: errorOf(tabId) } : {}) })
+        if (loading && !parsed) return wait()
+        finish(
+          done || parsed
+            ? { ...shown(tabId), ...(loading && { loading }) }
+            : { ...NO_PAGE, ...(errorOf(tabId) ? { error: errorOf(tabId) } : {}) },
+        )
       }
-      const wait = () => {
+      const wait = (ms = SETTLE_MS) => {
         clearTimeout(quiet)
-        quiet = setTimeout(check, SETTLE_MS)
+        quiet = setTimeout(check, ms)
       }
       // A document finished. If a newer navigation has begun, which the tab's
       // status doesn't show until it commits, the call follows that instead.
@@ -212,9 +233,15 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
         onCommitted: top(() => {
           takeOver()
           doc = true
-          done = newer = false
+          done = parsed = newer = false
         }),
-        onDOMContentLoaded: top(() => doc && errorOf(tabId) && finished()),
+        onDOMContentLoaded: top((d) => {
+          if (!doc || !latest(d)) return
+          if (errorOf(tabId)) return finished()
+          takeOver()
+          parsed = true
+          if (!newer) wait(soon ? 0 : SETTLE_MS)
+        }),
         onCompleted: top((d) => (doc && isLatest(d) ? finished() : stopped())),
         onErrorOccurred: top(stopped),
         // A #fragment change on the document the tab shows, which may still be
@@ -296,6 +323,8 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
     currentTabId,
     userOn,
     load,
+    pageOf,
+    shown,
     // The current tab first, then the most recently used: at most limit of
     // them (of those matching query, with one).
     async list_tabs({ query, limit, windowId }) {
@@ -312,7 +341,9 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
               (t) => (t.url ?? '').toLowerCase().includes(q) || (t.title ?? '').toLowerCase().includes(q),
             )
           : tabs
-      ).sort((a, b) => (b.id === current) - (a.id === current) || (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))
+      ).sort(
+        (a, b) => (b.id === current) - (a.id === current) || (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0),
+      )
       const shown = matched.slice(0, max)
       const left =
         shown.length < matched.length
@@ -335,18 +366,20 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
       ].join('\n')
     },
 
-    async open_tab({ url, active = false, windowId, agentsWindow = false }, wanted = () => {}) {
+    async open_tab({ url, active = false, windowId, agentsWindow = false, snapshot }, wanted = () => {}) {
       parseAddress(url)
+      const soon = !!snapshot
       if (!agentsWindow) {
-        return load(null, () => {
+        const start = () => {
           wanted()
           return browser.tabs.create({ url, active, ...(windowId !== undefined && { windowId }) })
-        })
+        }
+        return load(null, start, { soon })
       }
       if (windowId !== undefined) throw invalid('agentsWindow and windowId cannot be used together')
       let made
-      const result = await load(null, () => {
-        const start = creating.then(async () => {
+      const start = () => {
+        const opening = creating.then(async () => {
           const win = await findAgentsWindow(browser)
           wanted()
           made = !win
@@ -359,9 +392,10 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
           // Zen can sync other tabs into the new window.
           return fresh.tabs.find((tab) => tab.active) ?? fresh.tabs[0]
         })
-        creating = start.catch(() => {})
-        return start
-      })
+        creating = opening.catch(() => {})
+        return opening
+      }
+      const result = await load(null, start, { soon })
       const where = `Opened in the agents' window (w${result.windowId})`
       return {
         ...result,
@@ -371,9 +405,9 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
       }
     },
 
-    async navigate({ tabId, url }, wanted = () => {}) {
-      const target = parseAddress(url)
+    async navigate({ tabId, url, snapshot }, wanted = () => {}) {
       const tab = await browser.tabs.get(tabId)
+      const target = parseAddress(url)
       const now = URL.parse(tab.url)
       // A repeat fragment scrolls without emitting a navigation event.
       const sameSpot =
@@ -389,20 +423,24 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
         await waitForDialog(tabId, update())
         let after = await browser.tabs.get(tabId)
         // A bare # can appear in the address just after the update resolves.
-        for (let i = 0; i < 10 && after.url !== target.href; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 100))
+        for (let i = 0; i < 40 && after.url !== target.href; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 25))
           after = await browser.tabs.get(tabId)
         }
         return describe(after, shown(tabId))
       }
-      return waitForDialog(tabId, load(target.href, update))
+      return waitForDialog(tabId, load(target.href, update, { soon: !!snapshot }))
     },
 
     async close_tab({ tabId }) {
       await waitForDialog(tabId, browser.tabs.remove(tabId))
       const gone = !(await browser.tabs.get(tabId).catch(() => null))
       const current = await currentTabId()
-      return { tabId, gone, user: current === null ? "isn't on a browser tab now" : `is on tab ${current} now` }
+      return {
+        tabId,
+        gone,
+        user: current === null ? "isn't on a browser tab now" : `is on tab ${current} now`,
+      }
     },
   }
 }

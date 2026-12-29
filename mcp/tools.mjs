@@ -42,7 +42,8 @@ export const TOOLS = [
   },
   {
     name: 'open_tab',
-    description: 'Open a new tab and wait up to 20 seconds for a page. Returns the tab id and load outcome.',
+    description:
+      'Open a new tab and wait up to 20 seconds for a page. Returns the tab id and load outcome. loading: true: the page is there, but its pictures, say, are still coming.',
     inputSchema: schema(
       {
         url,

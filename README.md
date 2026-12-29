@@ -1,7 +1,7 @@
 # Agent Bridge
 
 Agent Bridge connects an MCP client to your signed-in Zen browser on Linux
-with X11. **Version 1.1.0** provides 16 tools for working with tabs, reading
+with X11. **Version 1.2.0** provides 16 tools for working with tabs, reading
 and interacting with pages, inspecting requests and calling Firefox APIs.
 The add-on talks to a local native host. There are no runtime npm dependencies.
 
@@ -15,7 +15,7 @@ directly without running `npm ci`:
 npm run build
 ```
 
-The unsigned package is `dist/agent-bridge-1.1.0.xpi`.
+The unsigned package is `dist/agent-bridge-1.2.0.xpi`.
 
 **Development and automated checks:** requires **Node.js 24** (or **22.13+**
 for ESLint v10), npm, Git and Python 3:
@@ -42,7 +42,7 @@ To install the unsigned add-on in Zen:
 
 1. Open `about:config` and set `xpinstall.signatures.required` to `false`.
 2. Open `about:addons`, click the gear icon, choose **Install Add-on From
-   File…** and select `dist/agent-bridge-1.1.0.xpi`.
+   File…** and select `dist/agent-bridge-1.2.0.xpi`.
 
 Configure your MCP client to start this stdio server as `agent-bridge`.
 Substitute the absolute path to the checkout for `$PWD` in clients that do
@@ -119,11 +119,11 @@ An action can return the page along with its result, which saves a call. Pass
 - `interactive` returns headings and what can be acted on.
 - `full` returns the whole page.
 
-The page is read once it has had half a second since the last thing it
-loaded, after about 10 seconds at most. Its header says if more was still on
-its way. If the page can't be shown, such as while a dialog is open or with an
-add-on older than 1.1.0, `snapshotSkipped` says why and the result is
-otherwise unchanged.
+The page is read [as soon as it is done](docs/how-it-works.md#when-a-page-is-done),
+often within a quarter of a second and after about 10 seconds at most. Its
+header says if more was still on its way. If the page can't be shown, such as
+while a dialog is open or with an add-on older than 1.1.0, `snapshotSkipped`
+says why and the result is otherwise unchanged.
 
 For `evaluate`, enable the optional user scripts permission under
 `about:addons` → Agent Bridge → Permissions. `browser_api` can change browser
@@ -133,11 +133,12 @@ While enabled, the bridge keeps up to 500 recent requests per tab in memory
 to display them or `clear: true` to drop finished requests after listing.
 Turning off the bridge clears the capture.
 
-Open and navigate wait up to 20 seconds. Check `loaded`, the final URL and any
-error or note. A download can succeed without a new page. By default Zen syncs
-tabs across normal windows, so `agentsWindow: true` can show synced unloaded
-copies in `list_tabs` unless `zen.window-sync.enabled` is turned off in
-`about:config`. Firefox limits access to privileged pages.
+Open and navigate wait up to 20 seconds for a page. `loading: true` means that
+the rest of it, such as pictures, was still on its way. Check `loaded`, the
+final URL and any error or note. A download can succeed without a new page. By
+default Zen syncs tabs across normal windows, so `agentsWindow: true` can show
+synced unloaded copies in `list_tabs` unless `zen.window-sync.enabled` is
+turned off in `about:config`. Firefox limits access to privileged pages.
 
 ## Desktop input and dialogs
 

@@ -34,9 +34,10 @@ discrepancies and combined click and cleanup errors. Regression tests cover
 lost dialog answers, interrupted prompt typing, corrupt X11 journals and
 document or tab removal while reserving refs. The cancellation tests cancel
 calls at every simulated wait and check that they take no further step.
-The same simulation checks what an action's own page waits for, when it is
-left out and that one read for a cancelled call, or too late, does not count
-as the last one shown.
+The same simulation, whose page runs the real `watch.js`, checks when a page
+counts as done, how long that takes, when an action's page is left out and
+that one read for a cancelled call, or too late, does not count as the last
+one shown.
 Stage new files first so the tracked-file hygiene check includes them.
 To also guard against private host or machine names locally without committing
 them, point `AGENT_BRIDGE_HYGIENE_TERMS` at a private line-separated wordlist
@@ -104,10 +105,10 @@ can handle activation and minimized windows differently.
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
-Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.1.0.xpi`.
-Expect 17 entries in total, including `manifest.json`, two icons and the
-background, tabs, protocol, refs, desktop, dialogs, pages, actions, network
-and API modules. Under `receiver/` expect `outline.js`, `actions.js`,
+Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.2.0.xpi`.
+Expect 18 entries in total, including `manifest.json`, two icons and the
+background, tabs, protocol, refs, desktop, dialogs, pages, actions, settle,
+network and API modules. Under `receiver/` expect `outline.js`, `actions.js`,
 `watch.js` and `entry.js`.
 Keep machine-specific logs outside Git.
 
@@ -128,4 +129,4 @@ browser processes, settings and profile files untouched.
 | 2 | Page reading | Frame outlines, references and screenshot fixtures |
 | 3 | Actions, network and browser APIs | Page events, receipts, request logs and browser state |
 | 4 | Desktop | Isolated X11 input and AT-SPI dialog tests |
-| 5 | Integration and release | 17-file XPI, automated suites and [all 16 tools on Cinnamon/Muffin](release-check.md) |
+| 5 | Integration and release | 18-file XPI, automated suites and [all 16 tools on Cinnamon/Muffin](release-check.md) |

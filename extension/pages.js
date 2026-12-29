@@ -96,6 +96,18 @@ const ROW_NAME_CHARS = 80
 const ROW_LATER_NAME_CHARS = 40
 const clipName = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
+// Whether next has news against prev, for a look at a page that may not be done with an
+// action on ref. What changes at once on many an action is none: the element's own line,
+// refs and states. Nor is a bare number, such as a running clock's.
+function hasNews(prev, next, ref) {
+  const gist = (lines) =>
+    lines
+      .filter((l) => !l.includes(`[ref=${ref}]`) && !/^ *- text: [\d\s:.,%$-]+$/.test(l))
+      .map((l) => l.replace(/ \[ref=e\d+\]/g, '').replace(/( \([^()]*\))+$/, ''))
+  const { added, removed } = diffLines(gist(prev), gist(next))
+  return added.length + removed.length > 0
+}
+
 // Of a page read with few refs, what an interactive outline has: the items with
 // an id, each as deep as there are such ones around it.
 function listedOf(items) {
@@ -151,9 +163,9 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // snapshot showed it: { tabId, frameId, documentId, localId } of that document.
   const owners = new Map()
   const baselines = new Map() // tabId -> { key, lines }: what the last snapshot showed, for diff
-  // tabId -> the whole page as last shown, for an action's diff: { documentId, lines
-  // (in full; null if that was incomplete), interactive (the outline it was), listed
-  // (its changes were shown since) }.
+  // tabId -> the whole page as last shown, for an action's diff: { documentId, lines (in
+  // full; null if it couldn't be read so), complete (whether that is all of it),
+  // interactive (the outline it was), listed (its changes were shown since) }.
   const looks = new Map()
 
   function forgetDocument(documentId) {
@@ -277,6 +289,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
         browser.scripting.executeScript({
           target: { tabId, documentIds: [frame.documentId] },
           files: RECEIVER_FILES,
+          injectImmediately: true, // else a busy page that still loads can take seconds
         }),
         tabId,
       )
@@ -301,15 +314,17 @@ export function createPages(browser, dialogs = defaultDialogs) {
     return rec
   }
 
-  // Act only on the document and receiver that issued the ref.
+  // Act only on the document and receiver that issued the ref. recs: that receiver, and
+  // for an element in a frame, the top page's too: what an action sets off can show there.
   async function targetOf(ref) {
     const b = await resolveRef(ref)
-    const { byId } = await framesOf(b.tabId)
+    const { top, byId } = await framesOf(b.tabId)
     if (byId.get(b.frameId)?.documentId !== b.documentId)
       throw stale(ref, `tab ${b.tabId} no longer shows the page it came from`)
     const rec = receivers.get(b.documentId)
     if (rec?.receiverId !== b.receiverId) throw stale(ref)
-    return { b, rec }
+    const above = receivers.get(top.documentId)
+    return { b, rec, recs: above && above !== rec ? [rec, above] : [rec] }
   }
 
   // One operation in a page. A document that went away throws { gone: true }.
@@ -365,6 +380,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
 
   // The top document's receiver, or a plain error for a page Firefox keeps add-ons out of.
   async function topReceiver(tabId, top) {
+    top ??= (await framesOf(tabId)).top
     try {
       return await receiverIn(tabId, top)
     } catch (e) {
@@ -558,14 +574,16 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // diff: true compares with the last snapshot that had the same options, or goes on
   // from the changes an action returned, if those came last. 'whole', for an action,
   // compares with the whole page as last shown, whatever the options were.
+  // The context's early: the page may not be done, so nothing (undefined) is given unless
+  // it shows something: fresh, a new page, or else, news since it was last shown.
   async function snapshot({ tabId, maxChars = 30_000, interactive = false, ref, diff = false }, context) {
-    const { load, signal } = context
+    const { load, signal, early } = context
     const reloaded = await loadIfUnloaded(tabId, load, signal)
     const cap = Math.max(1000, Math.min(Number(maxChars) || 30_000, 200_000))
     const busy = new Map()
     const ofWhole = diff === 'whole' || (diff && ref == null && looks.get(tabId)?.listed)
-    const listed = ofWhole && (await changesOf(tabId, cap, busy, context))
-    if (listed) return listed
+    const listed = ofWhole ? await changesOf(tabId, cap, busy, context) : null
+    if (listed !== null) return listed
     // An interactive outline leaves out the text that an action's diff shows. So all of
     // the page is read and the outline made of that, or asked for by itself if that
     // fails.
@@ -577,6 +595,13 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const lines = linesOf(page.items, interactive)
     if (!interactive) whole = page
     const { top, gaps } = page
+    const all = interactive ? whole && linesOf(whole.items) : lines
+    if (early?.fresh && page.items.length < 2) return // its root, if anything
+    if (early && !early.fresh) {
+      const last = looks.get(tabId)
+      const alike = last?.documentId === top.documentId && last.interactive === interactive
+      if (!alike || !all || !last.lines || !hasNews(last.lines, all, early.ref)) return
+    }
     const scope = [interactive ? 'interactive elements' : null, ref ? `inside ${ref}` : null]
       .filter(Boolean)
       .join(', ')
@@ -594,12 +619,8 @@ export function createPages(browser, dialogs = defaultDialogs) {
     if (gaps.length || !open || changes?.cut) baselines.delete(tabId)
     else baselines.set(tabId, { key, lines })
     if (ref == null && open) {
-      const complete = whole && !whole.gaps.length && !changes?.cut
-      looks.set(tabId, {
-        documentId: top.documentId,
-        lines: complete ? (interactive ? linesOf(whole.items) : lines) : null,
-        interactive,
-      })
+      const complete = !!whole && !whole.gaps.length && !changes?.cut
+      looks.set(tabId, { documentId: top.documentId, lines: all, complete, interactive })
     }
     if (changes) return changes.text
     const note = ofWhole
@@ -623,12 +644,13 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // if the page is another one, or there is too much new or no telling.
   async function changesOf(tabId, cap, busy, context) {
     const last = looks.get(tabId)
-    if (!last?.lines || (await framesOf(tabId)).top.documentId !== last.documentId) return null
+    if (!last?.complete || (await framesOf(tabId)).top.documentId !== last.documentId) return null
     const page = await read(tabId, { fewRefs: last.interactive, busy }, context.signal).catch(orNull)
     if (page?.top.documentId !== last.documentId || page.gaps.length) return null
+    const lines = linesOf(page.items)
+    if (context.early && !hasNews(last.lines, lines, context.early.ref)) return
     const header = await headerOf(tabId, page, context)
     context.signal?.throwIfAborted()
-    const lines = linesOf(page.items)
     const { added, removed, moved } = diffLines(last.lines, lines)
     let room = cap - header.length - added.join('\n').length
     if (room < 0) return null
@@ -908,8 +930,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
 
   // One request to the tab's top document (hasFocus, focusedId, refocus).
   async function askPage(tabId, op, args = {}, signal) {
-    const { top } = await framesOf(tabId)
-    const rec = await topReceiver(tabId, top)
+    const rec = await topReceiver(tabId)
     signal?.throwIfAborted()
     return ask(rec, op, args)
   }

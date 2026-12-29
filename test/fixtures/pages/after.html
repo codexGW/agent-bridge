@@ -66,7 +66,7 @@
   const asked = new URLSearchParams(location.search)
   const load = asked.get('load')
   if (load) onload = async () => show(await ask(load, 'Asked while loading'))
-  if (asked.has('draw')) onload = () => setTimeout(() => show('Drawn after loading'), 430)
+  if (asked.has('draw')) onload = () => setTimeout(() => show('Drawn after loading'), 100)
   // More than a page can have refs for, all of them before the last button.
   if (asked.has('many')) {
     $('list').innerHTML = '<li>Item</li>'.repeat(10_001) + '<li><button id="last">Press the last</button></li>'
