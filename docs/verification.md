@@ -32,7 +32,8 @@ exercise keycode recovery, modifier order, Unicode typing, window targeting,
 X error handler restoration, trusted-event filtering and cleanup. Check modifier
 discrepancies and combined click and cleanup errors. Regression tests cover
 lost dialog answers, interrupted prompt typing, corrupt X11 journals and
-document or tab removal while reserving refs.
+document or tab removal while reserving refs. The cancellation tests cancel
+calls at every simulated wait and check that they take no further step.
 Stage new files first so the tracked-file hygiene check includes them.
 To also guard against private host or machine names locally without committing
 them, point `AGENT_BRIDGE_HYGIENE_TERMS` at a private line-separated wordlist
@@ -45,7 +46,8 @@ Only that process exposes a WebDriver BiDi endpoint to the harness.
 
 Compare MCP replies with browser windows, tab state and loopback requests.
 The suite checks load outcomes (including the 20-second timeout), popups,
-multiple windows, add-on reload, protocol mismatch and queued commands.
+multiple windows, add-on reload, protocol mismatch and queued commands,
+including one cancelled before its turn and one cancelled between two steps.
 It turns the bridge off, restarts Zen and checks recovery after a socket conflict.
 
 The reading suite serves loopback fixtures under distinct hostnames. Only the

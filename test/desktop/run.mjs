@@ -1007,6 +1007,21 @@ try {
     r.text,
   )
   await m.call('handle_dialog', { tabId: pq.tabId, accept: false })
+  const pc = await dialogsTab('cancelled-prompt', true)
+  await m.call('click', { ref: pc.R('Ask prompt') })
+  t.hold('ctrl+a')
+  const answer = { tabId: pc.tabId, accept: true, promptText: 'cancelled' }
+  m.call('handle_dialog', answer, { ms: 5000 }).catch(() => {})
+  ok("setup: held as the prompt's text is selected (2)", await t.held())
+  m.cancelLast()
+  await sleep(300)
+  t.release()
+  r = await m.call('handle_dialog', { ...answer, promptText: 'next' })
+  ok(
+    "a prompt's answer cancelled while its text is being typed: the prompt stays open, and the page gets the next answer",
+    r.json?.dialogClosed === true && JSON.stringify(await results(pc.ctx)) === '[["prompt","next"]]',
+    `${r.text}\n${JSON.stringify(await results(pc.ctx))}`,
+  )
 
   // Another window takes the X keyboard while F6, then the key, is sent.
   const kx = await keysTab('keyboard', true)

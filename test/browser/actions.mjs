@@ -1319,6 +1319,29 @@ export async function actions({ t, m, site, ok, snap }) {
     `${alertMs} ms\n${r.text}`,
   )
 
+  // A type cancelled while the page handles its beforeinput goes no further.
+  const slow = await open('forms.html')
+  ;({ R } = await look(slow.tabId))
+  await inPage(
+    slow,
+    `document.querySelector('#search input').addEventListener('beforeinput', () => {
+      fetch('/handling');
+      for (const end = Date.now() + 1500; Date.now() < end; );
+    }), true`,
+  )
+  const searching = { ref: R('textbox', 'Search'), text: 'cancelled', submit: true }
+  m.call('type', searching, { ms: 5000 }).catch(() => {})
+  const handling = await until(() => site.hits.includes('/handling'))
+  m.cancelLast()
+  await look(slow.tabId) // its turn comes once the cancelled call has ended
+  ok(
+    "type: cancelled while the page handles its beforeinput: the text isn't set, and the form isn't sent",
+    handling &&
+      !site.receipts.some((x) => x.query === '?q=cancelled') &&
+      (await inPage(slow, `document.querySelector('#search input').value`)) === '',
+    JSON.stringify({ handling, receipts: site.receipts.map((x) => x.query) }),
+  )
+
   // ---------- the acceptance case ----------
   // In a background tab, the order form filled with every tool and sent.
   const selectedBefore = await t.selectedUrl()

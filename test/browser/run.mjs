@@ -160,6 +160,17 @@ async function navigation(tabId) {
   assert.equal((await last).title, 'Last')
   assert.ok(!site.hits.includes('/page?title=Expired'))
   console.log('ok  20 second timeout, per-tab serialization and queued expiry')
+
+  // Cancelled while it waits behind a slow page, close_tab never gets its turn.
+  const busy = navigate(site.url('/slow?ms=1500&title=Busy'))
+  assert.ok(await until(() => site.hits.includes('/slow?ms=1500&title=Busy')))
+  const unanswered = assert.rejects(m.call('close_tab', { tabId }, { ms: 3000 }), /no response/)
+  await sleep(300)
+  m.cancelLast()
+  assert.equal((await busy).title, 'Busy')
+  assert.equal((await navigate(page('Still open'))).title, 'Still open')
+  await unanswered
+  console.log('ok  a cancelled call leaves the queue without running')
 }
 
 async function popup() {

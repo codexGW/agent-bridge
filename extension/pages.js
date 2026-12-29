@@ -288,8 +288,9 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // An unloaded (discarded) tab has no page to read: it is loaded first, in the
   // background, with tabs.reload, which restores it with its history. Returns
   // what to say about it, or null.
-  async function loadIfUnloaded(tabId, load) {
+  async function loadIfUnloaded(tabId, load, signal) {
     if (!(await browser.tabs.get(tabId)).discarded) return null
+    signal?.throwIfAborted()
     const r = await load(null, () => browser.tabs.reload(tabId).then(() => browser.tabs.get(tabId)))
     const how = r.loaded ? '' : ` (it didn't load: ${r.error ?? r.note})`
     return `Tab ${tabId} was unloaded; it was loaded again, in the background, for this${how}.`
@@ -328,9 +329,9 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // maybe: a line about dialogs that may be over the tab, for the header.
   async function snapshot(
     { tabId, maxChars = 30_000, interactive = false, ref, diff = false },
-    { userOn, load, maybe = null },
+    { userOn, load, maybe = null, signal },
   ) {
-    const reloaded = await loadIfUnloaded(tabId, load)
+    const reloaded = await loadIfUnloaded(tabId, load, signal)
     const { top, byId } = await framesOf(tabId)
     // A ref picks the part to show: an element in a page this tab shows now.
     let rootFrame = top
@@ -356,6 +357,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     async function renderDoc(frame, depth, localRoot) {
       docs++
       const rec = frame === top ? await topReceiver(tabId, top) : await receiverIn(tabId, frame)
+      signal?.throwIfAborted() // reading a page may release refs given out before
       used.push(frame)
       let snap
       try {
@@ -491,7 +493,8 @@ export function createPages(browser, dialogs = defaultDialogs) {
     ].join('\n')
     // The diff baseline is everything read of these documents with these
     // options, whether or not maxChars cut what was shown; an incomplete
-    // snapshot leaves none.
+    // snapshot leaves none. Nobody sees a cancelled one, so it changes nothing.
+    signal?.throwIfAborted()
     const key = `${top.documentId}|${interactive ? 'i' : 'a'}|${ref ?? ''}|${used
       .map((f) => f.frameId + ':' + f.documentId)
       .sort()
@@ -626,13 +629,13 @@ export function createPages(browser, dialogs = defaultDialogs) {
 
   async function screenshot(
     { tabId, format = 'jpeg', maxWidth = 1280, fullPage = false, ref },
-    { userOn, load, maybe = null },
+    { userOn, load, maybe = null, signal },
   ) {
     if (format !== 'jpeg' && format !== 'png')
       throw invalid(`format must be "jpeg" or "png", not ${quote(format)}`)
     if (fullPage && ref != null) throw invalid('pass fullPage or ref, not both')
     const cap = Math.max(320, Math.min(Number(maxWidth) || 1280, 3840))
-    const reloaded = await loadIfUnloaded(tabId, load)
+    const reloaded = await loadIfUnloaded(tabId, load, signal)
     // Firefox's image is rect (CSS px) x scale x the tab's zoom; the screen's
     // pixel ratio doesn't enter. Divide by zoom for CSS-pixel size.
     const zoom = (await browser.tabs.getZoom(tabId).catch(() => 1)) || 1
@@ -787,10 +790,12 @@ export function createPages(browser, dialogs = defaultDialogs) {
     }
   }
 
-  // One read in the tab's top document (hasFocus, focusedId, refocus).
-  async function askPage(tabId, op, args = {}) {
+  // One request to the tab's top document (hasFocus, focusedId, refocus).
+  async function askPage(tabId, op, args = {}, signal) {
     const { top } = await framesOf(tabId)
-    return ask(await topReceiver(tabId, top), op, args)
+    const rec = await topReceiver(tabId, top)
+    signal?.throwIfAborted()
+    return ask(rec, op, args)
   }
   return {
     tabFor,

@@ -16,7 +16,7 @@ const commands = { list_tabs, open_tab, navigate, close_tab }
 const pages = createPages(browser, dialogs)
 const { commands: actions, where } = createActions(browser, pages, tabs)
 const independent = {
-  network_requests: (params) => networkRequests(params, tabs),
+  network_requests: (params, signal) => networkRequests(params, { userOn: tabs.userOn, signal }),
   browser_api: (params) => browserApi(params),
 }
 const reads = { snapshot: pages.snapshot, screenshot: pages.screenshot }
@@ -81,13 +81,13 @@ function askHost(source, op, args, deadline) {
 useHost((op, args) => askHost(connection, op, args))
 
 async function handle(source, { id, method, params, deadline }) {
+  // Aborted when the call is cancelled or its connection ends. Nobody gets its
+  // reply then, so it takes no further step.
+  const call = new AbortController()
+  const { signal } = call
+  source.running.set(id, call)
   const wanted = () => {
-    if (!enabled || source !== connection || !source.ready) {
-      throw failure(
-        ERRORS.DISCONNECTED,
-        `${method} was refused because its connection ended before its turn.`,
-      )
-    }
+    signal.throwIfAborted()
     if (Date.now() >= deadline)
       throw failure(ERRORS.EXPIRED, `${method} expired before its turn. Nothing was done.`)
   }
@@ -96,8 +96,9 @@ async function handle(source, { id, method, params, deadline }) {
   const direct = Object.hasOwn(independent, method)
   const run = async () => {
     wanted()
-    if (method === 'handle_dialog') return handleDialog(params, { userOn: tabs.userOn, wanted, where })
-    if (direct) return independent[method](params)
+    if (method === 'handle_dialog')
+      return handleDialog(params, { userOn: tabs.userOn, wanted, signal, where })
+    if (direct) return independent[method](params, signal)
     if (acting) {
       return dialogs.acting(
         params.tabId,
@@ -106,6 +107,7 @@ async function handle(source, { id, method, params, deadline }) {
           return actions[method](params, {
             deadline,
             wanted,
+            signal,
             askHost: (op, args) => askHost(source, op, args, deadline),
           })
         },
@@ -115,7 +117,7 @@ async function handle(source, { id, method, params, deadline }) {
     if (reading) {
       const maybe = await dialogs.beforeRead(params.tabId)
       wanted()
-      return reads[method](params, { userOn: tabs.userOn, load: tabs.load, maybe })
+      return reads[method](params, { userOn: tabs.userOn, load: tabs.load, maybe, signal })
     }
     if (!Object.hasOwn(commands, method))
       throw failure(ERRORS.UNKNOWN_COMMAND, `Unknown command "${method}" in add-on ${version}`)
@@ -154,6 +156,7 @@ async function handle(source, { id, method, params, deadline }) {
   } catch (e) {
     reply = { id, error: { code: e.code ?? ERRORS.INTERNAL_ERROR, message: String(e.message ?? e) } }
   }
+  source.running.delete(id)
   if (connection === source) source.port.postMessage(reply)
 }
 
@@ -163,7 +166,9 @@ function disconnect() {
   connection = null
   if (old) {
     clearTimeout(old.timer)
-    for (const finish of old.pending.values()) finish(failure(ERRORS.DISCONNECTED, 'The native host stopped'))
+    const stopped = failure(ERRORS.DISCONNECTED, 'The native host stopped')
+    for (const finish of old.pending.values()) finish(stopped)
+    for (const call of old.running.values()) call.abort(stopped)
     old.port.disconnect()
   }
 }
@@ -182,7 +187,7 @@ function connect() {
   if (!enabled || connection) return
   try {
     const port = browser.runtime.connectNative('agent_bridge')
-    const source = (connection = { port, ready: false, pending: new Map(), nextAsk: 0 })
+    const source = (connection = { port, ready: false, pending: new Map(), running: new Map(), nextAsk: 0 })
     source.timer = setTimeout(
       () => failed(`No ready message for protocol ${protocol}. Reinstall the native host and restart Zen.`),
       5000,
@@ -197,6 +202,8 @@ function connect() {
         source.pending.get(msg.id)?.(error && failure(error.code, error.message), msg.result)
         return
       }
+      if (msg?.type === 'cancel')
+        return source.running.get(msg.id)?.abort(failure(ERRORS.DISCONNECTED, 'The call was cancelled'))
       if (msg?.type === 'fatal') return failed(msg.message)
       if (msg?.type === 'ready') {
         if (msg.protocol !== protocol) {

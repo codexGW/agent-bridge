@@ -55,6 +55,8 @@ The gray slashed icon marks this state.
 `mcp/tools.mjs` defines the 16 schemas. The server handles initialization,
 ping and tool discovery locally. It validates a call and opens a fresh
 socket so cancellation can close that call's connection independently.
+If a socket closes after its call was passed on and before the reply, the
+host sends the extension a `cancel` message with that call's id.
 
 A request carries `id`, `protocol`, `method`, `params` and an absolute
 `deadline`. The MCP server gives the command 55 seconds to reach its turn
@@ -64,20 +66,26 @@ trip. Two clients can use the same id without sharing a reply.
 
 The extension resolves the target tab before queueing reads and actions.
 Commands for one tab run in order. A failed command releases the next one.
-The connection and deadline are checked when the turn arrives. Calls for
-different tabs can overlap. `handle_dialog` bypasses this queue so it can
-unblock a page. `network_requests` and `browser_api` also run directly.
+The connection, deadline and any cancellation are checked when the turn
+arrives. A cancelled call, or one whose connection ends, is also stopped
+right before its next step: a click, a key, a script, text or part of a file.
+Calls for different tabs can overlap. `handle_dialog` bypasses this queue so
+it can unblock a page. `network_requests` and `browser_api` also run directly.
 
 The extension can send an `ask` back to the host while a tool is running.
 These operations have separate ids and return as `answer` on the same port.
 They time out after ten seconds at most. Upload reads also respect the
-remaining command deadline. Disconnecting rejects outstanding asks.
+remaining command deadline and stop once the call is cancelled.
+Disconnecting rejects outstanding asks.
 
 The server returns text or formatted JSON as MCP text content. A screenshot
 has an image block followed by a text note. A connection failure before
-sending leaves the browser untouched. Once sent, cancellation, timeout or a
-lost reply can leave an operation in progress. Inspect the page before
-repeating it.
+sending leaves the browser untouched. Once sent, a call can be cancelled,
+time out or lose its connection. When the extension learns of that, the call
+takes no further step. Steps already taken stay in effect, and one in progress
+runs on, such as a page load, a script or bringing a tab forward. A value or
+file already set still gets its `input` and `change` events, so the page knows
+of it. Inspect the page before repeating the call.
 
 ## Extension modules
 

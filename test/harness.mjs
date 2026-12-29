@@ -166,6 +166,14 @@ export class McpClient {
     })
   }
 
+  // Cancels the request sent last, as an agent that stops waiting for it does.
+  cancelLast() {
+    const params = { requestId: this.nextId - 1 }
+    this.proc.stdin.write(
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params }) + '\n',
+    )
+  }
+
   async call(name, args = {}, { ms } = {}) {
     const r = (await this.request('tools/call', { name, arguments: args }, ms)).result
     const text = r.content

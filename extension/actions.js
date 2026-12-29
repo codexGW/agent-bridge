@@ -111,7 +111,7 @@ const KB = (n) =>
       : `${(n / 1024 / 1024).toFixed(1)} MB`
 
 // Reserve the last three seconds for sending the files and checking the input.
-async function readFromDisk(path, askHost, deadline) {
+async function readFromDisk(path, askHost, deadline, signal) {
   let bytes = null
   let first = null
   let offset = 0
@@ -121,6 +121,7 @@ async function readFromDisk(path, askHost, deadline) {
         `reading the files took longer than one call allows (${KB(offset)} of ${path} read so far), so nothing was uploaded`,
       )
     }
+    signal?.throwIfAborted()
     let c
     try {
       c = await askHost('readFile', { path, offset })
@@ -195,7 +196,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   // One action on a ref's element: its receiver, what the page's check said,
   // and reads and steps that say truthfully how far the action got when the
   // page stops answering, goes away or loses the element.
-  async function begin(tool, ref, action, args = {}) {
+  async function begin(tool, ref, action, args = {}, signal) {
     const { b, rec } = await targetOf(ref)
     const ran = [] // steps the page answered
     const sofar = () =>
@@ -242,8 +243,10 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
             : stale(ref, 'its element left the page; nothing was done')
         return v
       },
-      // A step: one thing that runs page code.
+      // A step: one thing that runs page code. A cancelled call takes no
+      // further one, but input and change still tell the page what was set.
       async step(name, more = {}) {
+        if (name !== 'input' && name !== 'change') signal?.throwIfAborted()
         let v
         try {
           v = await ask(rec, 'step', { name, id: b.localId, ...more })
@@ -461,14 +464,14 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
 
   async function click(
     { ref, force = false, real = false, activate = true, button, modifiers, count },
-    { wanted } = {},
+    { wanted, signal } = {},
   ) {
     const g = gestureOf({ button, modifiers, count })
     if (real === true && force === true)
       throw invalid(
         "real and force can't go together: a real click can't be sent to a covered element. Nothing was done.",
       )
-    const a = await begin('click', ref, 'click', { force: force === true })
+    const a = await begin('click', ref, 'click', { force: force === true }, signal)
     await a.step('scroll')
     if (!force) {
       const hit = await a.read('hitCheck', { id: a.b.localId })
@@ -478,7 +481,12 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         )
     }
     if (real === true)
-      return realClick(a, ref, { activate: activate !== false, wanted, gesture: g.given ? g : null })
+      return realClick(a, ref, {
+        activate: activate !== false,
+        wanted,
+        signal,
+        gesture: g.given ? g : null,
+      })
     if (g.count === 2) return doubleClick(a, ref, force === true, g)
     const events = { button: g.button, modifiers: g.modifiers }
     const { pc, observed } = await clickAndWatch(a, force === true, events, g.given)
@@ -656,9 +664,9 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     }
   }
 
-  async function type({ ref, text, clear = true, submit = false }) {
+  async function type({ ref, text, clear = true, submit = false }, { signal } = {}) {
     text = String(text ?? '')
-    const a = await begin('type', ref, 'type', { text, clear })
+    const a = await begin('type', ref, 'type', { text, clear }, signal)
     const id = a.b.localId
     const how = clear === false ? 'inserted at the caret' : 'replacing what it held'
     let verified
@@ -750,14 +758,14 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     return { ...result, ...(await where(a.tabId)) }
   }
 
-  async function selectOption({ ref, option, options }) {
+  async function selectOption({ ref, option, options }, { signal } = {}) {
     const values = Array.isArray(options) ? options.map(String) : option != null ? [String(option)] : []
     if (!values.length)
       throw failure('give option (a value or label) or options (several, for a multi-select)')
     if (values.length > 100) throw failure('at most 100 options can be chosen at once')
     if (values.some((v) => v.length > 2000))
       throw failure('an option value or label is longer than 2,000 characters')
-    const a = await begin('select_option', ref, 'select', { values })
+    const a = await begin('select_option', ref, 'select', { values }, signal)
     const sid = a.pre.selectId
     const names = a.pre.labels.map((l) => JSON.stringify(l)).join(', ')
     if (JSON.stringify(a.pre.current) === JSON.stringify(a.pre.chosen))
@@ -791,9 +799,9 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     }
   }
 
-  async function setChecked({ ref, checked }) {
+  async function setChecked({ ref, checked }, { signal } = {}) {
     if (typeof checked !== 'boolean') throw failure('checked must be true or false')
-    const a = await begin('set_checked', ref, 'check', { checked })
+    const a = await begin('set_checked', ref, 'check', { checked }, signal)
     const state = checked ? 'checked' : 'unchecked'
     if (a.pre.current === checked)
       return {
@@ -840,12 +848,12 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     }
   }
 
-  async function uploadFile({ ref, paths }, { askHost, deadline }) {
+  async function uploadFile({ ref, paths }, { askHost, deadline, signal }) {
     if (!Array.isArray(paths) || !paths.length || !paths.every((p) => typeof p === 'string' && p))
       throw failure('paths must be a list of absolute file paths')
-    const a = await begin('upload_file', ref, 'upload', { count: paths.length })
+    const a = await begin('upload_file', ref, 'upload', { count: paths.length }, signal)
     const files = []
-    for (const p of paths) files.push(await readFromDisk(p, askHost, deadline))
+    for (const p of paths) files.push(await readFromDisk(p, askHost, deadline, signal))
     // The steps act on the file input: the ref, or the input its label is
     // for, or the only one next to the button it names.
     const on = (name, more = {}) => a.step(name, { ...more, id: a.pre.inputId })
@@ -885,7 +893,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   const EVAL_MS = 30_000
   const MAX_EVAL_CHARS = 50_000
 
-  async function evaluate({ tabId, ref, expression }) {
+  async function evaluate({ tabId, ref, expression }, { signal } = {}) {
     if (typeof browser.userScripts?.execute !== 'function') {
       throw failure(
         'evaluate needs the add-on\'s optional permission to run user scripts, which only the user can turn on: about:addons > Agent Bridge > Permissions > "Allow unverified third-party scripts to access your data". It works as soon as it\'s on. Ask the user, or use snapshot and the action tools instead.',
@@ -902,6 +910,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       documentId = (await framesOf(tabId)).top.documentId
       place = 'the page'
     }
+    signal?.throwIfAborted()
     // Firefox answers with one entry per document it ran the code in: the
     // code's value, or what it threw. No entry means nothing ran (a page
     // Firefox keeps add-ons out of, such as about: pages); a refusal says why
@@ -984,7 +993,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   const MAX_F6 = 8
   const pressKey = (params, ctx = {}) => oneKeyboard(() => pressKeyNow(params, ctx), ctx.wanted)
 
-  async function pressKeyNow({ tabId, key, activate = true }, { wanted }) {
+  async function pressKeyNow({ tabId, key, activate = true }, { wanted, signal }) {
     if (typeof key !== 'string' || !key)
       throw invalid(
         'key must be a key name (Enter, Tab, Escape, ArrowDown...), one character, or a combination such as Control+A',
@@ -999,7 +1008,8 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     let menuSeen
     const { sym } = await host('keyCheck', { key })
     // An unloaded tab is loaded first, in the background.
-    const reloaded = await loadIfUnloaded(tabId, load)
+    const reloaded = await loadIfUnloaded(tabId, load, signal)
+    signal?.throwIfAborted()
     const front = await toFront(tabId, activate, `${key} wasn't sent`)
     const hasFocus = async () => (await askPage(tabId, 'hasFocus')) === true
     let watch
@@ -1024,6 +1034,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
               `${m.why} while the page was being given the keyboard focus, so ${key} wasn't sent${f6 ? ' (F6 was)' : ''}.`,
               ERRORS.TAB_CHANGED,
             )
+          signal?.throwIfAborted()
           const r6 = await host('sendKey', { mark: front.mark, key: 'F6' })
           f6 = true
           if (r6.focused === false)
@@ -1044,7 +1055,8 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
             `the page in tab ${tabId} doesn't have the keyboard focus (the browser's address bar or another of its controls has it), and F6, pressed ${MAX_F6} times, didn't move it there, so ${key} wasn't sent.`,
             ERRORS.FOCUS_ELSEWHERE,
           )
-        const back = Number.isSafeInteger(had) && (await askPage(tabId, 'refocus', { id: had })) === true
+        const back =
+          Number.isSafeInteger(had) && (await askPage(tabId, 'refocus', { id: had }, signal)) === true
         gave = `the browser's own controls (such as the address bar) had the keyboard focus, so F6 was pressed first to move it into the page${back ? ', and the element the page had focused was given it back' : ''}`
       }
       watch = await watchPage(tabId)
@@ -1153,7 +1165,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
 
   const realClick = (a, ref, ctx) => oneKeyboard(() => realClickNow(a, ref, ctx), ctx.wanted)
 
-  async function realClickNow(a, ref, { activate, wanted, gesture: g = null }) {
+  async function realClickNow(a, ref, { activate, wanted, signal, gesture: g = null }) {
     const tabId = a.tabId
     const front = await toFront(tabId, activate, 'nothing was clicked', { keyboard: false })
     // The element's record so far ({ events, menuCancelled }); null once it
@@ -1196,11 +1208,12 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       const at = { x: point.x, y: point.y }
       const m = await moved(front)
       if (m) throw failure(`${m.why} before the click was sent, so nothing was sent.`, ERRORS.TAB_CHANGED)
-      hovering = true
       let sentAt = 0
       const hovered = await until(
         async () => {
           if (Date.now() - sentAt >= HOVER_AGAIN_MS) {
+            signal?.throwIfAborted()
+            hovering = true
             await host('pointer', { mark: front.mark, action: 'hover', ...at })
             sentAt = Date.now()
           }
@@ -1264,7 +1277,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
           }
         }
         const m3 = after ?? (await moved(front))
-        stopped = m3?.why ?? notWanted() ?? (await guard.why())
+        stopped = m3?.why ?? (await guard.why()) ?? notWanted()
         const ms = Math.round(performance.now() - t0)
         if (!stopped && ms >= SECOND_WITHIN_MS)
           stopped = `${ms} ms had passed since the first was sent, and the second goes only within ${SECOND_WITHIN_MS} ms`

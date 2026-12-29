@@ -600,6 +600,7 @@ const server = createServer((socket) => {
       if (call.socket !== socket) continue
       clearTimeout(call.timer)
       pending.delete(key)
+      if (!call.buffered) send({ type: 'cancel', id: key })
     }
   })
 })
