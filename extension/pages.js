@@ -454,7 +454,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
         const note = `${ref} is hidden now: it, or something around it, is hidden, so nothing of it is shown`
         return void items.push({ d: 0, note })
       }
-      if (!Array.isArray(snap?.records)) throw failure('the page reader gave a malformed answer')
+      if (typeof snap?.records !== 'string') throw failure('the page reader gave a malformed answer')
       // Ids the page released (a long-lived page): their refs go too, so the
       // ref table doesn't grow for as long as such a page is open.
       if (snap.releasedOverflow === true && Array.isArray(snap.retained))
@@ -464,7 +464,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
       nodesLeft -= snap.stats?.visited ?? 0
       cpuLeft -= snap.stats?.ms ?? 0
       if (snap.truncated) cutShort(`${frame.frameId === 0 ? 'the page' : 'a frame'}: ${snap.truncated}`)
-      for (const x of snap.records) {
+      for (const x of JSON.parse(snap.records)) {
         if (x.role === 'RootWebArea' && (frame.frameId !== 0 || localRoot != null)) continue
         const item = { ...x, d: depth + x.d, row: x.row && `${doc}.${x.row}` }
         if (Number.isSafeInteger(x.id)) item.ref = await refs.issue({ ...rec, localId: x.id })

@@ -518,14 +518,11 @@ test('background requires ready, expires queued work and drops the old generatio
       return [{ result: { receiverId: 'receiver' } }]
     },
   }
-  api.tabs.sendMessage = async () => ({
-    value: {
-      records: [
-        { role: 'RootWebArea', d: 0 },
-        { role: 'button', d: 1, id: 5, name: 'Upload' },
-      ],
-    },
-  })
+  const records = [
+    { role: 'RootWebArea', d: 0 },
+    { role: 'button', d: 1, id: 5, name: 'Upload' },
+  ]
+  api.tabs.sendMessage = async () => ({ value: { records: JSON.stringify(records) } })
   second.onMessage.fire({ id: 6, method: 'navigate', params: { tabId: 10, url: tab.url } })
   second.onMessage.fire({ id: 7, method: 'snapshot', params: {} })
   await tick()

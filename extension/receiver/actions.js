@@ -6,7 +6,7 @@
       budgeted,
       spend,
       rectOf,
-      skipTag,
+      isSkipped,
       parentOf,
       shadowOf,
       isHidden,
@@ -67,7 +67,7 @@
           if (out.length + n.length > LABEL_RAW_MAX) return void (whole = false)
           return void (out += n.data)
         }
-        if (n.nodeType !== 1 || skipTag(n.tagName)) return
+        if (n.nodeType !== 1 || isSkipped(n)) return
         for (let c = n.firstChild; c && whole; c = c.nextSibling) visit(c, depth + 1)
       }
       visit(o, 0)

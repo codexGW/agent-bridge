@@ -74,6 +74,7 @@ async function outline({ t, m, site, snap }) {
   assert.match(r.text, /Dialogs can't be read just now \([^\n]*(?:accessibility|AT-SPI|atspi)[^\n]*\)/)
   assert.match(r.text, /textbox "Secret field" \[ref=e\d+\] value="••••"/)
   assert.doesNotMatch(r.text, /NEVER-PRINT-THIS/)
+  assert.equal(r.text.match(/- banner/g).length, 1) // not the header of an article
   // data-x="role|name" on the fixture marks what the outline must show.
   const expected = await t.evaluate(
     outlineCtx,
@@ -108,12 +109,23 @@ async function outline({ t, m, site, snap }) {
     `link "Elsewhere" \\[ref=e\\d+\\] url=http://example\\.org/c$`,
     `switch "Dark mode" \\[ref=e\\d+\\] \\(checked\\)`,
     `generic "Notes editor" \\[ref=e\\d+\\] \\(editable\\)`,
+    `paragraph "First note" \\[ref=e\\d+\\]$`,
     `slider "Thermostat" \\[ref=e\\d+\\] value="21 °C"`,
     `slider "Volume" \\[ref=e\\d+\\] value="40"`,
     `progressbar "Progress" \\[ref=e\\d+\\] value="30%"`,
     `meter "Battery" \\[ref=e\\d+\\] value="0.6"`,
     `button "Attachment" \\[ref=e\\d+\\] value="notes.txt"`,
     `textbox "Search the site" \\[ref=e\\d+\\]$`,
+    `textbox "Formula part" \\[ref=e\\d+\\]$`,
+    `meter "Drawing part" \\[ref=e\\d+\\]$`,
+    `button "Bold" \\[ref=e\\d+\\] \\(pressed\\)`,
+    `button "Later" \\[ref=e\\d+\\] \\(disabled\\)`,
+    `textbox "Member number" \\[ref=e\\d+\\] \\(readonly\\)`,
+    `textbox "Family name" \\[ref=e\\d+\\] \\(required\\)`,
+    `listitem \\[ref=e\\d+\\] \\(checked\\)`,
+    `row \\[ref=e\\d+\\] \\(selected\\)`,
+    `heading "Third level" \\[ref=e\\d+\\] \\(level=3\\)`,
+    `combobox "Size" \\[ref=e\\d+\\] value="Large \\(L\\)"`,
     `heading "Div heading" \\[ref=e\\d+\\] \\(level=2\\)`,
   ].filter((re) => !new RegExp(`^\\s*- ${re}`, 'm').test(r.text))
   ok(

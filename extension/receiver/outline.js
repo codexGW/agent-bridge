@@ -12,6 +12,52 @@
   'use strict'
   if (globalThis.__agentBridgeOutline) return
 
+  // Firefox looks up each property of a page's node anew, through a wrapper around it,
+  // which takes about ten times as long as reading it. So what is read of every node is
+  // read with the browser's own getters and methods, taken once.
+  const uncurried = Function.prototype.bind.bind(Function.prototype.call)
+  const getter = (owner, name) => uncurried(Object.getOwnPropertyDescriptor(owner.prototype, name).get)
+  const method = (owner, name) => uncurried(owner.prototype[name])
+  const typeOf = getter(Node, 'nodeType')
+  const firstOf = getter(Node, 'firstChild')
+  const nextOf = getter(Node, 'nextSibling')
+  const rootOf = method(Node, 'getRootNode')
+  const isConnected = getter(Node, 'isConnected')
+  const documentOf = getter(Node, 'ownerDocument')
+  const dataOf = getter(CharacterData, 'data')
+  const tagOf = getter(Element, 'localName')
+  const spaceOf = getter(Element, 'namespaceURI')
+  const has = method(Element, 'hasAttribute')
+  const attr = method(Element, 'getAttribute')
+  const matches = method(Element, 'matches')
+  const closest = method(Element, 'closest')
+  const drawn = method(Element, 'checkVisibility')
+  const editing = getter(HTMLElement, 'isContentEditable')
+  const addressOf = getter(HTMLAnchorElement, 'href')
+  const schemeOf = getter(HTMLAnchorElement, 'protocol')
+  const assignedTo = method(HTMLSlotElement, 'assignedNodes')
+  // An element's shadow root, open or closed (the add-on's isolated world can reach both).
+  const shadowOf = getter(Element, 'openOrClosedShadowRoot')
+  const nextIn = method(TreeWalker, 'nextNode')
+  // Every shadow root in a tree, open or closed, and in those; complete: false if the
+  // walk was cut short.
+  function shadowRootsIn(tree) {
+    const roots = new Set()
+    const trees = [tree]
+    for (let n = 0; trees.length;) {
+      const walker = document.createTreeWalker(trees.pop(), NodeFilter.SHOW_ELEMENT)
+      for (let el; (el = nextIn(walker));) {
+        if (++n > 200_000 || roots.size > 2_000) return { roots, complete: false }
+        const root = shadowOf(el)
+        if (root) (roots.add(root), trees.push(root))
+      }
+    }
+    return { roots, complete: true }
+  }
+  // Whether an element is in a document (this one, unless told) now.
+  const isIn = (el, doc = document) => isConnected(el) && documentOf(el) === doc
+
+  const HTML = 'http://www.w3.org/1999/xhtml'
   const ROLE_TOKENS = new Set(
     'alert alertdialog application article banner blockquote button caption cell checkbox code columnheader combobox complementary contentinfo definition deletion dialog directory document emphasis feed figure form generic grid gridcell group heading img image insertion link list listbox listitem log main mark marquee math menu menubar menuitem menuitemcheckbox menuitemradio meter navigation none note option paragraph presentation progressbar radio radiogroup region row rowgroup rowheader scrollbar search searchbox separator slider spinbutton status strong subscript superscript switch tab table tablist tabpanel term textbox time timer toolbar tooltip tree treegrid treeitem'.split(
       ' ',
@@ -72,18 +118,24 @@
     'summary',
   ])
   const TRANSPARENT = new Set(['generic', 'none', 'presentation'])
-  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'HEAD', 'META', 'LINK', 'TITLE'])
-  // Controls, whatever role the page gives them.
-  const NATIVE = 'a[href], button, input, select, summary, textarea'
+  const SKIPPED = new Set(['script', 'style', 'template', 'noscript', 'head', 'meta', 'link', 'title'])
+  // HTML's, whose tagName is in capitals, not an SVG's <title>.
+  const isSkipped = (el, tag = tagOf(el)) => SKIPPED.has(tag) && el.tagName !== tag
+  // Controls, whatever role the page gives them; <a href> too.
+  const NATIVE = new Set(['button', 'input', 'select', 'summary', 'textarea'])
+  // The attributes that say something of any element. Most have none of them, which one
+  // look tells: those are plain below.
+  const TELLING =
+    '[aria-checked], [aria-disabled], [aria-expanded], [aria-hidden], [aria-label], [aria-labelledby], [aria-pressed], [aria-readonly], [aria-required], [aria-selected], [contenteditable], [hidden], [inert], [onclick], [placeholder], [role], [tabindex], [title]'
   // The arrow keys move the focus in a grid, so all but one part of it that
   // can be acted on have tabindex -1.
   const GRID_PARTS = new Set(['row', 'cell', 'gridcell', 'columnheader', 'rowheader'])
 
   function implicitRole(el) {
-    switch (el.localName) {
+    switch (tagOf(el)) {
       case 'a':
       case 'area':
-        return el.hasAttribute('href') ? 'link' : 'generic'
+        return has(el, 'href') ? 'link' : 'generic'
       case 'button':
         return 'button'
       case 'input': {
@@ -95,13 +147,13 @@
         if (t === 'radio') return 'radio'
         if (t === 'range') return 'slider'
         if (t === 'number') return 'spinbutton'
-        if (t === 'search') return el.hasAttribute('list') ? 'combobox' : 'searchbox'
+        if (t === 'search') return has(el, 'list') ? 'combobox' : 'searchbox'
         if (t === 'date') return 'Date'
         if (t === 'time') return 'InputTime'
         if (t === 'datetime-local') return 'DateTime'
         if (t === 'month' || t === 'week') return 'textField'
         if (t === 'color') return 'ColorWell'
-        return el.hasAttribute('list') ? 'combobox' : 'textbox'
+        return has(el, 'list') ? 'combobox' : 'textbox'
       }
       case 'textarea':
         return 'textbox'
@@ -112,7 +164,7 @@
       case 'optgroup':
         return 'group'
       case 'img':
-        return el.getAttribute('alt') === '' ? 'presentation' : 'image'
+        return attr(el, 'alt') === '' ? 'presentation' : 'image'
       case 'h1':
       case 'h2':
       case 'h3':
@@ -127,9 +179,9 @@
       case 'aside':
         return 'complementary'
       case 'header':
-        return insideOf(el, SECTIONING) ? 'generic' : 'banner'
+        return closest(el, SECTIONING) ? 'generic' : 'banner'
       case 'footer':
-        return insideOf(el, SECTIONING) ? 'generic' : 'contentinfo'
+        return closest(el, SECTIONING) ? 'generic' : 'contentinfo'
       case 'form':
         return accName(el, 'form') ? 'form' : 'generic'
       case 'section':
@@ -147,7 +199,7 @@
       case 'td':
         return 'cell'
       case 'th':
-        return el.getAttribute('scope') === 'row' ? 'rowheader' : 'columnheader'
+        return attr(el, 'scope') === 'row' ? 'rowheader' : 'columnheader'
       case 'caption':
         return 'caption'
       case 'dialog':
@@ -182,22 +234,20 @@
     }
   }
   // The first recognized explicit role token wins.
-  function roleOf(el) {
-    // The first 10 tokens of the first 256 characters.
-    const explicit = (el.getAttribute('role') || '').slice(0, 256)
-    const re = /\S+/g
-    for (let m, i = 0; i < 10 && (m = re.exec(explicit)); i++)
-      if (ROLE_TOKENS.has(m[0])) return m[0] === 'image' ? 'img' : m[0]
+  function roleOf(el, plain) {
+    const explicit = plain ? null : attr(el, 'role')
+    if (explicit) {
+      // The first 10 tokens of the first 256 characters.
+      const re = /\S+/g
+      for (let m, i = 0; i < 10 && (m = re.exec(explicit.slice(0, 256))); i++)
+        if (ROLE_TOKENS.has(m[0])) return m[0] === 'image' ? 'img' : m[0]
+    }
     return implicitRole(el)
   }
-  // An element's shadow root, open or closed (the add-on's isolated world can reach both).
-  const shadowOf = (el) => el.openOrClosedShadowRoot ?? el.shadowRoot
   // The slot a node is assigned to. If Firefox omits it for a closed
   // shadow root, use the rule browsers follow: the first
   // slot in the root named as the node's slot attribute ("" for none, and
-  // for text). One search per root and name, kept for the snapshot. (A
-  // closed root that assigns its slots by hand gives no answer here.)
-  let slotCache = null // shadow root -> name -> slot, while a snapshot runs
+  // for text). (A closed root that assigns its slots by hand gives no answer here.)
   function slotOf(n) {
     const assigned = n.openOrClosedAssignedSlot ?? n.assignedSlot
     if (assigned) return assigned
@@ -205,22 +255,9 @@
     if (root?.mode !== 'closed' || root.slotAssignment === 'manual') return null
     const name = n.nodeType === 1 ? (n.getAttribute('slot') ?? '') : n.nodeType === 3 ? '' : null
     if (name === null) return null
-    let byName = slotCache?.get(root)
-    if (byName?.has(name)) return byName.get(name)
-    const slot = root.querySelector(
-      name ? `slot[name="${CSS.escape(name)}"]` : 'slot:not([name]), slot[name=""]',
-    )
-    if (slotCache) {
-      if (!byName) slotCache.set(root, (byName = new Map()))
-      byName.set(name, slot)
-    }
-    return slot
+    return root.querySelector(name ? `slot[name="${CSS.escape(name)}"]` : 'slot:not([name]), slot[name=""]')
   }
-  const collapse = (s) =>
-    String(s ?? '')
-      .slice(0, 4000)
-      .replace(/\s+/g, ' ')
-      .trim()
+  const collapse = (s) => (s ? String(s).slice(0, 4000).replace(/\s+/g, ' ').trim() : '')
   const clip = (s, n = 120) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
   // Every DOM read below goes through cursors and spends from one work
@@ -234,65 +271,43 @@
   // nodes (of any kind: comments count too).
   function firstChildNamed(el, name) {
     let i = 0
-    for (let c = el.firstChild; c; c = c.nextSibling) {
+    for (let c = firstOf(el); c; c = nextOf(c)) {
       if (++i > 100 || !spend()) {
         cut = true
         return null
       }
-      if (c.nodeType === 1 && c.localName === name) return c
+      if (typeOf(c) === 1 && tagOf(c) === name) return c
     }
     return null
   }
-  // A node's children as the page renders them: a shadow root's, a slot's
-  // assigned nodes (found among its host's children, or its fallback
-  // content), or its own. A generator: nothing is collected up front.
-  function* childrenOf(n) {
-    const sr = n.nodeType === 1 ? shadowOf(n) : null
-    if (sr) {
-      for (let c = sr.firstChild; c; c = c.nextSibling) yield c
-      return
+  // Gives fn an element's children as the page renders them, until it returns false: a
+  // shadow root's, the nodes assigned to a slot (or its fallback content), or its own.
+  function eachChild(el, fn) {
+    const shadow = shadowOf(el)
+    if (!shadow && tagOf(el) === 'slot' && spaceOf(el) === HTML) {
+      const assigned = assignedTo(el)
+      for (const c of assigned) if (!spend() || fn(c) === false) break
+      if (assigned.length) return
     }
-    if (n.localName === 'slot') {
-      const root = n.getRootNode()
-      const host = root?.host
-      let any = false
-      // (A closed root that assigns its slots by hand: the slot's own list.)
-      if (host && root.mode === 'closed' && root.slotAssignment === 'manual') {
-        for (const c of n.assignedNodes()) {
-          if (!spend()) break
-          any = true
-          yield c
-        }
-      } else if (host) {
-        for (let c = host.firstChild; c && spend(); c = c.nextSibling) {
-          if (slotOf(c) === n) {
-            any = true
-            yield c
-          }
-        }
-      }
-      if (any) return
-    }
-    for (let c = n.firstChild; c; c = c.nextSibling) yield c
+    for (let c = firstOf(shadow ?? el); c && fn(c) !== false; c = nextOf(c));
   }
-  // Whether an ancestor (within 200 levels) is one of these elements.
-  function insideOf(el, names) {
-    let i = 0
-    for (let a = el.parentElement; a && i < 200; a = a.parentElement, i++)
-      if (names.has(a.localName)) return true
-    return false
-  }
-  const SECTIONING = new Set(['article', 'aside', 'main', 'nav', 'section'])
+  const SECTIONING = 'article, aside, main, nav, section'
   const FRAMES = new Set(['iframe', 'frame', 'object', 'embed'])
+  // What these hold is their first value, or for browsers that can't play them.
+  const CLOSED = new Set(['textarea', 'video', 'audio'])
 
+  const VISIBLE = { visibilityProperty: true }
   // true: hidden with its subtree. "visibility": hidden itself, but children
   // can make themselves visible again. For <html> and <body> only rendering
   // counts: browsers ignore aria-hidden and inert there.
-  function isHidden(el) {
-    if (el.hidden) return true
-    const root = el === document.documentElement || el === document.body
-    if (!root && el.getAttribute('aria-hidden') === 'true') return true
-    if (!root && el.inert) return true
+  function isHidden(el, plain = false) {
+    if (!plain) {
+      if (has(el, 'hidden') && el.hidden) return true
+      if (attr(el, 'aria-hidden') === 'true' || (has(el, 'inert') && el.inert))
+        if (el !== document.documentElement && el !== document.body) return true
+    }
+    // Most elements have a box, and are visible, which is told sooner than their style.
+    if (drawn(el, VISIBLE)) return false
     const cs = getComputedStyle(el)
     if (!cs) return false
     if (cs.display === 'none') return true
@@ -306,119 +321,80 @@
     let nodes = 0 // every node counts, also ones too deep to enter
     const visit = (n, depth) => {
       if (out.length > budget || ++nodes > 2000 || !spend()) return
-      if (n.nodeType === 3) return void (out += ' ' + n.data.slice(0, budget))
-      if (n.nodeType !== 1 || depth > 30) return
-      if (SKIP_TAGS.has(n.tagName) || n === skip) return
+      const type = typeOf(n)
+      if (type === 3) return void (out += ' ' + dataOf(n).slice(0, budget))
+      if (type !== 1 || depth > 30) return
+      const tag = tagOf(n)
+      if (isSkipped(n, tag) || n === skip) return
       // A control inside a label isn't part of the label's text.
-      if (n !== root && (n.localName === 'textarea' || n.localName === 'select')) return
+      if (n !== root && (CLOSED.has(tag) || tag === 'select')) return
       if (n !== root && isHidden(n) === true) return
-      if (n.localName === 'input' && (n.type === 'button' || n.type === 'submit' || n.type === 'reset'))
+      if (tag === 'input' && (n.type === 'button' || n.type === 'submit' || n.type === 'reset'))
         out += ' ' + (n.value || '')
-      if (n.localName === 'img') out += ' ' + (n.getAttribute('alt') || '').slice(0, budget)
-      if (n.localName === 'details' && !n.open) {
+      if (tag === 'img') out += ' ' + (attr(n, 'alt') || '').slice(0, budget)
+      if (tag === 'details' && !n.open) {
         const sm = firstChildNamed(n, 'summary')
         if (sm) visit(sm, depth + 1)
         return
       }
-      for (const k of childrenOf(n)) {
-        if (out.length > budget || nodes > 2000 || work < 0) break
+      eachChild(n, (k) => {
+        if (out.length > budget || nodes > 2000 || work < 0) return false
         visit(k, depth + 1)
-      }
+      })
     }
     visit(root, 0)
     return collapse(out)
   }
-  function byIdRefs(el, attr) {
-    const root = el.getRootNode()
+  function byIdRefs(el, name) {
     const out = []
+    const v = attr(el, name)?.slice(0, 4000)
+    if (!v) return out
+    const root = rootOf(el)
     const re = /\S+/g
-    const v = (el.getAttribute(attr) || '').slice(0, 4000)
     for (let m, i = 0; i < 20 && (m = re.exec(v)) && spend(); i++) {
       const x = root.getElementById ? root.getElementById(m[0]) : document.getElementById(m[0])
       if (x) out.push(x)
     }
     return out
   }
-  // A node's root (document or shadow root), looking at most 5,000 levels up.
-  function rootOf(el) {
-    let n = el
-    for (let i = 0; n.parentNode; i++) {
-      if (i > 5000) return ((cut = true), null)
-      n = n.parentNode
-    }
-    return n
-  }
-  // <label for=id> elements by root and id, found in one pass over the
-  // document (shadow roots included) per snapshot, at most 100,000 nodes.
-  // Firefox's own el.labels searches the whole document for each control.
+  // <label for=id> elements by root (the document or a shadow root) and id, found once per
+  // snapshot. Firefox's own el.labels searches the whole document for each control.
   let labelIndex = null
   let base = null // the document's base URL for this snapshot, or null if absurdly long
   let here = null // the tab's own address for this snapshot: { site, page }
-  function buildLabelIndex() {
-    labelIndex = new Map()
-    const cursors = document.documentElement ? [{ next: document.documentElement, root: document }] : []
-    let n = 0
-    while (cursors.length) {
-      const top = cursors[cursors.length - 1]
-      const c = top.next
-      if (!c) {
-        cursors.pop()
-        continue
+  function labelsFor(root, id) {
+    labelIndex ??= new Map()
+    let byId = labelIndex.get(root)
+    if (!byId) {
+      labelIndex.set(root, (byId = new Map()))
+      for (const label of root.querySelectorAll('label[for]')) {
+        const list = byId.get(attr(label, 'for'))
+        if (!list) byId.set(attr(label, 'for'), [label])
+        else if (list.length < 10) list.push(label)
       }
-      top.next = c.nextSibling
-      if (++n > 100_000) return void (cut = true)
-      if (c.nodeType !== 1) continue
-      if (c.localName === 'label') {
-        const id = c.getAttribute('for')
-        if (id && id.length <= 256) {
-          if (!labelIndex.has(top.root)) labelIndex.set(top.root, new Map())
-          const byId = labelIndex.get(top.root)
-          const list = byId.get(id) ?? []
-          if (list.length < 10) list.push(c)
-          byId.set(id, list)
-        }
-      }
-      if (c.firstChild) cursors.push({ next: c.firstChild, root: top.root })
-      const sr = shadowOf(c)
-      if (sr?.firstChild) cursors.push({ next: sr.firstChild, root: sr })
     }
+    return byId.get(id) ?? []
   }
-  // A control's labels: an enclosing <label> (200 levels up) and up to 10
-  // <label for> of its id.
+  // A control's labels: an enclosing <label> and up to 10 <label for> of its id.
   function labelsOf(el) {
-    const out = []
-    for (let a = el.parentElement, i = 0; a && i < 200; a = a.parentElement, i++) {
-      if (a.localName === 'label') {
-        if (!a.hasAttribute('for')) out.push(a)
-        break
-      }
-    }
-    const id = el.getAttribute('id')
-    if (id && id.length <= 256) {
-      if (!labelIndex) buildLabelIndex()
-      const root = rootOf(el)
-      for (const l of (root && labelIndex.get(root)?.get(id)) ?? []) if (!out.includes(l)) out.push(l)
-    }
+    const around = closest(el, 'label')
+    const out = around && !has(around, 'for') ? [around] : []
+    const id = attr(el, 'id')
+    if (id && id.length <= 256) for (const l of labelsFor(rootOf(el), id)) if (!out.includes(l)) out.push(l)
     return out
   }
   // Name order: aria-labelledby, aria-label, native labels, the native
   // alternative (alt, button value, legend, caption, summary), visible
   // content for roles named by it, title, placeholder.
-  function accName(el, role, seen = new Set()) {
-    if (seen.has(el)) return ''
-    seen.add(el)
-    const lb = byIdRefs(el, 'aria-labelledby')
-    if (lb.length) {
-      const s = collapse(
-        lb
-          .map((x) => (seen.has(x) ? '' : collapse(x.getAttribute('aria-label')) || textContentOf(x)))
-          .join(' '),
-      )
+  function accName(el, role, plain = false) {
+    if (!plain) {
+      const said = byIdRefs(el, 'aria-labelledby')
+        .map((x) => collapse(attr(x, 'aria-label')) || textContentOf(x))
+        .join(' ')
+      const s = collapse(said) || collapse(attr(el, 'aria-label'))
       if (s) return s
     }
-    const al = collapse(el.getAttribute('aria-label'))
-    if (al) return al
-    const tag = el.localName
+    const tag = tagOf(el)
     if (
       tag === 'input' ||
       tag === 'textarea' ||
@@ -438,10 +414,10 @@
     if (tag === 'input') {
       if (el.type === 'submit' || el.type === 'button' || el.type === 'reset')
         return collapse(el.value || (el.type === 'submit' ? 'Submit' : el.type === 'reset' ? 'Reset' : ''))
-      if (el.type === 'image') return collapse(el.getAttribute('alt') || 'Submit')
+      if (el.type === 'image') return collapse(attr(el, 'alt') || 'Submit')
     }
     if (tag === 'img' || tag === 'area') {
-      const a = collapse(el.getAttribute('alt'))
+      const a = collapse(attr(el, 'alt'))
       if (a) return a
     }
     if (tag === 'fieldset') {
@@ -457,16 +433,14 @@
       if (sm) return textContentOf(sm)
     }
     if (tag === 'iframe' || tag === 'frame') {
-      const t = collapse(el.getAttribute('title'))
+      const t = collapse(attr(el, 'title'))
       if (t) return t
     }
     if (NAME_FROM_CONTENT.has(role)) {
       const s = textContentOf(el)
       if (s) return s
     }
-    const title = collapse(el.getAttribute('title'))
-    if (title) return title
-    return collapse(el.getAttribute('placeholder'))
+    return plain ? '' : collapse(attr(el, 'title')) || collapse(attr(el, 'placeholder'))
   }
   // The focused element, through at most 50 nested shadow roots.
   function deepActive() {
@@ -477,48 +451,43 @@
     }
     return a
   }
-  function isDisabled(el) {
-    try {
-      if (el.matches(':disabled')) return true // includes fieldset and optgroup inheritance
-    } catch {
-      /* Fall back to ARIA. */
-    }
-    return el.getAttribute('aria-disabled') === 'true'
-  }
-  function statesOf(el, role, active) {
+  // By ARIA, or natively, a <fieldset> or <optgroup> around it included.
+  const isDisabled = (el, plain = false) =>
+    matches(el, ':disabled') || (!plain && attr(el, 'aria-disabled') === 'true')
+  function statesOf(el, role, active, plain) {
     const s = []
     if (el === active) s.push('focused')
-    const ac = el.getAttribute('aria-checked')
-    if (el.localName === 'input' && (el.type === 'checkbox' || el.type === 'radio')) {
+    const tag = tagOf(el)
+    const said = (name) => (plain ? null : attr(el, name))
+    const is = (name) => said(name) === 'true'
+    const ac = said('aria-checked')
+    if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) {
       if (el.indeterminate) s.push('checked=mixed')
       else if (el.checked) s.push('checked')
     } else if (ac === 'true') s.push('checked')
     else if (ac === 'mixed') s.push('checked=mixed')
-    const ap = el.getAttribute('aria-pressed')
+    const ap = said('aria-pressed')
     if (ap === 'true') s.push('pressed')
     else if (ap === 'mixed') s.push('pressed=mixed')
-    if (isDisabled(el)) s.push('disabled')
-    if (el.readOnly || el.getAttribute('aria-readonly') === 'true') s.push('readonly')
-    const ae = el.getAttribute('aria-expanded')
+    if (isDisabled(el, plain)) s.push('disabled')
+    const field = tag === 'input' || tag === 'textarea' || tag === 'select'
+    if ((field && el.readOnly) || is('aria-readonly')) s.push('readonly')
     if (
-      ae === 'true' ||
-      (el.localName === 'details' && el.open) ||
-      (el.localName === 'summary' && el.parentElement?.localName === 'details' && el.parentElement.open)
+      is('aria-expanded') ||
+      (tag === 'details' && el.open) ||
+      (tag === 'summary' && el.parentElement?.localName === 'details' && el.parentElement.open)
     )
       s.push('expanded')
-    if ((el.localName === 'option' && el.selected) || el.getAttribute('aria-selected') === 'true')
-      s.push('selected')
-    if (el.required || el.getAttribute('aria-required') === 'true') s.push('required')
+    if ((tag === 'option' && el.selected) || is('aria-selected')) s.push('selected')
+    if ((field && el.required) || is('aria-required')) s.push('required')
     if (role === 'heading')
-      s.push(
-        `level=${el.getAttribute('aria-level')?.slice(0, 32) || (/^h[1-6]$/.test(el.localName) ? el.localName[1] : 2)}`,
-      )
+      s.push(`level=${attr(el, 'aria-level')?.slice(0, 32) || (/^h[1-6]$/.test(tag) ? tag[1] : 2)}`)
     return s
   }
   // A control's value; a password's is never shown.
   const RANGE_ROLES = new Set(['slider', 'spinbutton', 'progressbar', 'meter', 'scrollbar'])
   function valueOf(el, role) {
-    const tag = el.localName
+    const tag = spaceOf(el) === HTML ? tagOf(el) : null
     if (tag === 'input') {
       if (el.type === 'password') return el.value ? '••••' : ''
       // The chosen files' names (at most 5).
@@ -535,7 +504,7 @@
     if (tag === 'progress') return el.position >= 0 ? `${Math.round(el.position * 100)}%` : ''
     if (tag === 'meter') return String(el.value)
     if (RANGE_ROLES.has(role))
-      return (el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow') || '').slice(0, 1000)
+      return (attr(el, 'aria-valuetext') || attr(el, 'aria-valuenow') || '').slice(0, 1000)
     if (tag === 'textarea') return el.value.slice(0, 1000)
     if (tag === 'select') {
       // Its options (and those in optgroups), walked with a budget: the
@@ -544,23 +513,24 @@
       let n = 0
       let more = false
       const take = (o) => {
-        if (!o.selected) return
+        if (!matches(o, ':checked')) return
         if (out.length === 5) return void (more = true)
-        out.push(clip(collapse(o.getAttribute('label') || textContentOf(o, 200)), 80))
+        out.push(clip(collapse(attr(o, 'label') || textContentOf(o, 200)), 80))
       }
-      scan: for (let c = el.firstChild; c; c = c.nextSibling) {
+      const named = (c) => (typeOf(c) === 1 ? tagOf(c) : null)
+      scan: for (let c = firstOf(el); c; c = nextOf(c)) {
         if (++n > 2000 || !spend()) {
           cut = true
           break
         }
-        if (c.localName === 'option') take(c)
-        else if (c.localName === 'optgroup') {
-          for (let o = c.firstChild; o; o = o.nextSibling) {
+        if (named(c) === 'option') take(c)
+        else if (named(c) === 'optgroup') {
+          for (let o = firstOf(c); o; o = nextOf(o)) {
             if (++n > 2000 || !spend()) {
               cut = true
               break scan
             }
-            if (o.localName === 'option') take(o)
+            if (named(o) === 'option') take(o)
           }
         }
         if (more) break
@@ -569,8 +539,7 @@
     }
     return ''
   }
-  const focusable = (el) =>
-    el.tabIndex >= 0 && !isDisabled(el) && (el.hasAttribute('tabindex') || el.isContentEditable)
+  const isEditable = (el) => spaceOf(el) === HTML && editing(el)
   // An address without its user name or password. The base is checked once per
   // snapshot; a huge one resolves nothing relative.
   function plainUrl(raw, from = base) {
@@ -588,13 +557,21 @@
       return { site: null, page: null }
     }
   }
+  function fullAddress(el, raw) {
+    // Firefox has an HTML link's already.
+    if (base !== null && tagOf(el) === 'a' && spaceOf(el) === HTML) {
+      const href = schemeOf(el) === ':' ? '' : addressOf(el) // ':' if it isn't an address
+      if (!href.includes('@')) return href
+    }
+    return plainUrl(raw).href
+  }
   // A link's address, from where it leaves the tab's own: #part on its page, /path on
   // its site (but not //path, which reads as another site's).
   function linkUrl(el) {
-    const raw = el.getAttribute('href') ?? ''
+    const raw = attr(el, 'href') ?? ''
     if (raw.length > 2048) return '(a very long address)'
     try {
-      const { href } = plainUrl(raw)
+      const href = fullAddress(el, raw)
       const [page] = href.split('#')
       const { site } = here
       const same = page === here.page && href !== page
@@ -615,8 +592,9 @@
   }
 
   // The outline of this document, or of the subtree under root. Returns
-  // { records, truncated, stats }; each record is a line: {id, d, role, name,
-  // value, states, url, limit, frame} or {d, text}. reg maps elements to the
+  // { records, truncated, stats }. records is a list as JSON, since Firefox takes much
+  // longer to hand over thousands of objects than one text. Each is a line: {id, d, role,
+  // name, value, states, url, limit, frame} or {d, text}. reg maps elements to the
   // receiver's private ids. Bounded by nodes, depth, CPU time and size;
   // whatever bound stopped it is in truncated. fewRefs: all of it but frames in
   // controls, but only what an interactive outline lists has an id, and its
@@ -640,7 +618,6 @@
   ) {
     const t0 = performance.now()
     work = maxWork
-    slotCache = new Map()
     cut = false
     labelIndex = null
     base = document.baseURI
@@ -652,21 +629,28 @@
     let visited = 0
     let bytes = 0
     let truncated = null
-    const start = root ?? document.documentElement
-    const seen = new Set()
+    const { documentElement: html, body } = document
     // interactive: the row (role row, or a table row) each control is in,
     // numbered per snapshot, so the background can put a row on one line.
     let rows = 0
-    const stack = [[start, root ? 0 : 1, '', false, 0, false]]
-    // Count the encoded records, including states, limit notices and multibyte text.
+    // The nodes still to come, the next one last, and where each is.
+    const stack = [root ?? html]
+    const places = [{ d: root ? 0 : 1, parentName: '', unseen: false, inRow: 0, inControl: false }]
+    // Count the encoded records, including states, limit notices and multibyte text:
+    // exactly, but only once they might be too much (a UTF-16 unit takes 3 bytes at most).
     const encoder = new TextEncoder()
+    let counted = 0
+    let atMost = 0
     const add = (rec) => {
-      bytes += encoder.encode(JSON.stringify(rec)).length + 1
-      if (bytes > maxBytes) {
-        truncated = `stopped at ${Math.round(maxBytes / (1 << 20))} MiB of outline`
-        return
-      }
-      records.push(rec)
+      const json = JSON.stringify(rec)
+      records.push(json)
+      atMost += 3 * json.length + 1
+      if (bytes + atMost <= maxBytes) return
+      while (counted < records.length) bytes += encoder.encode(records[counted++]).length + 1
+      atMost = 0
+      if (bytes <= maxBytes) return
+      truncated = `stopped at ${Math.round(maxBytes / (1 << 20))} MiB of outline`
+      records.pop()
     }
     if (!root) add({ role: 'RootWebArea', name: clip(collapse(document.title)), d: 0, id: null })
     while (stack.length && bytes <= maxBytes) {
@@ -679,54 +663,57 @@
         truncated = `stopped after ${cpuMs} ms`
         break
       }
-      const [n, d, parentName, visHidden, inRow, inControl] = stack.pop()
-      if (seen.has(n)) continue
-      seen.add(n)
+      const n = stack.pop()
+      const { d, parentName, unseen, inRow, inControl } = places.pop()
       if (d > maxDepth) {
         truncated ||= `deeper than ${maxDepth} levels not shown`
         continue
       }
-      if (n.nodeType === 3) {
-        if (visHidden || interactive) continue
-        const txt = collapse(n.data.slice(0, 1000))
+      const type = typeOf(n)
+      if (type === 3) {
+        if (unseen || interactive) continue
+        const txt = collapse(dataOf(n).slice(0, 1000))
         if (txt && txt !== parentName) add({ d, text: clip(txt, 200) })
         continue
       }
-      if (n.nodeType !== 1) continue
+      if (type !== 1) continue
       const el = n
-      if (SKIP_TAGS.has(el.tagName)) continue
-      const top = el === document.documentElement || el === document.body
-      const hid = isHidden(el)
-      if (hid === true) continue
-      const nowVisHidden =
-        hid === 'visibility' ? true : visHidden && getComputedStyle(el).visibility !== 'visible'
-      const role = top ? 'generic' : FRAMES.has(el.localName) ? 'Iframe' : roleOf(el)
+      const tag = tagOf(el)
+      if (isSkipped(el, tag)) continue
+      const top = el === html || el === body
+      const plain = !matches(el, TELLING)
+      const hidden = isHidden(el, plain)
+      if (hidden === true) continue // "visibility": what is in it may be visible again
+      const role = top ? 'generic' : FRAMES.has(tag) ? 'Iframe' : roleOf(el, plain)
       if (role === null) continue
       const isFrame = role === 'Iframe'
       if (isFrame && fewRefs && inControl) continue
-      // Of a page that can be edited as a whole, its body.
+      // An editor, not what is in it. Of a page that can be edited as a whole, the body.
       const editable =
-        el.isContentEditable &&
-        (el === document.body || (el !== document.documentElement && !el.parentElement?.isContentEditable))
+        el === body
+          ? isEditable(el)
+          : !plain && el !== html && isEditable(el) && !el.parentElement?.isContentEditable
       const generic = TRANSPARENT.has(role)
       const control = INTERACTIVE.has(role) || role === 'heading'
       // Can be acted on whatever its role, like a table row to click or a day in a calendar.
       const acts =
         editable ||
         (!top &&
-          (focusable(el) ||
-            el.hasAttribute('onclick') ||
-            el.matches(NATIVE) ||
-            (GRID_PARTS.has(role) && Number.isInteger(parseInt(el.getAttribute('tabindex'))))))
+          (NATIVE.has(tag) ||
+            (tag === 'a' && has(el, 'href')) ||
+            (!plain &&
+              (has(el, 'onclick') ||
+                (has(el, 'tabindex') && el.tabIndex >= 0 && !isDisabled(el)) ||
+                (GRID_PARTS.has(role) && Number.isInteger(parseInt(attr(el, 'tabindex'))))))))
       let childD = d
       let pname = parentName
       let closed = inControl
-      if (!nowVisHidden && (acts || (interactive ? control : !generic))) {
-        let name = accName(el, role)
+      if (!hidden && (acts || (interactive ? control : !generic))) {
+        let name = accName(el, role, plain)
         // Listed for what it does rather than for its role: its text says what
         // it is, unless that text is its value.
-        if (!name && acts && !control && (asInteractive || generic) && !el.matches('select, textarea'))
-          name = textContentOf(el, 80)
+        const field = tag === 'select' || tag === 'textarea'
+        if (!name && acts && !control && (asInteractive || generic) && !field) name = textContentOf(el, 80)
         const id = fewRefs && (inControl || !(acts || control)) ? undefined : reg.localIdOf(el)
         const rec = {
           id,
@@ -741,11 +728,11 @@
             'no ref: this snapshot shows more than 10,000 elements with refs (snapshot one part with ref=, or use interactive: true)'
         const v = valueOf(el, role)
         if (v !== '' && collapse(v) !== rec.name) rec.value = clip(collapse(v), 80)
-        if (urls && role === 'link' && el.hasAttribute('href')) rec.url = linkUrl(el)
-        const st = statesOf(el, role, active)
+        if (urls && role === 'link' && has(el, 'href')) rec.url = linkUrl(el)
+        const st = statesOf(el, role, active, plain)
         if (st.length) rec.states = st
         if (editable) rec.states = [...(rec.states ?? []), 'editable']
-        if (isFrame) ((rec.frame = frameIdOf(el)), (rec.tag = el.localName))
+        if (isFrame) ((rec.frame = frameIdOf(el)), (rec.tag = tag))
         add(rec)
         childD = d + 1
         pname = rec.name
@@ -753,7 +740,7 @@
         // (A custom listbox, combobox or tree item holds the options or
         // items to act on next, so those are walked into; a native select's
         // options aren't, as its value says what is chosen.)
-        if (INTERACTIVE.has(role) && !(HOLDS_CHOICES.has(role) && el.localName !== 'select')) {
+        if (INTERACTIVE.has(role) && !(HOLDS_CHOICES.has(role) && tag !== 'select')) {
           if (interactive) continue
           closed = true
         }
@@ -762,32 +749,43 @@
       // Children, never more than the node budget has room for (a page can
       // give one element any number of children).
       const kids = []
-      if (el.localName === 'details' && !el.open) {
+      if (tag === 'details' && !el.open) {
         // A closed <details> shows only its first <summary>.
         const sm = firstChildNamed(el, 'summary')
         if (sm) kids.push(sm)
-      } else if (el.localName !== 'textarea') {
+      } else if (!CLOSED.has(tag)) {
         const room = Math.max(0, maxNodes - visited - stack.length)
-        for (const k of childrenOf(el)) {
-          if (!spend()) break
+        eachChild(el, (k) => {
+          if (!spend()) return false
           if (kids.length >= room) {
             truncated ||= `stopped at ${maxNodes} nodes`
-            break
+            return false
           }
-          if (el.localName !== 'select' || k.nodeType === 1) kids.push(k)
-        }
+          if (tag !== 'select' || typeOf(k) === 1) kids.push(k)
+        })
       }
-      const row = asInteractive && role === 'row' ? ++rows : inRow
-      for (let i = kids.length - 1; i >= 0; i--)
-        stack.push([kids[i], childD, pname, nowVisHidden, row, closed])
+      const place = {
+        d: childD,
+        parentName: pname,
+        unseen: hidden,
+        inRow: asInteractive && role === 'row' ? ++rows : inRow,
+        inControl: closed,
+      }
+      for (let i = kids.length - 1; i >= 0; i--) {
+        stack.push(kids[i])
+        places.push(place)
+      }
     }
     if (work < 0) truncated ||= 'names and values stopped at their work budget'
     else if (cut) truncated ||= "some names or closed sections weren't searched to the end"
     work = Infinity
     cut = false
     labelIndex = null
-    slotCache = null
-    return { records, truncated, stats: { visited, ms: Math.round(performance.now() - t0) } }
+    return {
+      records: `[${records.join()}]`,
+      truncated,
+      stats: { visited, ms: Math.round(performance.now() - t0) },
+    }
   }
 
   // What a screenshot needs to know about the visible area and the whole
@@ -917,9 +915,11 @@
       rectOf,
       budgeted,
       spend,
-      skipTag: (tag) => SKIP_TAGS.has(tag),
+      isSkipped,
+      isIn,
       parentOf,
       shadowOf,
+      shadowRootsIn,
       isHidden,
       isDisabled,
       deepActive,

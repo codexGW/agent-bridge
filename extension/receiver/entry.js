@@ -38,9 +38,10 @@
     if (el && ids.get(el) === id) ids.delete(el)
   }
   function makeRoom() {
+    const here = document
     for (const [id, e] of els) {
       const el = e.ref.deref()
-      if (!el || !el.isConnected || el.ownerDocument !== document) release(id, e)
+      if (!el || !dom.isIn(el, here)) release(id, e)
     }
     for (const [id, e] of els) {
       if (els.size <= RELEASE_TO || e.used >= reading) break
@@ -74,7 +75,7 @@
     // The element behind a local id, if it's still in this document.
     elementOf(id) {
       const el = els.get(id)?.ref.deref() ?? null
-      return el && el.isConnected && el.ownerDocument === document ? el : null
+      return el && dom.isIn(el) ? el : null
     },
   }
   const withElement = (id, fn) => {

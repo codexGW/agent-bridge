@@ -55,16 +55,16 @@ including one cancelled before its turn and one cancelled between two steps.
 It turns the bridge off, restarts Zen and checks recovery after a socket conflict.
 
 The reading suite serves loopback fixtures under distinct hostnames. Only the
-temporary profile maps `busy.test` to loopback and grants local file access
-for the permission test. Check outlines against marked elements, including
-closed shadows, slots, strict CSP and nested frames. Interactive snapshots
-must list exactly the marked elements, whatever their role, and the bodies of
-the two editable frames. A row, a calendar day and a list item must take a
-click by ref, and those bodies must take text. Verify diff resets, stale refs,
-cache restoration, discarded tabs, timeout wording and restart numbering. The
-suite decodes PNG pixels and checks JPEG dimensions, clipping, scaled frames,
-zoom and privileged page restrictions. Local unit tests do not establish these
-Zen results.
+temporary profile maps `busy.test` to loopback and grants local file access for
+the permission test. Check outlines against marked elements, including closed
+shadows, slots, strict CSP, nested frames and fields in `<math>` or `<svg>`.
+Interactive snapshots must list exactly the marked elements, whatever their
+role, and the bodies of the two editable frames. A row, a calendar day and a
+list item must take a click by ref, and those bodies must take text. Verify
+diff resets, stale refs, cache restoration, discarded tabs, timeout wording and
+restart numbering. The suite decodes PNG pixels and checks JPEG dimensions,
+clipping, scaled frames, zoom and privileged page restrictions. Local unit
+tests do not establish these Zen results.
 
 The action suites compare reported results with page event logs, field values
 and multipart receipts. They grant user scripts only in the disposable profile

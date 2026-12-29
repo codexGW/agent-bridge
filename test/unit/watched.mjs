@@ -3,6 +3,48 @@ import { createContext, runInContext } from 'node:vm'
 
 const watcher = readFileSync(new URL('../../extension/receiver/watch.js', import.meta.url), 'utf8')
 
+// An answer as the page's scripts give it: the records of an outline as text.
+export const answered = (value) =>
+  Array.isArray(value?.records) ? { ...value, records: JSON.stringify(value.records) } : value
+
+// The browser's classes with the getters and methods that the page's scripts take from
+// them: here each reads, or calls, what a test's node itself has by that name.
+const reads = (...names) => Object.fromEntries(names.map((name) => [name, { get: read(name) }]))
+const read = (name) =>
+  function () {
+    return this[name]
+  }
+const calls = (more) =>
+  Object.fromEntries(
+    Object.entries(more).map(([name, otherwise]) => [name, { value: call(name, otherwise) }]),
+  )
+const call = (name, otherwise) =>
+  function (...args) {
+    return this[name]?.(...args) ?? otherwise
+  }
+const like = (descriptors) => ({ prototype: Object.defineProperties({}, descriptors) })
+export const classes = {
+  Node: like({
+    ...reads('nodeType', 'firstChild', 'nextSibling', 'parentElement', 'isConnected', 'ownerDocument'),
+    ...calls({ getRootNode: null }),
+  }),
+  CharacterData: like(reads('data')),
+  Element: like({
+    ...reads('localName', 'namespaceURI', 'openOrClosedShadowRoot'),
+    ...calls({
+      getAttribute: null,
+      hasAttribute: false,
+      matches: false,
+      closest: null,
+      checkVisibility: true,
+    }),
+  }),
+  HTMLElement: like(reads('isContentEditable')),
+  HTMLAnchorElement: like(reads('href', 'protocol')),
+  HTMLSlotElement: like(calls({ assignedNodes: [] })),
+  TreeWalker: like(calls({ nextNode: null })),
+}
+
 // A page with the real script that watches it, on the test's clock. Its DOM changes when
 // told to. Its timers and frames are numbered one by one, as in a browser; a timer comes
 // after delay(ms), and the frames when it is drawn. alive: whether it is still there.
@@ -10,7 +52,7 @@ export function watchedPage({
   delay = (ms) => ms,
   alive = () => true,
   documentElement = null,
-  shadowOf = () => null,
+  shadowRootsIn = () => ({ roots: new Set(), complete: true }),
 } = {}) {
   const timers = new Map()
   const frames = new Map()
@@ -46,7 +88,7 @@ export function watchedPage({
   })
   runInContext(watcher, world)
   const el = { addEventListener() {}, removeEventListener() {} }
-  const ops = world.__agentBridgeWatch({ withElement: (_id, fn) => fn(el), outline: { shadowOf } })
+  const ops = world.__agentBridgeWatch({ withElement: (_id, fn) => fn(el), outline: { shadowRootsIn } })
   return {
     timer: world.setTimeout,
     frame: world.requestAnimationFrame,

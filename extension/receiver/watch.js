@@ -113,7 +113,7 @@
   // How the page is getting on: what its DOM did (read-only), shadow trees included,
   // open and closed, and what it asked for. One observer watches the document and every
   // shadow root a bounded walk finds, until nobody has asked for 5 seconds.
-  function createPulse(clock, shadowOf) {
+  function createPulse(clock, shadowRootsIn) {
     const MAX_CHANGES = 10_000 // past that the page counts as busy
     let watching = null // { mo, roots, complete, changes, last }
     let quit // the timer that ends it
@@ -128,29 +128,13 @@
         watching.last = clock.now()
       if (watching.changes > MAX_CHANGES) watching.mo.disconnect()
     }
-    // The shadow roots; complete: false if the walk was cut short.
-    function shadowRoots() {
-      const roots = new Set()
-      const cursors = document.documentElement ? [document.documentElement] : []
-      for (let n = 0; cursors.length;) {
-        const c = cursors.pop()
-        if (++n > 200_000 || roots.size > 2_000) return { roots, complete: false }
-        if (c.nextSibling) cursors.push(c.nextSibling)
-        if (c.nodeType !== 1) continue
-        if (c.firstChild) cursors.push(c.firstChild)
-        const root = shadowOf(c)
-        if (!root) continue
-        roots.add(root)
-        if (root.firstChild) cursors.push(root.firstChild)
-      }
-      return { roots, complete: true }
-    }
     // With a new observer, as the last one would go on watching roots that left the page.
     function start() {
       stop()
-      watching = { mo: new MutationObserver(noted), ...shadowRoots(), changes: 0, last: clock.now() }
+      const mo = new MutationObserver(noted)
+      watching = { mo, ...shadowRootsIn(document), changes: 0, last: clock.now() }
       for (const root of [document, ...watching.roots])
-        watching.mo.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
+        mo.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
     }
     function stop() {
       watching?.mo.disconnect()
@@ -159,7 +143,7 @@
     // A shadow root attached since the start (to an element already there) is no
     // mutation of the trees watched. null if that can't be told.
     function newRoot() {
-      const now = shadowRoots()
+      const now = shadowRootsIn(document)
       if ([...now.roots].some((root) => !watching.roots.has(root))) return true
       return watching.complete && now.complete ? false : null
     }
@@ -205,7 +189,7 @@
       }
     }
   }
-  function createOperations({ withElement, outline: { shadowOf } }) {
+  function createOperations({ withElement, outline: { shadowRootsIn } }) {
     const clock = createClock(globalThis)
     const recorder = createRecorder(globalThis, clock)
     return {
@@ -215,7 +199,7 @@
       // Until the page's second frame from now.
       drawn: () =>
         new Promise((done) => clock.requestAnimationFrame(() => clock.requestAnimationFrame(done))),
-      pulse: createPulse(clock, shadowOf),
+      pulse: createPulse(clock, shadowRootsIn),
     }
   }
   Object.assign(createOperations, { createRecorder, createClock, createPulse })

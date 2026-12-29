@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
-import { watchedPage } from './watched.mjs'
+import { answered, watchedPage } from './watched.mjs'
 
 // The clock moves only in settled(), so waits cost no time and always run alike.
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
@@ -201,7 +201,8 @@ const browser = (globalThis.browser = {
       const name = args?.name ?? op
       if (mute && ['pulse', 'snapshot'].includes(name)) return { error: 'no access' }
       const pulse = name === 'pulse' && web.pulse(args) // before any step that is sent next
-      return { value: (await answer(name, null, { ...args, documentId })) || pulse || (page[name] ?? {}) }
+      const value = (await answer(name, null, { ...args, documentId })) || pulse || (page[name] ?? {})
+      return { value: answered(value) }
     },
   }),
   webNavigation: api({

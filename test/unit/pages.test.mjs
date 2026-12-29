@@ -5,7 +5,7 @@ import { createContext, runInContext } from 'node:vm'
 import { createDialogs, dialogs } from '../../extension/dialogs.js'
 import { capLines, createPages, diffLines } from '../../extension/pages.js'
 import { createRefs, RefError } from '../../extension/refs.js'
-import { watchedPage } from './watched.mjs'
+import { answered, classes, watchedPage } from './watched.mjs'
 
 function storage(initial = {}) {
   return {
@@ -186,6 +186,7 @@ function isolated(more) {
     },
   }
   const world = createContext({
+    ...classes,
     browser: { runtime },
     crypto,
     document: { documentElement: { scrollWidth: 800 } },
@@ -414,27 +415,41 @@ test("a timer that Firefox asks for as it makes a click of a real button's relea
 
 test('a shadow root attached since the start is told of, or that there may be one', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
-  const node = (more) => ({ nodeType: 1, nextSibling: null, firstChild: null, ...more })
-  const inner = node()
-  const host = node({ root: { firstChild: inner } })
-  const page = watchedPage({ documentElement: node({ firstChild: host }), shadowOf: (el) => el.root })
-  const newRoot = () => page.pulse({ end: true }).newRoot
-  assert.equal('newRoot' in page.pulse({ fresh: true }), false)
+  // Elements by tree, some with a shadow root: a tree of its own, open or closed.
+  const page = { elements: [] }
+  const world = createContext({
+    ...classes,
+    NodeFilter: { SHOW_ELEMENT: 1 },
+    document: {
+      createTreeWalker({ elements }, what) {
+        assert.equal(what, 1)
+        let n = 0
+        return { nextNode: () => elements[n++] ?? null }
+      },
+    },
+  })
+  runInContext(readFileSync(new URL('../../extension/receiver/outline.js', import.meta.url), 'utf8'), world)
+  const { shadowRootsIn } = world.__agentBridgeOutline
+  const watched = watchedPage({ shadowRootsIn: () => shadowRootsIn(page) })
+  const newRoot = () => watched.pulse({ end: true }).newRoot
+  const [outer, inner] = [{ elements: [] }, { elements: [] }]
+  const last = {}
+  page.elements.push({}, { openOrClosedShadowRoot: outer }, {})
+  outer.elements.push(last)
+  assert.equal('newRoot' in watched.pulse({ fresh: true }), false)
   assert.equal(newRoot(), false)
-  inner.root = { firstChild: null }
+  last.openOrClosedShadowRoot = inner
   assert.equal(newRoot(), true)
-  page.pulse({ fresh: true })
+  watched.pulse({ fresh: true })
   assert.equal(newRoot(), false)
   // Each is watched while it is there.
-  assert.deepEqual(page.watched().slice(1), [host.root, inner.root])
-  host.root.firstChild = null
-  page.pulse({ fresh: true })
-  assert.deepEqual(page.watched().slice(1), [host.root])
-  host.root.firstChild = inner
+  assert.deepEqual(watched.watched().slice(1), [outer, inner])
+  outer.elements.pop()
+  watched.pulse({ fresh: true })
+  assert.deepEqual(watched.watched().slice(1), [outer])
   // More than are looked for.
-  for (let i = 0; i < 2000; i++)
-    inner.root.firstChild = node({ root: {}, nextSibling: inner.root.firstChild })
-  page.pulse({ fresh: true })
+  outer.elements.push(...Array.from({ length: 2001 }, () => ({ openOrClosedShadowRoot: { elements: [] } })))
+  watched.pulse({ fresh: true })
   assert.equal(newRoot(), null)
 })
 
@@ -467,7 +482,8 @@ test('frame reads target exact documents, honor ref ownership, and discard incom
         assert.equal(args.maxNodes, target.frameId ? 99999 : 100000)
         assert.deepEqual(target, target.frameId ? { frameId: 2, documentId: 'child' } : top)
         const record = target.frameId ? { role: 'button', name: 'Click' } : { role: 'Iframe', frame: 2 }
-        return { value: { records: [{ ...record, id: 1, d: 1 }], stats: { visited: 1, ms: 1 }, truncated } }
+        const records = [{ ...record, id: 1, d: 1 }]
+        return { value: answered({ records, stats: { visited: 1, ms: 1 }, truncated }) }
       },
     },
   })
@@ -534,12 +550,13 @@ function shownPage() {
       async sendMessage(id, { args }, { frameId }) {
         page.asked++
         const other = page.answer?.(args, frameId)
-        if (other) return other
-        if (frameId) return { value: { records: [{ role: 'button', name: 'Inside', id: 1, d: 1 }] } }
+        if (other) return { ...other, value: answered(other.value) }
+        if (frameId)
+          return { value: answered({ records: [{ role: 'button', name: 'Inside', id: 1, d: 1 }] }) }
         const button = { role: 'button', name: 'Save', id: 1, d: 0, states: page.states }
         const around = page.around.map((x) => (args.fewRefs ? { ...x, id: x.few } : x))
         const shown = args.interactive ? page.around.filter((x) => x.few) : around
-        return { value: { records: [button, ...shown], truncated: page.truncated } }
+        return { value: answered({ records: [button, ...shown], truncated: page.truncated }) }
       },
     },
   })
@@ -866,6 +883,7 @@ test('a new page is shown once there is something on it', async () => {
 test('outline enforces node, time, UTF-8 and work budgets and reports the actual limit', () => {
   const root = { nodeType: 1, localName: 'html', tagName: 'HTML' }
   const world = createContext({
+    ...classes,
     document: { documentElement: root, title: 'Page' },
     TextEncoder,
     performance: { now: () => ++clock },
@@ -876,7 +894,10 @@ test('outline enforces node, time, UTF-8 and work budgets and reports the actual
     root.firstChild = { nodeType: 3, data: '🌄'.repeat(60), nextSibling: root.firstChild }
   }
   runInContext(readFileSync(new URL('../../extension/receiver/outline.js', import.meta.url), 'utf8'), world)
-  const walk = (opts) => world.__agentBridgeOutline.snapshot({}, opts)
+  const walk = (opts) => {
+    const { records, ...rest } = world.__agentBridgeOutline.snapshot({}, opts)
+    return { ...rest, records: JSON.parse(records) }
+  }
   assert.equal(walk({}).records.length, 301)
   assert.match(walk({ maxNodes: 3 }).truncated, /3 nodes/)
   assert.match(walk({ cpuMs: 0 }).truncated, /0 ms/)
@@ -891,6 +912,7 @@ test('outline enforces node, time, UTF-8 and work budgets and reports the actual
 test("links are shown from where they leave the tab's own address, or without theirs", () => {
   const root = { nodeType: 1, localName: 'html', tagName: 'HTML' }
   const world = createContext({
+    ...classes,
     URL,
     TextEncoder,
     document: { documentElement: root, title: 'Page', baseURI: 'https://a.example/docs/page?x=1' },
@@ -898,22 +920,30 @@ test("links are shown from where they leave the tab's own address, or without th
     getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
   })
   runInContext(readFileSync(new URL('../../extension/receiver/outline.js', import.meta.url), 'utf8'), world)
+  // Firefox has the full address of HTML's links, but not of an SVG's.
+  let html
   const shown = (href, options) => {
     const attributes = { href, 'aria-label': 'Link' }
+    const full = URL.canParse(href, world.document.baseURI) ? new URL(href, world.document.baseURI) : null
     root.firstChild = {
       ...{ nodeType: 1, localName: 'a', tagName: 'A', parentElement: root, tabIndex: 0 },
+      ...(html && {
+        ...{ namespaceURI: 'http://www.w3.org/1999/xhtml', isContentEditable: false },
+        ...{ href: full?.href ?? href, protocol: full?.protocol ?? ':' },
+      }),
       hasAttribute: (name) => name in attributes,
       getAttribute: (name) => attributes[name] ?? null,
-      matches: () => true,
+      matches: (selector) => selector.includes('[aria-label]'),
       getRootNode: () => world.document,
     }
     const { records } = world.__agentBridgeOutline.snapshot({ localIdOf: () => 1 }, options)
-    assert.equal(records[1].role, 'link')
-    return records[1].url
+    const [, link] = JSON.parse(records)
+    assert.equal(link.role, 'link')
+    return link.url
   }
   const tabUrl = 'https://me@a.example/docs/page?x=1#top'
   const long = 'x'.repeat(200)
-  for (const [href, expected] of [
+  const expected = [
     ['#part', '#part'],
     ['#', '#'],
     ['page?x=1#part', '#part'],
@@ -929,8 +959,10 @@ test("links are shown from where they leave the tab's own address, or without th
     ['blob:https://a.example/1', 'blob:https://a.example/1'],
     ['mailto:me@a.example', 'mailto:me@a.example'],
     [`/${long}`, `/${long.slice(0, 148)}…`],
-  ])
-    assert.equal(shown(href, { tabUrl }), expected, href)
+    ['http://[a.example/', ''], // no address
+  ]
+  for (html of [false, true])
+    for (const [href, url] of expected) assert.equal(shown(href, { tabUrl }), url, `${href} ${html}`)
   // From a frame of another site, or a file, or with no address known.
   assert.equal(shown('/docs', { tabUrl: 'https://b.example/' }), 'https://a.example/docs')
   assert.equal(shown('file:///b.html', { tabUrl: 'file:///a.html' }), 'file:///b.html')
@@ -962,6 +994,7 @@ test('registry caps live ids, preserves recently read elements and reports relea
       snapshot(reg) {
         return { ids: nodes.map((el) => reg.localIdOf(el)) }
       },
+      isIn: (el) => el.isConnected && el.ownerDocument === document,
     },
   })
   runInContext(readFileSync(new URL('../../extension/receiver/entry.js', import.meta.url), 'utf8'), world)

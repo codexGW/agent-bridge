@@ -180,10 +180,11 @@ retained. Eviction, ordinary page exit and tab closure forget bindings.
 
 ## Outlines and images
 
-Snapshots place child documents beneath their frame elements. The walk
-allows up to 30 documents, 100,000 nodes and three seconds of walker time.
-Each document also has limits of one second, 16 MiB of outline data and
-one million work units. Inaccessible frames and gaps are reported.
+Snapshots place child documents beneath their frame elements. The walk allows
+up to 30 documents, 100,000 nodes and three seconds of walker time. Each
+document also has limits of one second, 16 MiB of outline data and one million
+work units. Inaccessible frames and gaps are reported. What a `<video>` or
+`<audio>` holds for browsers that can't play it is left out.
 
 With `interactive: true` the walk lists headings and what can be acted on.
 That covers interactive roles and, whatever their role, `a[href]`, `button`,

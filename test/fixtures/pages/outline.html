@@ -39,6 +39,7 @@
     <label><input type="checkbox" checked data-x="checkbox|Gift wrap"> Gift wrap</label>
     <button type="button" aria-expanded="true" data-x="button|Options">Options</button>
     <span id="searchIcon" aria-label="Search the site">⌕</span><input aria-labelledby="searchIcon" data-x="textbox|Search the site">
+    <button type="button" id="del" aria-label="Delete" aria-labelledby="del doc" data-x="button|Delete Plan.pdf">×</button><b id="doc">Plan.pdf</b>
     <input type="file" aria-label="Attachment" id="attachment" data-x="button|Attachment">
     <input type="password" aria-label="Secret field" value="NEVER-PRINT-THIS" data-x="textbox|Secret field">
   </form>
@@ -66,17 +67,34 @@
   <div role="heading" data-x="heading|Div heading">Div heading</div>
   <div role="tablist" data-x="tablist|"><div role="tab" aria-selected="true" data-x="tab|First">First</div><div role="tab" data-x="tab|Second">Second</div></div>
   <div tabindex="0" onclick="" data-x="generic|Focusable div">Focusable div</div>
-  <div contenteditable="true" aria-label="Notes editor" data-x="generic|Notes editor"></div>
+  <div contenteditable="true" aria-label="Notes editor" data-x="generic|Notes editor"><p aria-label="First note" data-x="paragraph|First note">First <b>note</b></p><svg width="9" height="9"><path d="M0 0h9"/></svg></div>
+  <!-- The parser makes these no HTML elements: they have no value and no assigned nodes. -->
+  <math><input aria-label="Formula part" data-x="textbox|Formula part"></math>
+  <svg width="9" height="9"><meter aria-label="Drawing part" data-x="meter|Drawing part"></meter><slot></slot><title data-x="text|Drawing title">Drawing title</title></svg>
+  <!-- One attribute each that says something. -->
+  <button aria-pressed="true" data-x="button|Bold">Bold</button>
+  <button aria-disabled="true" data-x="button|Later">Later</button>
+  <label>Member number <input aria-readonly="true" data-x="textbox|Member number"></label>
+  <label>Family name <input aria-required="true" data-x="textbox|Family name"></label>
+  <ul><li aria-checked="true">Chosen item</li></ul>
+  <table><tr aria-selected="true"><td>Chosen row</td></tr></table>
+  <p title="Said by a title" data-x="paragraph|Said by a title">Titled</p>
+  <div role="heading" aria-level="3" data-x="heading|Third level">Third level</div>
+  <select aria-label="Size" data-x="combobox|Size"><option>Any</option><optgroup label="Adults"><option>Small</option><option selected label="Large (L)">Large</option></optgroup></select>
   <p class="off" data-x="paragraph|">Offscreen text is still shown</p>
+  <article><header>Header of an article</header></article>
   <dialog open aria-label="Cookie notice" data-x="dialog|Cookie notice"><button data-x="button|Accept cookies">Accept cookies</button></dialog>
   <div id="host"></div>
   <div id="slotHost"><span slot="label" data-x="text|Slotted label">Slotted label</span></div>
   <!-- hidden: none of these may appear -->
   <div hidden><button>HIDDEN-ATTR</button></div>
+  <div hidden="until-found"><button>HIDDEN-UNTIL-FOUND</button></div>
   <div style="display:none"><button>HIDDEN-DISPLAY</button></div>
-  <div style="visibility:hidden"><button>HIDDEN-VIS</button></div>
+  <div style="visibility:hidden">HIDDEN-VIS-TEXT<button>HIDDEN-VIS</button><button style="visibility:visible" data-x="button|Visible again">Visible again</button></div>
+  <button data-x="button|Shown name">Shown name <span style="display:none">HIDDEN-NAME</span><video>HIDDEN-VIDEO-NAME</video></button>
   <div aria-hidden="true"><button>HIDDEN-ARIA</button></div>
   <div inert><button>HIDDEN-INERT</button></div>
+  <video controls>HIDDEN-VIDEO-TEXT <a href="/video">HIDDEN-VIDEO-LINK</a></video>
   <input type="hidden" value="HIDDEN-INPUT">
   <script>document.write("")</script>
   <noscript>HIDDEN-NOSCRIPT</noscript>
@@ -85,7 +103,7 @@
 <footer data-x="contentinfo|">Footer</footer>
 <script>
   const sr = document.getElementById("host").attachShadow({ mode: "open" });
-  sr.innerHTML = '<button data-x="button|Shadow button">Shadow button</button><label>Shadow field <input data-x="textbox|Shadow field"></label>';
+  sr.innerHTML = '<button data-x="button|Shadow button">Shadow button</button><label>Shadow field <input data-x="textbox|Shadow field"></label><label for="street">Shadow street</label><input id="street" data-x="textbox|Shadow street">';
   const closed = document.createElement("div"); document.body.appendChild(closed);
   closed.attachShadow({ mode: "closed" }).innerHTML = "<button>Closed shadow button</button>";
   // A file chosen in the file input, as picking one would.

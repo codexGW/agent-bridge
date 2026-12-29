@@ -165,12 +165,20 @@ afresh even during the one-minute backoff after an unavailable result.
   the diff baseline and the history of requests stay as they were. An extension
   that doesn't know `cancel` ignores the message, so the protocol number is
   unchanged.
+- **Pages are read with the browser's own getters.** In the isolated world each
+  property of a page's node is looked up through Firefox's wrapper around it,
+  which takes about ten times as long as the getter alone. So `outline.js`
+  takes the getters and methods from their prototypes once and calls them on
+  every node. One selector tells which elements have any of the attributes that
+  names and states come from. The lines go back as one JSON text, since Firefox
+  takes about 100 ms to hand over 14,000 objects and 2 ms for the text. A
+  snapshot of 20,000 elements takes about 0.14 seconds instead of 0.6.
 - **An action's diff covers the whole page.** Its baseline is the last
   snapshot of the page, whatever that showed. An interactive outline leaves
   out text, which is often all that an action changes. So layer 3 reads all of
   the page for one too and makes the outline from that answer, or asks for the
   outline alone if that read is cut short. Reading it all takes about one and
-  a half times as long, some 170 instead of 115 ms on a long Wikipedia
+  a half times as long, some 60 instead of 40 ms on a long Wikipedia
   article. Without a baseline the action would have to return the whole page,
   up to about 30,000 characters.
 - **Only what an outline lists gets an id.** A page keeps 10,000 of them and

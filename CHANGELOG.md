@@ -10,6 +10,9 @@
   covers all of that time. A new page is shown once it is there and its first
   requests are answered. Its timers aren't waited for, as almost every page has
   some.
+- Read pages three to five times as fast. A snapshot of 5,000 elements takes
+  about 0.04 seconds instead of 0.15, one of 20,000 about 0.14 instead of 0.6.
+  An action that returns the page gains as much.
 - Send a real click or key in about 0.2 seconds instead of 0.65.
 - Aim a real click anew if the browser moves the page meanwhile. Zen puts its
   developer toolbar over a local site as its tab is first shown, so about one
@@ -32,6 +35,12 @@
   `snapshot` to leave them out.
 - Keep two real clicks on one spot far enough apart that the browser doesn't
   count them as a double click.
+- Read pages with a form field inside `<math>` or `<svg>`. One of those made
+  the whole snapshot fail.
+- Name an element by its own label too if its `aria-labelledby` lists the
+  element itself, as in "Delete Plan.pdf".
+- Leave out of snapshots what a `<video>` or `<audio>` holds for browsers that
+  can't play it.
 
 ## 1.1.0
 
