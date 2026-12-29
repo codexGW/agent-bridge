@@ -22,6 +22,23 @@ const open = new Map() // requestId -> its row while it is in flight
 export const MAX_CLOSED = 1000
 const closed = new Set()
 
+// The requests of the last minute whose answer a page may show (data, a script, a
+// style sheet or a frame), for a call that waits for it. Kept apart from the rows,
+// which have a bound and can be cleared. requestId -> { tabId, start, at (when the
+// answer came, or is taken to have) }
+const answers = new Map()
+const SHOWN = ['xmlhttprequest', 'script', 'stylesheet', 'sub_frame']
+function expect({ requestId, tabId, type, timeStamp: start }) {
+  if (!SHOWN.includes(type)) return
+  // The oldest come first, and a call is over within a minute.
+  for (const [id, a] of answers) {
+    if (a.start > start - 60_000) break
+    answers.delete(id)
+  }
+  answers.delete(requestId) // a redirect's next hop comes last
+  answers.set(requestId, { tabId, start, at: Infinity })
+}
+
 // Adds n bytes to a row, then drops the tab's oldest rows past the bound.
 function grow(row, n) {
   const t = tabs.get(row.tabId)
@@ -39,6 +56,7 @@ function grow(row, n) {
 // A redirect's next hop comes as a new start with the same requestId: a row of its own.
 function onStart(d) {
   if (closed.has(d.tabId)) return
+  expect(d)
   if (!tabs.has(d.tabId)) tabs.set(d.tabId, { rows: [], bytes: 0, dropped: 0 })
   const row = {
     requestId: d.requestId,
@@ -85,10 +103,15 @@ function answered(row, d) {
   row.length = header('content-length')
 }
 function onResponse(d) {
+  // It may never end, as a stream's.
+  const answer = answers.get(d.requestId)
+  if (answer) answer.at = answer.start + 3000
   const row = open.get(d.requestId)
   if (row) answered(row, d)
 }
 function end(d, more) {
+  const answer = answers.get(d.requestId)
+  if (answer) answer.at = d.timeStamp
   const row = open.get(d.requestId)
   if (!row) return
   open.delete(d.requestId)
@@ -99,6 +122,14 @@ function end(d, more) {
 const onRedirect = (d) => end(d, { redirect: d.redirectUrl })
 const onDone = (d) => end(d, {})
 const onFailed = (d) => end(d, { error: d.error || 'failed' })
+
+// When a tab got the last answer its page may show, of those asked for since then:
+// Infinity while one is awaited, -Infinity if there are none.
+export function lastAnswer(tabId, since) {
+  let last = -Infinity
+  for (const a of answers.values()) if (a.tabId === tabId && a.start >= since) last = Math.max(last, a.at)
+  return last
+}
 
 function forget(tabId) {
   tabs.delete(tabId)
@@ -157,6 +188,7 @@ export function stopCapture() {
   closed.clear()
   tabs.clear()
   open.clear()
+  answers.clear()
   browser.storage.session.set({ capturing: 0 }).catch(() => {})
 }
 

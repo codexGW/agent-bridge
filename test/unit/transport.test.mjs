@@ -126,7 +126,7 @@ for (const msg of [
     const fatal = await host.read()
     assert.equal(fatal.type, 'fatal')
     assert.equal(fatal.code, ERRORS.VERSION_MISMATCH)
-    for (const term of [msg.version, '1.0.0', msg.protocol ?? 'legacy', 'Reinstall', 'restart']) {
+    for (const term of [msg.version, '1.1.0', msg.protocol ?? 'legacy', 'Reinstall', 'restart']) {
       assert.ok(fatal.message.includes(term))
     }
     assert.equal((await client.read()).error.code, ERRORS.VERSION_MISMATCH)
@@ -191,7 +191,7 @@ integration(
     for (const protocolVersion of ['2025-06-18', '2025-03-26', '2024-11-05', 'future']) {
       const init = await rpc('initialize', { protocolVersion })
       assert.equal(init.protocolVersion, protocolVersion === 'future' ? '2025-06-18' : protocolVersion)
-      assert.equal(init.serverInfo.version, '1.0.0')
+      assert.equal(init.serverInfo.version, '1.1.0')
       assert.ok(init.instructions)
     }
     assert.deepEqual(await rpc('ping'), {})
@@ -219,6 +219,11 @@ integration(
     )
     assert.ok(Object.hasOwn(tools.find((tool) => tool.name === 'click').inputSchema.properties, 'real'))
     assert.equal(tools[0].inputSchema.properties.limit.default, 50)
+    // Every action can return its page. The rest has none, or is a read itself.
+    assert.deepEqual(
+      tools.filter((tool) => !tool.inputSchema.properties.snapshot).map((tool) => tool.name),
+      ['list_tabs', 'close_tab', 'snapshot', 'screenshot', 'network_requests', 'browser_api'],
+    )
     const call = (name, args) => rpc('tools/call', { name, arguments: args })
     for (const args of [
       null,
@@ -242,6 +247,9 @@ integration(
       ['click', { ref: 'e1', count: 3 }],
       ['click', { ref: 'e1', modifiers: ['Ctrl'] }],
       ['click', { ref: 'e1', modifiers: 'Shift' }],
+      ['click', { ref: 'e1', snapshot: true }],
+      ['navigate', { tabId: 1, url: 'x', snapshot: 'all' }],
+      ['close_tab', { tabId: 1, snapshot: 'diff' }],
       ['upload_file', { ref: 'e1', paths: [] }],
       ['upload_file', { ref: 'e1', paths: [1] }],
       ['select_option', { ref: 'e1', options: [] }],
@@ -290,9 +298,9 @@ integration(
       ['click', { ref: 'e1', button: 'left', modifiers: ['Control', 'Meta', 'Alt', 'Shift'], count: 2 }],
       ['type', { ref: 'e1', text: 'values', clear: false, submit: true }],
       ['select_option', { ref: 'e1', options: Array(100).fill('x') }],
-      ['set_checked', { ref: 'e1', checked: false }],
-      ['upload_file', { ref: 'e1', paths: ['/tmp/file'] }],
-      ['evaluate', { ref: 'e1', expression: '1 + 1' }],
+      ['set_checked', { ref: 'e1', checked: false, snapshot: 'diff' }],
+      ['upload_file', { ref: 'e1', paths: ['/tmp/file'], snapshot: 'interactive' }],
+      ['evaluate', { ref: 'e1', expression: '1 + 1', snapshot: 'full' }],
       ['network_requests', { tabId: -1, limit: 500, headers: true }],
       ['browser_api', { method: 'example', args: [null, true, 1, 'x', [1], { nested: [false] }] }],
       ['list_tabs', { windowId: 2, limit: 1000 }],
@@ -377,6 +385,31 @@ integration('MCP returns a screenshot as image then text, preserving bytes and n
       { type: 'text', text: 'Tab 1, zoom 150%' },
     ],
   })
+})
+
+integration("MCP returns an action's result, then the page it asked for as text of its own", async (t) => {
+  const f = fixture(t)
+  const host = f.host()
+  await handshake(host)
+  const m = f.mcp()
+  const result = { tabId: 1, done: 'clicked e1' }
+  const outline = 'Tab 1: Page\n\n- button "Go" [ref=e1]'
+  const older =
+    "the add-on in Zen is older than this server (1.1.0) and can't return the page; use the snapshot tool until it is updated"
+  const text = (text) => ({ type: 'text', text })
+  for (const [more, ...content] of [
+    [{ snapshot: outline }, text(JSON.stringify(result, null, 2)), text(outline)],
+    [{ snapshotSkipped: 'why' }, text(JSON.stringify({ ...result, snapshotSkipped: 'why' }, null, 2))],
+    [{}, text(JSON.stringify({ ...result, snapshotSkipped: older }, null, 2))],
+  ]) {
+    m.send({
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'click', arguments: { ref: 'e1', snapshot: 'diff' } },
+    })
+    host.send({ id: (await host.read()).id, result: { ...result, ...more } })
+    assert.deepEqual((await m.read()).result, { content })
+  }
 })
 
 test(

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Deep</title>
+  </head>
+  <body>
+    <main></main>
+    <button>Next</button>
+    <script>
+      // More articles inside each other than an outline goes into, and more
+      // buttons than a page keeps refs for.
+      let at = document.querySelector('main')
+      for (let i = 0; i < 101; i++) at = at.appendChild(document.createElement('article'))
+      at.innerHTML = '<button>Deep</button>'
+      for (let i = 0; i < 10_000; i++) document.body.append(document.createElement('button'))
+    </script>
+  </body>
+</html>

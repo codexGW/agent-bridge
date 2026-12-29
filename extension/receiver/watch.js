@@ -138,6 +138,16 @@
         return s.done.finally(() => watching.delete(watch))
       },
       settleNow: ({ watch, ifChanged }) => (watching.get(watch)?.finish(ifChanged === true), true),
+      // Ends once the page's timers due in ms have run and, with frame, its next
+      // frame too, if that comes within another second. Gives how many ms ago that
+      // was drawn, or 0.
+      rest: async ({ ms, frame }) => {
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+        const drawn = frame && new Promise((done) => requestAnimationFrame(() => done(performance.now())))
+        await wait(ms)
+        const at = await Promise.race([drawn, wait(1000)])
+        return at ? performance.now() - at : 0
+      },
     }
   }
   createOperations.createRecorder = createRecorder

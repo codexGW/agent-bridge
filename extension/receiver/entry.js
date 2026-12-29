@@ -83,13 +83,13 @@
   }
 
   const operations = {
-    snapshot: ({ rootId = null, interactive = false, maxNodes, cpuMs, maxBytes, maxWork }) => {
+    snapshot: ({ rootId = null, interactive = false, fewRefs = false, ...budgets }) => {
       reading++
       const root = rootId == null ? null : reg.elementOf(rootId)
       if (rootId != null && !root) return { stale: true }
       // Inside something hidden now: nothing of it is shown.
       if (root && dom.hiddenNow(root)) return { hidden: true }
-      const out = dom.snapshot(reg, { root, interactive: !!interactive, maxNodes, cpuMs, maxBytes, maxWork })
+      const out = dom.snapshot(reg, { root, interactive: !!interactive, fewRefs: !!fewRefs, ...budgets })
       if (releasedOverflow) {
         out.releasedOverflow = true
         out.retained = [...els.keys()]

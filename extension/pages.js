@@ -36,6 +36,11 @@ const MAX_SIDE = 8_000
 const failure = (message, code, more = {}) => Object.assign(new Error(message), code ? { code } : {}, more)
 const reason = (e) => String(e?.message || e).slice(0, 300)
 const invalid = (message) => failure(message, ERRORS.INVALID_REQUEST)
+// For a read that another can stand in for: null, unless its error has a code.
+const orNull = (e) => {
+  if (e.code) throw e
+  return null
+}
 export const stale = (ref, why = 'its element or page is gone') =>
   failure(`ref ${ref} is stale: ${why}; take a new snapshot`, ERRORS.STALE_REF)
 
@@ -91,6 +96,53 @@ const ROW_NAME_CHARS = 80
 const ROW_LATER_NAME_CHARS = 40
 const clipName = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
+// Of a page read with few refs, what an interactive outline has: the items with
+// an id, each as deep as there are such ones around it.
+function listedOf(items) {
+  const around = [] // the depths of those among all items
+  const listed = []
+  for (const x of items) {
+    while (around.at(-1) >= x.d) around.pop()
+    if (x.id !== undefined) listed.push({ ...x, d: around.push(x.d) - 1 })
+  }
+  return listed
+}
+
+// The lines of an outline. interactive: the controls of a row share one, the
+// first control's name the longest.
+function linesOf(items, interactive) {
+  const lines = []
+  let rowAt = null // the row being put on one line { row, at, control }
+  for (const x of items) {
+    const start = `${'  '.repeat(x.d)}- `
+    if (rowAt && x.row !== rowAt.row) rowAt = null
+    if (x.note !== undefined || x.text !== undefined) {
+      lines.push(start + (x.note !== undefined ? `(${x.note})` : `text: ${x.text}`))
+      continue
+    }
+    const inRow = interactive && x.row
+    const first = x.control && !rowAt?.control
+    const shown = !inRow ? x.name : clipName(x.name ?? '', first ? ROW_NAME_CHARS : ROW_LATER_NAME_CHARS)
+    let line = `${x.role}${shown ? ` ${quote(shown)}` : ''}`
+    if (x.ref) line += ` [ref=${x.ref}]`
+    if (x.value !== undefined) line += ` value=${quote(x.value)}`
+    if (x.url) line += ` url=${x.url}`
+    for (const s of x.states ?? []) line += ` (${s})`
+    if (x.limit) line += ` (${x.limit})`
+    if (!inRow) {
+      lines.push(start + line)
+      continue
+    }
+    if (rowAt) lines[rowAt.at] += ` | ${line}`
+    else {
+      rowAt = { row: x.row, at: lines.length }
+      lines.push(`${start}row: ${line}`)
+    }
+    rowAt.control ||= x.control
+  }
+  return lines
+}
+
 export function createPages(browser, dialogs = defaultDialogs) {
   const { local } = browser.storage
   const refs = createRefs(local)
@@ -99,6 +151,10 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // snapshot showed it: { tabId, frameId, documentId, localId } of that document.
   const owners = new Map()
   const baselines = new Map() // tabId -> { key, lines }: what the last snapshot showed, for diff
+  // tabId -> the whole page as last shown, for an action's diff: { documentId, lines
+  // (in full; null if that was incomplete), interactive (the outline it was), listed
+  // (its changes were shown since) }.
+  const looks = new Map()
 
   function forgetDocument(documentId) {
     receivers.delete(documentId)
@@ -137,6 +193,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     for (const [d, o] of owners) if (o.tabId === tabId) owners.delete(d)
     refs.forgetTab(tabId)
     baselines.delete(tabId)
+    looks.delete(tabId)
   })
 
   // What a ref points at. A page back from the back/forward cache can be shown
@@ -326,12 +383,15 @@ export function createPages(browser, dialogs = defaultDialogs) {
   }
 
   // ---------- snapshot ----------
-  // maybe: a line about dialogs that may be over the tab, for the header.
-  async function snapshot(
-    { tabId, maxChars = 30_000, interactive = false, ref, diff = false },
-    { userOn, load, maybe = null, signal },
-  ) {
-    const reloaded = await loadIfUnloaded(tabId, load, signal)
+  // A tab's page, or the part of it inside ref: { tab, top, used (every document
+  // read), items, gaps (what couldn't be read) }. An item is a record of the page's
+  // walker, its depth, row and ref now the whole page's, or a note on what isn't
+  // there. fewRefs: all of it, but only what an interactive outline lists has a ref,
+  // and is named as there. This fails where an interactive read may get further: when
+  // a size or time budget runs out, or the reader in a frame fails. busy: the frames
+  // that didn't answer in time, and their errors, so that a second read doesn't wait
+  // for them again.
+  async function read(tabId, { interactive = false, fewRefs = false, ref, busy = new Map() }, signal) {
     const { top, byId } = await framesOf(tabId)
     // A ref picks the part to show: an element in a page this tab shows now.
     let rootFrame = top
@@ -346,16 +406,20 @@ export function createPages(browser, dialogs = defaultDialogs) {
         throw stale(ref, `tab ${tabId} no longer shows the page it came from`)
       rootId = b.localId
     }
-    const lines = []
+    const items = []
     const gaps = []
-    const used = [] // every document read, for the final check and diff
+    const used = [] // for the final check and diff
     let docs = 0
     let nodesLeft = MAX_NODES
     let cpuLeft = TOTAL_CPU_MS
-    const ind = (n) => '  '.repeat(n)
+    const cutShort = (why) => {
+      if (fewRefs) throw failure(why)
+      gaps.push(why)
+    }
 
-    async function renderDoc(frame, depth, localRoot) {
-      docs++
+    async function readDoc(frame, depth, localRoot) {
+      const doc = ++docs
+      if (busy.has(frame.documentId)) throw busy.get(frame.documentId)
       const rec = frame === top ? await topReceiver(tabId, top) : await receiverIn(tabId, frame)
       signal?.throwIfAborted() // reading a page may release refs given out before
       used.push(frame)
@@ -364,6 +428,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
         snap = await ask(rec, 'snapshot', {
           rootId: localRoot,
           interactive: !!interactive,
+          fewRefs,
           maxNodes: nodesLeft,
           cpuMs: Math.min(DOC_CPU_MS, cpuLeft),
           maxBytes: DOC_BYTES,
@@ -375,10 +440,10 @@ export function createPages(browser, dialogs = defaultDialogs) {
       }
       if (snap?.stale)
         throw stale(ref, 'its element left the page, or was released on a page that kept making new ones')
-      if (snap?.hidden)
-        return void lines.push(
-          `- (${ref} is hidden now: it, or something around it, is hidden, so nothing of it is shown)`,
-        )
+      if (snap?.hidden) {
+        const note = `${ref} is hidden now: it, or something around it, is hidden, so nothing of it is shown`
+        return void items.push({ d: 0, note })
+      }
       if (!Array.isArray(snap?.records)) throw failure('the page reader gave a malformed answer')
       // Ids the page released (a long-lived page): their refs go too, so the
       // ref table doesn't grow for as long as such a page is open.
@@ -388,49 +453,18 @@ export function createPages(browser, dialogs = defaultDialogs) {
         refs.forgetLocal(frame.documentId, rec.receiverId, snap.released)
       nodesLeft -= snap.stats?.visited ?? 0
       cpuLeft -= snap.stats?.ms ?? 0
-      if (snap.truncated) gaps.push(`${frame.frameId === 0 ? 'the page' : 'a frame'}: ${snap.truncated}`)
-      let rowAt = null // interactive: the row being put on one line { row, at }
+      if (snap.truncated) cutShort(`${frame.frameId === 0 ? 'the page' : 'a frame'}: ${snap.truncated}`)
       for (const x of snap.records) {
-        const d = depth + x.d
-        if (rowAt && x.row !== rowAt.row) rowAt = null
-        if (x.text !== undefined) {
-          lines.push(`${ind(d)}- text: ${x.text}`)
-          continue
-        }
-        if (x.role === 'RootWebArea') {
-          if (frame.frameId === 0 && localRoot == null)
-            lines.push(`${ind(d)}- RootWebArea${x.name ? ` ${quote(x.name)}` : ''}`)
-          continue
-        }
-        // interactive: a row's controls on one line, the first one's name the longest.
-        const inRow = interactive && Number.isSafeInteger(x.row) && x.row > 0 && x.role !== 'Iframe'
-        const first = x.control && !rowAt?.control
-        const shown = !inRow ? x.name : clipName(x.name ?? '', first ? ROW_NAME_CHARS : ROW_LATER_NAME_CHARS)
-        let line = `${x.role}${shown ? ` ${quote(shown)}` : ''}`
-        if (Number.isSafeInteger(x.id)) {
-          const ref = await refs.issue({ ...rec, localId: x.id })
-          line += ` [ref=${ref}]`
-        }
-        if (x.value !== undefined) line += ` value=${quote(x.value)}`
-        if (x.url) line += ` url=${x.url}`
-        for (const s of x.states ?? []) line += ` (${s})`
-        if (x.limit) line += ` (${x.limit})`
-        if (inRow) {
-          if (rowAt) lines[rowAt.at] += ` | ${line}`
-          else {
-            rowAt = { row: x.row, at: lines.length }
-            lines.push(`${ind(d)}- row: ${line}`)
-          }
-          rowAt.control ||= x.control
-          continue
-        }
-        lines.push(`${ind(d)}- ${line}`)
-        if (x.role === 'Iframe') await renderChild(frame, rec, x, d + 1)
+        if (x.role === 'RootWebArea' && (frame.frameId !== 0 || localRoot != null)) continue
+        const item = { ...x, d: depth + x.d, row: x.row && `${doc}.${x.row}` }
+        if (Number.isSafeInteger(x.id)) item.ref = await refs.issue({ ...rec, localId: x.id })
+        items.push(item)
+        if (x.role === 'Iframe') await readChild(frame, rec, x, item.d + 1)
       }
     }
 
-    async function renderChild(parent, parentRec, x, depth) {
-      const say = (s) => lines.push(`${ind(depth)}- (${s})`)
+    async function readChild(parent, parentRec, x, depth) {
+      const say = (note) => items.push({ d: depth, id: null, note })
       const fid = x.frame
       if (!Number.isInteger(fid) || fid < 0) {
         if (fid === -1 && (x.tag === 'object' || x.tag === 'embed')) return // showing an image or nothing
@@ -457,13 +491,14 @@ export function createPages(browser, dialogs = defaultDialogs) {
         return say(`frame not read: a snapshot reads at most ${MAX_DOCS} documents`)
       }
       if (nodesLeft <= 0 || cpuLeft <= 0) {
-        gaps.push("the snapshot's size or time budget ran out")
+        cutShort("the snapshot's size or time budget ran out")
         return say("frame not read: the snapshot's budget ran out")
       }
       try {
-        await renderDoc(child, depth - 1, null) // its body-level lines sit right under the Iframe line
+        await readDoc(child, depth - 1, null) // its body-level lines sit right under the Iframe line
       } catch (e) {
-        if (e.code && e.code !== ERRORS.PAGE_TIMEOUT) throw e
+        if (e.code === ERRORS.PAGE_TIMEOUT) busy.set(child.documentId, e)
+        else if (e.code || (fewRefs && !e.refused)) throw e
         gaps.push("a frame that couldn't be read")
         const where = child.url.length > 80 ? child.url.slice(0, 79) + '…' : child.url
         say(
@@ -474,15 +509,18 @@ export function createPages(browser, dialogs = defaultDialogs) {
       }
     }
 
-    await renderDoc(rootFrame, 0, rootId)
-    if (ref != null && !lines.length) lines.push(`- (${ref} shows nothing now: it is hidden, or empty)`)
+    await readDoc(rootFrame, 0, rootId)
+    if (ref != null && !items.length)
+      items.push({ d: 0, note: `${ref} shows nothing now: it is hidden, or empty` })
     const tab = await browser.tabs.get(tabId)
     await assertSame(tabId, [top, ...used], 'read')
-    const cap = Math.max(1000, Math.min(Number(maxChars) || 30_000, 200_000))
-    const scope = [interactive ? 'interactive elements' : null, ref ? `inside ${ref}` : null]
-      .filter(Boolean)
-      .join(', ')
-    const header = [
+    return { tab, top, used, items, gaps }
+  }
+
+  // What is said above an outline. maybe: a line about dialogs that may be over
+  // the tab, say.
+  const headerOf = async (tabId, { tab, gaps }, { userOn, maybe }, { reloaded, scope } = {}) =>
+    [
       `The user ${await userOn(tabId)}.`,
       ...(reloaded ? [reloaded] : []),
       `Tab ${tabId}: ${tab.title}`,
@@ -492,35 +530,81 @@ export function createPages(browser, dialogs = defaultDialogs) {
       ...(gaps.length ? [`Incomplete: ${[...new Set(gaps)].join('; ')}.`] : []),
       ...(maybe ? [maybe] : []),
     ].join('\n')
-    // The diff baseline is everything read of these documents with these
-    // options, whether or not maxChars cut what was shown; an incomplete
-    // snapshot leaves none. Nobody sees a cancelled one, so it changes nothing.
-    signal?.throwIfAborted()
-    const key = `${top.documentId}|${interactive ? 'i' : 'a'}|${ref ?? ''}|${used
+
+  // diffLines' result under a header, at most cap characters: { text, cut }.
+  function changesText(header, { added, removed, moved }, cap) {
+    if (moved)
+      return {
+        text: `${header}\n\nNo lines added or gone since the last snapshot of this tab, but they changed places: the same lines are there, in another order or nesting. A snapshot without diff (or of one part, with ref) shows them.`,
+      }
+    if (!added.length && !removed.length)
+      return { text: `${header}\n\nNo changes since the last snapshot of this tab.` }
+    const { text, cut } = capLines([...added, ...removed], cap - header.length, 'too many changes to list')
+    const after = cut
+      ? '\n\nThe next snapshot with diff=true will show the whole page; or take one now (interactive=true or ref=... keeps it short).'
+      : ''
+    return {
+      text: `${header}\nChanges since the last snapshot (+ new, - gone):\n\n${text}${after}`,
+      cut,
+    }
+  }
+
+  const keyOf = ({ top, used }, { interactive, ref } = {}) =>
+    `${top.documentId}|${interactive ? 'i' : 'a'}|${ref ?? ''}|${used
       .map((f) => f.frameId + ':' + f.documentId)
       .sort()
       .join(',')}`
+
+  // diff: true compares with the last snapshot that had the same options, or goes on
+  // from the changes an action returned, if those came last. 'whole', for an action,
+  // compares with the whole page as last shown, whatever the options were.
+  async function snapshot({ tabId, maxChars = 30_000, interactive = false, ref, diff = false }, context) {
+    const { load, signal } = context
+    const reloaded = await loadIfUnloaded(tabId, load, signal)
+    const cap = Math.max(1000, Math.min(Number(maxChars) || 30_000, 200_000))
+    const busy = new Map()
+    const ofWhole = diff === 'whole' || (diff && ref == null && looks.get(tabId)?.listed)
+    const listed = ofWhole && (await changesOf(tabId, cap, busy, context))
+    if (listed) return listed
+    // An interactive outline leaves out the text that an action's diff shows. So all of
+    // the page is read and the outline made of that, or asked for by itself if that
+    // fails.
+    let whole = null
+    if (interactive && ref == null) whole = await read(tabId, { fewRefs: true, busy }, signal).catch(orNull)
+    const page = whole
+      ? { ...whole, items: listedOf(whole.items) }
+      : await read(tabId, { interactive, ref, busy }, signal)
+    const lines = linesOf(page.items, interactive)
+    if (!interactive) whole = page
+    const { top, gaps } = page
+    const scope = [interactive ? 'interactive elements' : null, ref ? `inside ${ref}` : null]
+      .filter(Boolean)
+      .join(', ')
+    const header = await headerOf(tabId, page, context, { reloaded, scope })
+    // The diff baseline is everything read of these documents with these
+    // options, whether or not maxChars cut what was shown; an incomplete
+    // snapshot leaves none, nor does a tab closed by now. Nobody sees a cancelled
+    // one, so it changes nothing.
+    signal?.throwIfAborted()
+    const key = keyOf(page, { interactive, ref })
     const prev = baselines.get(tabId)
-    const base = !gaps.length && prev?.key === key ? prev.lines : null
-    const keep = () => (gaps.length ? baselines.delete(tabId) : baselines.set(tabId, { key, lines }))
-    if (diff && base) {
-      const { added, removed, moved } = diffLines(base, lines)
-      if (!added.length && !removed.length) {
-        keep()
-        if (moved)
-          return `${header}\n\nNo lines added or gone since the last snapshot of this tab, but they changed places: the same lines are there, in another order or nesting. A snapshot without diff (or of one part, with ref) shows them.`
-        return `${header}\n\nNo changes since the last snapshot of this tab.`
-      }
-      const body = capLines([...added, ...removed], cap - header.length, 'too many changes to list')
-      if (body.cut) baselines.delete(tabId)
-      else keep()
-      const after = body.cut
-        ? '\n\nThe next snapshot with diff=true will show the whole page; or take one now (interactive=true or ref=... keeps it short).'
-        : ''
-      return `${header}\nChanges since the last snapshot (+ new, - gone):\n\n${body.text}${after}`
+    const base = diff && !ofWhole && !gaps.length && prev?.key === key ? prev.lines : null
+    const changes = base && changesText(header, diffLines(base, lines), cap)
+    const open = receivers.has(top.documentId)
+    if (gaps.length || !open || changes?.cut) baselines.delete(tabId)
+    else baselines.set(tabId, { key, lines })
+    if (ref == null && open) {
+      const complete = whole && !whole.gaps.length && !changes?.cut
+      looks.set(tabId, {
+        documentId: top.documentId,
+        lines: complete ? (interactive ? linesOf(whole.items) : lines) : null,
+        interactive,
+      })
     }
-    const note =
-      diff && gaps.length
+    if (changes) return changes.text
+    const note = ofWhole
+      ? "\n(No list of changes: this page is new, wasn't read in full or changed too much. Here it is.)"
+      : diff && gaps.length
         ? '\n(This read was incomplete. Showing the available outline without comparing changes.)'
         : diff
           ? '\n(No earlier snapshot of this page with these options to compare against, so here is all of it.)'
@@ -530,9 +614,40 @@ export function createPages(browser, dialogs = defaultDialogs) {
       cap - header.length - note.length,
       'pass a larger maxChars, use interactive: true, or snapshot one part with ref',
     )
-    keep()
     return `${header}${note}\n\n${out.text}`
   }
+
+  // What changed on a tab's page since all of it was last shown, text included even
+  // if that outline was interactive, in at most cap characters. All that is new is
+  // listed, but only the first part of what is gone, as that was seen before. null
+  // if the page is another one, or there is too much new or no telling.
+  async function changesOf(tabId, cap, busy, context) {
+    const last = looks.get(tabId)
+    if (!last?.lines || (await framesOf(tabId)).top.documentId !== last.documentId) return null
+    const page = await read(tabId, { fewRefs: last.interactive, busy }, context.signal).catch(orNull)
+    if (page?.top.documentId !== last.documentId || page.gaps.length) return null
+    const header = await headerOf(tabId, page, context)
+    context.signal?.throwIfAborted()
+    const lines = linesOf(page.items)
+    const { added, removed, moved } = diffLines(last.lines, lines)
+    let room = cap - header.length - added.join('\n').length
+    if (room < 0) return null
+    room = Math.min(room, 2_000)
+    const cut = removed.findIndex((line) => (room -= line.length + 1) < 0)
+    if (cut >= 0) removed.splice(cut, Infinity, `… and ${removed.length - cut} more gone`)
+    if (receivers.has(last.documentId)) looks.set(tabId, { ...last, lines, listed: true })
+    return changesText(header, { added, removed, moved }, Infinity).text
+  }
+
+  // The page after an action: "full", "interactive" or "diff", its changes. Where
+  // those can't be listed, the page is shown the way the last one was.
+  const snapshotAfter = (tabId, how, context) =>
+    snapshot(
+      how === 'diff'
+        ? { tabId, diff: 'whole', interactive: looks.get(tabId)?.interactive }
+        : { tabId, interactive: how === 'interactive' },
+      context,
+    )
 
   // ---------- screenshot ----------
   // An element's box in its tab's top document (CSS pixels), cut to what its
@@ -804,6 +919,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     askPage,
     topReceiver,
     snapshot,
+    snapshotAfter,
     screenshot,
     framesOf,
     receiverIn,

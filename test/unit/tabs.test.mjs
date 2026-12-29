@@ -273,7 +273,7 @@ test('background requires ready, expires queued work and drops the old generatio
   send({ id: 3, method: 'navigate', params: { tabId: 10, url: tab.url } })
   send({ id: 4, ...close })
   await tick()
-  assert.equal(api.webNavigation.onCompleted.count(), 1)
+  assert.equal(api.webNavigation.onCompleted.count(), 2) // the background's own and this load's
   api.action.onClicked.fire()
   await tick()
   assert.ok(first.closed)

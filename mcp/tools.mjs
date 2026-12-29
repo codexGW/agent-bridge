@@ -1,7 +1,7 @@
 export const INSTRUCTIONS = `These are the user's real Zen tabs. Use list_tabs to find tab and window ids.
 Open tabs in the background unless asked to show them. Check loaded, the final URL and the user's current tab before continuing.
 Use snapshot for text and element refs, including frames. Use interactive or ref to narrow it, diff to compare, and screenshot for pixels. A ref carries its tab. Take a new snapshot after STALE_REF.
-Input is synthetic by default. Real clicks may select a tab. press_key and typing into a prompt may also raise its window. Check verified and observed, then snapshot again before relying on an effect or repeating an action. If a dialog blocks the page, use handle_dialog. For uncertain matches, choose a listed id explicitly.
+Input is synthetic by default. Real clicks may select a tab. press_key and typing into a prompt may also raise its window. Check verified and observed, and look at the page before relying on an effect or repeating an action. An action, open_tab and navigate included, can return the page in the same reply: pass snapshot: "diff" for what changed, or "interactive" or "full". If a dialog blocks the page, use handle_dialog. For uncertain matches, choose a listed id explicitly.
 Use evaluate for page JavaScript, network_requests for recent traffic, and browser_api for Firefox APIs.`
 
 const schema = (properties, required = []) => ({
@@ -15,6 +15,13 @@ const windowId = { type: 'integer', description: 'Window id from list_tabs' }
 const url = { type: 'string', description: 'Full address including the scheme' }
 
 const ref = { type: 'string', description: "The element's ref, from a snapshot (it carries its tab)" }
+
+const snapshot = {
+  type: 'string',
+  enum: ['diff', 'interactive', 'full'],
+  description:
+    'Also return the page afterwards: what changed since its last snapshot (diff), what can be acted on (interactive) or all of it (full)',
+}
 
 const optionalTab = {
   type: 'integer',
@@ -45,6 +52,7 @@ export const TOOLS = [
           type: 'boolean',
           description: "Use the agents' window, created minimized if needed. Omit windowId.",
         },
+        snapshot,
       },
       ['url'],
     ),
@@ -52,7 +60,7 @@ export const TOOLS = [
   {
     name: 'navigate',
     description: 'Load an address in a tab and wait up to 20 seconds for the page.',
-    inputSchema: schema({ tabId, url }, ['tabId', 'url']),
+    inputSchema: schema({ tabId, url, snapshot }, ['tabId', 'url']),
   },
   {
     name: 'close_tab',
@@ -73,7 +81,7 @@ export const TOOLS = [
       diff: {
         type: 'boolean',
         description:
-          'Show only the lines added (+) and gone (-) since the last snapshot of this tab with the same options',
+          'Show only the lines added (+) and gone (-) since the last snapshot of this tab with the same options, or since the changes an action returned, if those came last',
       },
       maxChars: {
         type: 'integer',
@@ -134,6 +142,7 @@ export const TOOLS = [
           description:
             '2: a double click, left only. It may stop after one click, e.g. if the first replaces the page; the second goes to whatever is at the point by then',
         },
+        snapshot,
       },
       ['ref'],
     ),
@@ -155,6 +164,7 @@ export const TOOLS = [
           description:
             "Press Enter afterwards (synthetic key events), submitting the field's form as Enter does (default false)",
         },
+        snapshot,
       },
       ['ref', 'text'],
     ),
@@ -175,6 +185,7 @@ export const TOOLS = [
           description:
             "Several options' values or labels, for a multi-select, which then has exactly those selected",
         },
+        snapshot,
       },
       ['ref'],
     ),
@@ -184,7 +195,7 @@ export const TOOLS = [
     description:
       "Check or uncheck a checkbox, radio button or switch (native or ARIA), by clicking it once if it isn't so already.",
     inputSchema: schema(
-      { ref, checked: { type: 'boolean', description: 'true to check it, false to uncheck it' } },
+      { ref, checked: { type: 'boolean', description: 'true to check it, false to uncheck it' }, snapshot },
       ['ref', 'checked'],
     ),
   },
@@ -201,6 +212,7 @@ export const TOOLS = [
           minItems: 1,
           description: 'Absolute paths of the files',
         },
+        snapshot,
       },
       ['ref', 'paths'],
     ),
@@ -217,6 +229,7 @@ export const TOOLS = [
           description:
             'One character, a key name such as Enter or ArrowDown, or a combination such as Control+A.',
         },
+        snapshot,
       },
       ['tabId', 'key'],
     ),
@@ -234,6 +247,7 @@ export const TOOLS = [
           type: 'string',
           description: 'Replacement for an accepted prompt, one line of up to 500 characters.',
         },
+        snapshot,
       },
       ['tabId', 'accept'],
     ),
@@ -251,6 +265,7 @@ export const TOOLS = [
           description: 'Run in the frame this element is in, in its tab (a ref from a snapshot)',
         },
         expression: { type: 'string', description: "The code; its last expression's value is returned" },
+        snapshot,
       },
       ['expression'],
     ),

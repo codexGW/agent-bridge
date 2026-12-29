@@ -34,6 +34,9 @@ discrepancies and combined click and cleanup errors. Regression tests cover
 lost dialog answers, interrupted prompt typing, corrupt X11 journals and
 document or tab removal while reserving refs. The cancellation tests cancel
 calls at every simulated wait and check that they take no further step.
+The same simulation checks what an action's own page waits for, when it is
+left out and that one read for a cancelled call, or too late, does not count
+as the last one shown.
 Stage new files first so the tracked-file hygiene check includes them.
 To also guard against private host or machine names locally without committing
 them, point `AGENT_BRIDGE_HYGIENE_TERMS` at a private line-separated wordlist
@@ -64,12 +67,15 @@ Zen results.
 
 The action suites compare reported results with page event logs, field
 values and multipart receipts. They grant user scripts only in the disposable
-profile after verifying the permission error. The network suite compares
-rows with loopback requests, including redirects, streams, a WebSocket
-handshake and service worker traffic. It stops the test browser's extension
-process by PID to verify restart loss reporting. The API suite checks browser
-state, downloaded bytes and clipboard text. Run on the isolated test machine;
-local unit tests do not establish these Zen results.
+profile after verifying the permission error. Every kind of action is also
+asked for its page, on a fixture whose controls show their effect at once,
+from a timer, in a frame or after the server has answered. On a page with more
+than 10,000 elements this must leave earlier refs working. The network suite
+compares rows with loopback requests, including redirects, streams, a
+WebSocket handshake and service worker traffic. It stops the test browser's
+extension process by PID to verify restart loss reporting. The API suite
+checks browser state, downloaded bytes and clipboard text. Run on the
+isolated test machine; local unit tests do not establish these Zen results.
 
 Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
 Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,
@@ -78,7 +84,9 @@ display and session bus. Compare returned dialog ids and button labels with
 the browser, including a background confirm with 35 extra tabs. The suite
 checks the actual answer and closure, prompt readback, beforeunload, print,
 authentication, hung helpers, keyboard focus, spare keys and trusted clicks
-across frames, zoom levels and minimized windows. Expect `DESKTOP PASSED`.
+across frames, zoom levels and minimized windows. It asks for the page with a
+click that opens a dialog, with a key and with a dialog's answer, also in a
+minimized window. Expect `DESKTOP PASSED`.
 The throwaway profile disables Zen's developer callout and Glance shortcut
 so the test controls stay visible and Shift+Click opens a window. The
 `xdotool` and Python fixtures share a log and can pause a window command
@@ -96,7 +104,7 @@ can handle activation and minimized windows differently.
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
-Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.0.0.xpi`.
+Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.1.0.xpi`.
 Expect 17 entries in total, including `manifest.json`, two icons and the
 background, tabs, protocol, refs, desktop, dialogs, pages, actions, network
 and API modules. Under `receiver/` expect `outline.js`, `actions.js`,

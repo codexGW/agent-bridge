@@ -105,7 +105,9 @@ function relay(method, params, signal) {
   })
 }
 
-const text = (text, isError = false) => ({ content: [{ type: 'text', text }], ...(isError && { isError }) })
+const block = (text) => ({ type: 'text', text })
+const text = (text, isError = false) => ({ content: [block(text)], ...(isError && { isError }) })
+const json = (value) => JSON.stringify(value, null, 2)
 
 async function callTool({ name, arguments: args = {} }, signal) {
   const tool = TOOLS.find((tool) => tool.name === name)
@@ -131,10 +133,16 @@ async function callTool({ name, arguments: args = {} }, signal) {
       return {
         content: [
           { type: 'image', data: result.data, mimeType: result.mimeType },
-          { type: 'text', text: String(result.note ?? '') },
+          block(String(result.note ?? '')),
         ],
       }
-    return text(typeof result === 'string' ? result : JSON.stringify(result, null, 2))
+    if (args.snapshot && object(result)) {
+      const { snapshot, ...outcome } = result
+      if (typeof snapshot === 'string') return { content: [block(json(outcome)), block(snapshot)] }
+      // An older add-on takes no notice of the argument.
+      result.snapshotSkipped ??= `the add-on in Zen is older than this server (${version}) and can't return the page; use the snapshot tool until it is updated`
+    }
+    return text(typeof result === 'string' ? result : json(result))
   } catch (error) {
     return text(`${error.code ?? ERRORS.INTERNAL_ERROR}: ${error.message}`, true)
   }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { setImmediate as tick } from 'node:timers/promises'
 import { createContext, runInContext } from 'node:vm'
 import { createDialogs, dialogs } from '../../extension/dialogs.js'
 import { capLines, createPages, diffLines } from '../../extension/pages.js'
@@ -233,6 +234,31 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
   assert.ok(sent.every((x) => x.receiverId === first.receiverId))
 })
 
+test('a page gets its time and a frame, unless that takes more than another second', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const file = new URL('../../extension/receiver/watch.js', import.meta.url)
+  for (const [frame, drawnAt, end, drawnAgo] of [
+    [true, 100, 500, 400],
+    [true, 900, 900, 0],
+    [true, null, 1500, 0],
+    [false, 900, 500, 0],
+  ]) {
+    let now = 0
+    let ago = null
+    const requestAnimationFrame = (draw) => drawnAt && setTimeout(draw, drawnAt)
+    const world = createContext({ setTimeout, requestAnimationFrame, performance: { now: () => now } })
+    runInContext(readFileSync(file, 'utf8'), world)
+    const { rest } = world.__agentBridgeWatch({ outline: {} })
+    rest({ ms: 500, frame }).then((ms) => (ago = ms))
+    while (ago === null && now < 3000) {
+      now += 100
+      t.mock.timers.tick(100)
+      await tick()
+    }
+    assert.deepEqual([now, ago], [end, drawnAgo])
+  }
+})
+
 test('frame reads target exact documents, honor ref ownership, and discard incomplete baselines', async () => {
   const top = { documentId: 'doc', frameId: 0 }
   const child = { documentId: 'child', frameId: 2, parentFrameId: 0 }
@@ -289,6 +315,336 @@ test('frame reads target exact documents, honor ref ownership, and discard incom
   await assert.rejects(pages.tabFor({ ref: 'e2' }), { code: 'STALE_REF' })
 })
 
+// A page with a button and something around it, which answers as the walker does:
+// with few refs asked for, that has the id few, if any. next: the page that takes
+// its place once its frames were listed. answer: gives another answer, if any.
+// Its frames have a button each. closed: a document that is closed to add-ons.
+function shownPage() {
+  const page = { documentId: 'first', around: [], asked: 0 }
+  const removed = []
+  const pages = createPages({
+    runtime: { onMessage: { addListener() {} } },
+    storage: { local: storage() },
+    webNavigation: {
+      async getAllFrames() {
+        const { documentId } = page
+        page.documentId = page.next ?? documentId
+        return [
+          { documentId, frameId: 0 },
+          ...page.around
+            .filter((x) => x.frame)
+            .map(({ frame }) => ({
+              documentId: `frame${frame}`,
+              frameId: frame,
+              parentFrameId: 0,
+              url: 'about:srcdoc',
+            })),
+        ]
+      },
+    },
+    scripting: {
+      async executeScript({ target }) {
+        if (target.documentIds[0] === page.closed) throw Error('closed')
+        return [{ result: { receiverId: 'reader' } }]
+      },
+    },
+    tabs: {
+      onRemoved: { addListener: (fn) => removed.push(fn) },
+      get: async () => ({ title: 'fixture', url: 'about:blank' }),
+      async sendMessage(id, { args }, { frameId }) {
+        page.asked++
+        const other = page.answer?.(args, frameId)
+        if (other) return other
+        if (frameId) return { value: { records: [{ role: 'button', name: 'Inside', id: 1, d: 1 }] } }
+        const button = { role: 'button', name: 'Save', id: 1, d: 0, states: page.states }
+        const around = page.around.map((x) => (args.fewRefs ? { ...x, id: x.few } : x))
+        const shown = args.interactive ? page.around.filter((x) => x.few) : around
+        return { value: { records: [button, ...shown], truncated: page.truncated } }
+      },
+    },
+  })
+  const context = { userOn: async () => 'is here' }
+  // What is shown, after the header.
+  const body = async (text) => (await text).split('\n\n').slice(1).join('\n\n')
+  return {
+    page,
+    pages,
+    context,
+    show: (...texts) => (page.around = texts.map((text) => ({ text, d: 0 }))),
+    look: (options) => body(pages.snapshot({ tabId: 1, ...options }, context)),
+    after: (how) => body(pages.snapshotAfter(1, how, context)),
+    close: () => removed.forEach((remove) => remove(1)),
+  }
+}
+const outline = (...lines) => ['- button "Save" [ref=e1]', ...lines].join('\n')
+const same = 'No changes since the last snapshot of this tab.'
+
+test("an action's diff is of the whole page since its last snapshot, its text included", async () => {
+  const { page, pages, context, show, look, after } = shownPage()
+  show('Ready')
+  assert.equal(await after('diff'), outline('- text: Ready'), 'never shown')
+  assert.equal(await look({ interactive: true }), outline())
+  show('Saved')
+  assert.equal(await after('diff'), '+ - text: Saved\n- - text: Ready')
+  assert.equal(await after('diff'), same)
+  assert.equal(await look({ interactive: true, diff: true }), same)
+
+  // A part shown in between isn't the whole page.
+  show('Sent')
+  await look({ ref: 'e1' })
+  assert.equal(await after('diff'), '+ - text: Sent\n- - text: Saved')
+
+  // The snapshot tool compares with what was shown last too.
+  await look()
+  show('Kept')
+  assert.equal(await after('diff'), '+ - text: Kept\n- - text: Sent')
+  assert.equal(await look({ diff: true }), same)
+
+  // What is new is listed in full, but not all that is gone.
+  show(...Array(200).fill('A line gone'))
+  await look({ interactive: true })
+  show('New')
+  const gone = Array(90).fill('- - text: A line gone')
+  assert.equal(await after('diff'), ['+ - text: New', ...gone, '… and 110 more gone'].join('\n'))
+
+  // The page is shown instead if too much is new, or not all of it was read.
+  show(...Array(2000).fill('A new line'))
+  assert.equal(await after('diff'), outline())
+  show(...Array(1999).fill('A new line'))
+  assert.equal(await after('diff'), '- - text: A new line')
+  page.truncated = 'limit'
+  assert.equal(await after('diff'), outline())
+  page.truncated = null
+  assert.equal(await after('diff'), outline())
+  assert.equal(await after('diff'), same)
+
+  // Another page is shown the way the last one was, or as asked.
+  show('Bye')
+  await look({ interactive: true })
+  page.documentId = 'second'
+  show('Hello')
+  page.asked = 0
+  assert.match(await pages.snapshotAfter(1, 'diff', context), /Showing: interactive[^]+No list of changes/)
+  assert.equal(page.asked, 1)
+  assert.equal(await after('full'), '- button "Save" [ref=e2]\n- text: Hello')
+  assert.equal(await after('interactive'), '- button "Save" [ref=e2]')
+  page.next = 'third'
+  assert.equal(await after('diff'), '- button "Save" [ref=e3]')
+})
+
+test('an interactive outline nests what it lists, whatever else is around that', async () => {
+  const { page, look, after } = shownPage()
+  const cell = (id, name, more) => ({ role: 'cell', name, id, d: 6, row: 1, control: false, ...more })
+  const url = 'https://a.example/'
+  page.around = [
+    { role: 'heading', name: 'Orders', id: 2, d: 1 },
+    { role: 'list', d: 1 },
+    { role: 'listitem', name: 'First', id: 3, d: 2 },
+    { role: 'paragraph', d: 3 },
+    { role: 'link', name: 'Inside', id: 4, d: 4, url, states: ['focused'] },
+    { text: 'More', d: 2 },
+    { role: 'table', d: 1 },
+    { role: 'row', name: 'Whole', id: 5, d: 5 },
+    cell(6, 'A cell'),
+    { text: 'Between', d: 7 },
+    cell(7, 'x'.repeat(90), { control: true }),
+    cell(12, 'y'.repeat(90), { control: true, value: 'z' }),
+    cell(8, 'Next row', { row: 2 }),
+    { role: 'Iframe', id: 9, frame: 2, d: 7 },
+    cell(10, 'Beside it', { row: 2 }),
+    { role: 'button', name: 'After', id: 11, d: 1 },
+    { role: 'button', name: 'One too many', id: null, d: 1, limit: 'no ref' },
+  ].map((x) => ({ ...x, few: x.id }))
+  // The frame's page counts its rows by itself.
+  const inside = { role: 'button', name: 'Inside', id: 1, d: 1, row: 2, control: true }
+  page.answer = (args, frameId) => frameId && { value: { records: [inside] } }
+  assert.equal(
+    await look({ interactive: true }),
+    outline(
+      '  - heading "Orders" [ref=e2]',
+      '  - listitem "First" [ref=e3]',
+      `    - link "Inside" [ref=e4] url=${url} (focused)`,
+      '  - row "Whole" [ref=e5]',
+      `    - row: cell "A cell" [ref=e6] | cell "${'x'.repeat(79)}…" [ref=e7] | cell "${'y'.repeat(39)}…" [ref=e8] value="z"`,
+      '    - row: cell "Next row" [ref=e9]',
+      '      - Iframe [ref=e10]',
+      '        - row: button "Inside" [ref=e11]',
+      '    - row: cell "Beside it" [ref=e12]',
+      '  - button "After" [ref=e13]',
+      '  - button "One too many" (no ref)',
+    ),
+  )
+  assert.equal(await after('diff'), same)
+})
+
+test('an interactive outline is made of one answer from each document, if that is all of it', async () => {
+  const save = { role: 'button', name: 'Save', id: 1, d: 0 }
+  const part = { role: 'link', name: 'Part', id: 9, d: 0 }
+  const frames = [2, 3].map((frame) => ({ role: 'Iframe', id: frame, few: frame, frame, d: 0 }))
+  const inside = (id) => [`- Iframe [ref=e${id}]`, `  - button "Inside" [ref=e${id + 1}]`]
+  const whole = outline(...inside(2), ...inside(4))
+  const missing = (why, next = 3) =>
+    outline('- Iframe [ref=e2]', `  - (frame not read: ${why})`, ...inside(next))
+  // What is shown of a page that nobody has seen, and how many questions that took.
+  const looked = async (answer, more) => {
+    const { page, pages, context } = shownPage()
+    Object.assign(page, { around: [{ text: 'Around', d: 0 }, ...frames], answer, ...more })
+    const text = await pages.snapshot({ tabId: 1, interactive: true }, context)
+    const [header, body] = text.split('\n\n')
+    return [body, page.asked, header.includes('Incomplete: ')]
+  }
+  assert.deepEqual(await looked(), [whole, 3, false])
+
+  // Where a budget ran out, or the page or a frame failed, it is asked for by itself,
+  // and its refs are those it would have had.
+  for (const [failing, all, asked] of [
+    [0, { error: 'broken' }, 4],
+    [0, { value: { records: [part], truncated: 'limit' } }, 4],
+    [0, { value: { records: [save, ...frames], stats: { visited: 1e6 } } }, 4],
+    [2, { error: 'broken' }, 5],
+    [2, { value: { records: [part], truncated: 'limit' } }, 5],
+  ]) {
+    const answer = ({ fewRefs }, frameId) => fewRefs && frameId === failing && all
+    assert.deepEqual(await looked(answer), [whole, asked, false])
+  }
+
+  // Nothing is asked again for a frame that is closed or busy, nor is a busy one if
+  // another fails.
+  const closed = missing(`Firefox doesn't let add-ons into about:srcdoc: "closed"`)
+  assert.deepEqual(await looked(null, { closed: 'frame2' }), [closed, 2, true])
+  const busy = (frame) => (args, frameId) => {
+    if (frameId === frame) throw Object.assign(Error('busy'), { code: 'PAGE_TIMEOUT' })
+  }
+  assert.deepEqual(await looked(busy(2)), [missing('busy'), 3, true])
+  const both = (args, frameId) =>
+    busy(2)(args, frameId) ?? (args.fewRefs && frameId === 3 && { error: 'broken' })
+  assert.deepEqual(await looked(both), [missing('busy'), 5, true])
+  // It still counts as one of the 30 documents that are read at most.
+  const many = Array.from({ length: 30 }, (_, i) => ({ ...frames[0], id: i + 2, few: i + 2, frame: i + 2 }))
+  const [text] = await looked(both, { around: many })
+  assert.match(text, /\n {2}- \(frame not read: a snapshot reads at most 30 documents\)$/)
+
+  // So it is after an action, and what lacks it is nothing to compare with.
+  const { page, look, after } = shownPage()
+  page.around = frames
+  for (const interactive of [true, false]) {
+    await look({ interactive })
+    Object.assign(page, { answer: busy(2), asked: 0 })
+    assert.equal(await after('diff'), missing('busy', 4))
+    assert.equal(page.asked, 5)
+    page.answer = null
+    assert.equal(await after('diff'), whole)
+  }
+
+  // Nor is the page itself asked twice.
+  page.answer = busy(0)
+  for (const read of [() => after('diff'), () => look({ interactive: true })]) {
+    page.asked = 0
+    await assert.rejects(read, /^Error: busy$/)
+    assert.equal(page.asked, 1)
+  }
+})
+
+test('what a diff was too long to show counts as not shown', async () => {
+  const { page, look, after } = shownPage()
+  const buttons = Array.from({ length: 10 }, (_, i) => ({
+    role: 'button',
+    name: 'N'.repeat(200),
+    id: i + 2,
+    d: 0,
+  }))
+  for (const interactive of [false, true])
+    for (const next of [() => after('diff'), () => look({ interactive, diff: true })]) {
+      page.around = []
+      await look({ interactive })
+      page.around = [...buttons.map((x) => ({ ...x, few: x.id })), { text: 'New', d: 0 }]
+      assert.match(await look({ interactive, diff: true, maxChars: 1000 }), /truncated at/)
+      const shown = await next()
+      assert.equal(shown, await look({ interactive }))
+      assert.equal(shown.endsWith('text: New'), !interactive)
+    }
+})
+
+test("an action's diff gives a ref to what the last outline would, and to nothing else", async () => {
+  const { page, look, after } = shownPage()
+  for (const [interactive, ref] of [
+    [true, ''],
+    [false, ' [ref=e2]'],
+  ]) {
+    page.around = []
+    await look({ interactive })
+    page.around = [{ role: 'status', name: 'Saved', id: 2, d: 0 }]
+    assert.equal(await after('diff'), `+ - status "Saved"${ref}`)
+  }
+})
+
+test('after a list of changes a diff goes on from that, however it is asked for', async () => {
+  const { page, pages, context, show, look, after } = shownPage()
+  for (const interactive of [true, false])
+    for (const options of [{ diff: true }, { diff: true, interactive: true }]) {
+      page.states = undefined
+      show('Ready')
+      await look({ interactive })
+      page.states = ['pressed']
+      assert.equal(await after('diff'), '+ - button "Save" [ref=e1] (pressed)\n- - button "Save" [ref=e1]')
+      assert.equal(await look(options), same)
+      // As the last outline had it, but not as the list did.
+      page.states = undefined
+      assert.equal(await look(options), '+ - button "Save" [ref=e1]\n- - button "Save" [ref=e1] (pressed)')
+      show('Done')
+      assert.equal(await look(options), '+ - text: Done\n- - text: Ready')
+    }
+
+  // A part is compared with that part.
+  assert.equal(await look({ ref: 'e1', diff: true }), outline('- text: Done'))
+  show('Sent')
+  for (const next of [() => after('diff'), () => look({ ref: 'e1', diff: true })])
+    assert.equal(await next(), '+ - text: Sent\n- - text: Done')
+
+  // With too much new for maxChars the page is shown, as it was asked for.
+  const short = (options) =>
+    pages.snapshot({ tabId: 1, interactive: true, diff: true, maxChars: 1000, ...options }, context)
+  show('New '.repeat(225))
+  assert.match(
+    await short(),
+    /\nShowing: interactive elements\n[^]+\n\(No list of changes: [^]+\n\n- button "Save" \[ref=e1\]$/,
+  )
+  // From then on its diff is one of interactive outlines again.
+  show('Other')
+  assert.equal(await look({ interactive: true, diff: true }), same)
+
+  // What was shown before the list doesn't count, even if the page is as it was then.
+  show('Long '.repeat(300))
+  await look()
+  show(...Array(200).fill('A line gone'))
+  await after('diff')
+  show('Long '.repeat(300))
+  assert.match(await short({ interactive: false }), /\n\(No list of changes: /)
+
+  show(...Array(200).fill('A line gone'))
+  await after('diff')
+  show()
+  const { length } = await short()
+  assert.ok(length > 900 && length < 1100, `${length} characters`)
+})
+
+test('a tab closed by the time its page is shown leaves nothing to compare with', async () => {
+  const { context, show, look, after, close } = shownPage()
+  const { userOn } = context
+  const whole = /^- button "Save" \[ref=e\d+\]\n- text: Ready$/
+  show('Ready')
+  for (const last of [look, () => after('diff')])
+    for (const next of [() => look({ diff: true }), () => after('diff')]) {
+      await look()
+      context.userOn = async () => (close(), 'is elsewhere')
+      await last()
+      context.userOn = userOn
+      assert.match(await next(), whole)
+    }
+  close()
+  assert.match(await after('diff'), whole)
+})
+
 test('outline enforces node, time, UTF-8 and work budgets and reports the actual limit', () => {
   const root = { nodeType: 1, localName: 'html', tagName: 'HTML' }
   const world = createContext({
@@ -307,6 +663,8 @@ test('outline enforces node, time, UTF-8 and work budgets and reports the actual
   assert.match(walk({ maxNodes: 3 }).truncated, /3 nodes/)
   assert.match(walk({ cpuMs: 0 }).truncated, /0 ms/)
   assert.match(walk({ maxWork: 10 }).truncated, /work budget/)
+  assert.equal(walk({ maxWork: 10 }).stats.visited, 11)
+  assert.equal(walk({ maxWork: 10, fewRefs: true }).stats.visited, 1, 'of use only in full')
   const small = walk({ maxBytes: 250 })
   assert.match(small.truncated, /MiB of outline/)
   assert.equal(small.records.length, 1)
