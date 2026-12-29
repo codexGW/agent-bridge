@@ -67,7 +67,7 @@
   <div role="heading" data-x="heading|Div heading">Div heading</div>
   <div role="tablist" data-x="tablist|"><div role="tab" aria-selected="true" data-x="tab|First">First</div><div role="tab" data-x="tab|Second">Second</div></div>
   <div tabindex="0" onclick="" data-x="generic|Focusable div">Focusable div</div>
-  <div contenteditable="true" aria-label="Notes editor" data-x="generic|Notes editor"><p aria-label="First note" data-x="paragraph|First note">First <b>note</b></p><svg width="9" height="9"><path d="M0 0h9"/></svg></div>
+  <div contenteditable="true" aria-label="Notes editor" data-x="generic|Notes editor"><p aria-label="First note" data-x="paragraph|First note">First <b>note</b></p><svg width="9" height="9"><path d="M0 0h9"/></svg><video controls aria-label="Clip" data-x="video|Clip"></video></div>
   <!-- The parser makes these no HTML elements: they have no value and no assigned nodes. -->
   <math><input aria-label="Formula part" data-x="textbox|Formula part"></math>
   <svg width="9" height="9"><meter aria-label="Drawing part" data-x="meter|Drawing part"></meter><slot></slot><title data-x="text|Drawing title">Drawing title</title></svg>
@@ -83,6 +83,8 @@
   <select aria-label="Size" data-x="combobox|Size"><option>Any</option><optgroup label="Adults"><option>Small</option><option selected label="Large (L)">Large</option></optgroup></select>
   <p class="off" data-x="paragraph|">Offscreen text is still shown</p>
   <article><header>Header of an article</header></article>
+  <button id="drawn" data-x="button|Do work">Do </button>
+  <p id="feed" data-x="text|Clip of the town"></p>
   <dialog open aria-label="Cookie notice" data-x="dialog|Cookie notice"><button data-x="button|Accept cookies">Accept cookies</button></dialog>
   <div id="host"></div>
   <div id="slotHost"><span slot="label" data-x="text|Slotted label">Slotted label</span></div>
@@ -94,7 +96,10 @@
   <button data-x="button|Shown name">Shown name <span style="display:none">HIDDEN-NAME</span><video>HIDDEN-VIDEO-NAME</video></button>
   <div aria-hidden="true"><button>HIDDEN-ARIA</button></div>
   <div inert><button>HIDDEN-INERT</button></div>
-  <video controls>HIDDEN-VIDEO-TEXT <a href="/video">HIDDEN-VIDEO-LINK</a></video>
+  <video controls data-x="video|">HIDDEN-VIDEO-TEXT <a href="/video">HIDDEN-VIDEO-LINK</a></video>
+  <audio controls title="Recording" id="recording" data-x="audio|Recording">HIDDEN-AUDIO-TEXT</audio>
+  <button aria-labelledby="recording" data-x="button|Play it">Play it</button>
+  <video aria-label="HIDDEN-DECORATION" autoplay muted></video>
   <input type="hidden" value="HIDDEN-INPUT">
   <script>document.write("")</script>
   <noscript>HIDDEN-NOSCRIPT</noscript>
@@ -105,6 +110,12 @@
   const sr = document.getElementById("host").attachShadow({ mode: "open" });
   sr.innerHTML = '<button data-x="button|Shadow button">Shadow button</button><label>Shadow field <input data-x="textbox|Shadow field"></label><label for="street">Shadow street</label><input id="street" data-x="textbox|Shadow street">';
   const closed = document.createElement("div"); document.body.appendChild(closed);
+  // An SVG's title, which isn't the page's whatever it is called.
+  const drawing = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  drawing.append(Object.assign(document.createElementNS(drawing.namespaceURI, "svg:title"), { textContent: "work" }));
+  document.getElementById("drawn").append(drawing);
+  // Nor is what a feed calls a video a player.
+  document.getElementById("feed").append(Object.assign(document.createElementNS("urn:feed", "feed:video"), { textContent: "Clip of the town" }));
   closed.attachShadow({ mode: "closed" }).innerHTML = "<button>Closed shadow button</button>";
   // A file chosen in the file input, as picking one would.
   const picked = new DataTransfer();

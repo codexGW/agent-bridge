@@ -186,17 +186,17 @@ document also has limits of one second, 16 MiB of outline data and one million
 work units. Inaccessible frames and gaps are reported. What a `<video>` or
 `<audio>` holds for browsers that can't play it is left out.
 
-With `interactive: true` the walk lists headings and what can be acted on.
-That covers interactive roles and, whatever their role, `a[href]`, `button`,
-`input`, `select`, `summary` and `textarea` elements, editable content,
-elements with an `onclick` attribute and, unless disabled, elements with a
-`tabindex` of 0 or more. Rows and cells count with a negative `tabindex` too,
-since a grid gives that to all but one. A page's body counts only if it is
-editable. What a row holds usually shares one line. The extension cannot see
-listeners that a page adds by script, so an element with nothing else to mark
-it is left out. So is a control inside another one, such as a button in a
-link, unless that is a custom list box, combo box or tree item. The full
-outline does show those controls.
+With `interactive: true` the walk lists headings and what can be acted on. That
+covers interactive roles, a `<video>` or `<audio>` with controls and, whatever
+their role, `a[href]`, `button`, `input`, `select`, `summary` and `textarea`
+elements, editable content, elements with an `onclick` attribute and, unless
+disabled, elements with a `tabindex` of 0 or more. Rows and cells count with a
+negative `tabindex` too, since a grid gives that to all but one. A page's body
+counts only if it is editable. What a row holds usually shares one line. The
+extension cannot see listeners that a page adds by script, so an element with
+nothing else to mark it is left out. So is a control inside another one, such
+as a button in a link, unless that is a custom list box, combo box or tree
+item. The full outline does show those controls.
 
 A link's address is shown from where it leaves the tab's own, which the
 header gives: `/path` on the same site and `#part` on the same page. Any

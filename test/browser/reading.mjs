@@ -165,6 +165,8 @@ async function outline({ t, m, site, snap }) {
     'interactive: controls with refs, and headings; no text or paragraphs',
     ['Street', 'Phone number', 'Shadow field'].every((n) => refOf(r.text, 'textbox', n)) &&
       refOf(r.text, 'button', 'Pay now') &&
+      refOf(r.text, 'video', 'Clip') &&
+      refOf(r.text, 'audio', 'Recording') &&
       refOf(r.text, 'heading', 'Shipping') &&
       !/- paragraph|- text:|- LabelText/.test(r.text) &&
       /^Showing: interactive elements$/m.test(r.text),
@@ -945,19 +947,27 @@ async function changes({ t, m, site, snap, page }) {
     `document.body.insertAdjacentHTML("beforeend", "<div id=w><button>Wrapped</button></div><button>Outside</button>")`,
   )
   const wrappedRef = refOf((await snap()).text, 'button', 'Wrapped')
-  await t.evaluate(hidCtx, `document.getElementById("w").style.display = "none"`)
-  const hiddenPart = await snap({ ref: wrappedRef })
-  const hiddenFull = await snap()
-  ok(
-    'hidden: a ref whose element is now inside something hidden shows nothing and says so, as the full snapshot leaves it out',
-    wrappedRef &&
-      hiddenPart.text.endsWith(
-        `\n\n- (${wrappedRef} is hidden now: it, or something around it, is hidden, so nothing of it is shown)`,
-      ) &&
-      !/Wrapped/.test(hiddenFull.text) &&
-      refOf(hiddenFull.text, 'button', 'Outside'),
-    `${hiddenPart.text}\n${hiddenFull.text}`,
-  )
+  for (const [inside, how] of [
+    ['something hidden', 'document.getElementById("w").style.display = "none"'],
+    [
+      'a video, which shows only itself',
+      'document.getElementById("w").style.display = ""; document.body.appendChild(document.createElement("video")).append(document.getElementById("w"))',
+    ],
+  ]) {
+    await t.evaluate(hidCtx, `${how}; true`)
+    const hiddenPart = await snap({ ref: wrappedRef })
+    const hiddenFull = await snap()
+    ok(
+      `hidden: a ref whose element is now inside ${inside} shows nothing and says so, as the full snapshot leaves it out`,
+      wrappedRef &&
+        hiddenPart.text.endsWith(
+          `\n\n- (${wrappedRef} is hidden now: it, or something around it, is hidden, so nothing of it is shown)`,
+        ) &&
+        !/Wrapped/.test(hiddenFull.text) &&
+        refOf(hiddenFull.text, 'button', 'Outside'),
+      `${hiddenPart.text}\n${hiddenFull.text}`,
+    )
+  }
   await t.evaluate(
     hidCtx,
     `document.documentElement.setAttribute("aria-hidden", "true"); document.body.setAttribute("aria-hidden", "true")`,

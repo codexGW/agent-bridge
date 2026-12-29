@@ -909,6 +909,76 @@ test('outline enforces node, time, UTF-8 and work budgets and reports the actual
   assert.equal(small.records.length, 1)
 })
 
+test('a name is looked for within the work and the time of its snapshot', () => {
+  const HTML = 'http://www.w3.org/1999/xhtml'
+  const root = { nodeType: 1, localName: 'html', namespaceURI: HTML }
+  let now = 0
+  const world = createContext({
+    ...classes,
+    TextEncoder,
+    document: { documentElement: root, title: 'Page' },
+    performance: { now: () => now },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+  })
+  runInContext(readFileSync(new URL('../../extension/receiver/outline.js', import.meta.url), 'utf8'), world)
+  const element = (localName, attributes, more) => ({
+    ...{ nodeType: 1, localName, namespaceURI: HTML, parentElement: root, tabIndex: 0 },
+    hasAttribute: (name) => name in attributes,
+    getAttribute: (name) => attributes[name] ?? null,
+    matches: (selector) => Object.keys(attributes).some((name) => selector.includes(`[${name}]`)),
+    getRootNode: () => world.document,
+    ...more,
+  })
+  const names = (elements, options) => {
+    elements.forEach((el, i) => (el.nextSibling = elements[i + 1] ?? null))
+    root.firstChild = elements[0]
+    const { records, truncated } = world.__agentBridgeOutline.snapshot({ localIdOf: () => 1 }, options)
+    const [, ...shown] = JSON.parse(records)
+    return { names: shown.map((rec) => rec.name), truncated }
+  }
+  // Many buttons named by what one slot holds, which a browser lists anew each time.
+  let listed = 0
+  const held = Array.from({ length: 5000 }, () => ({ nodeType: 3, data: 'Save it now' }))
+  const slot = element('slot', {}, { assignedNodes: () => (listed++, held) })
+  const host = element('div', {}, { openOrClosedShadowRoot: { firstChild: slot } })
+  world.document.getElementById = () => host
+  const buttons = () => Array.from({ length: 50 }, () => element('button', { 'aria-labelledby': 'host' }))
+  for (const nth of [1, 2]) {
+    const { names: all, truncated } = names(buttons())
+    assert.deepEqual([all.length, new Set(all).size, truncated], [50, 1, null])
+    assert.match(all[0], /^Save it now Save it now /)
+    assert.equal(listed, nth, 'once for each snapshot, as it may hold others by the next')
+  }
+  // A field whose label is the last of many.
+  let read = 0
+  const labels = Array.from({ length: 5000 }, (_, i) =>
+    element(
+      'label',
+      {
+        get for() {
+          return (read++, i < 4999 ? `other${i}` : 'field')
+        },
+      },
+      { firstChild: { nodeType: 3, data: 'Last' } },
+    ),
+  )
+  world.document.querySelectorAll = (selector) => (assert.equal(selector, 'label[for]'), labels)
+  const field = () => [element('meter', { id: 'field' })]
+  assert.deepEqual(names(field()), { names: ['Last'], truncated: null })
+  read = 0
+  const { names: unnamed, truncated } = names(field(), { maxWork: 1000 })
+  assert.deepEqual(unnamed, [''])
+  assert.match(truncated, /stopped at their work budget/)
+  assert.ok(read <= 1000, `${read} labels`)
+  // Its time ends in the middle of them.
+  read = 0
+  world.performance.now = () => read
+  const late = names(field(), { cpuMs: 1500 })
+  assert.deepEqual(late.names, [''])
+  assert.match(late.truncated, /stopped at their time budget/)
+  assert.ok(read < 3000, `${read} labels`)
+})
+
 test("links are shown from where they leave the tab's own address, or without theirs", () => {
   const root = { nodeType: 1, localName: 'html', tagName: 'HTML' }
   const world = createContext({

@@ -39,8 +39,8 @@
   the whole snapshot fail.
 - Name an element by its own label too if its `aria-labelledby` lists the
   element itself, as in "Delete Plan.pdf".
-- Leave out of snapshots what a `<video>` or `<audio>` holds for browsers that
-  can't play it.
+- List a `<video>` or `<audio>` that has controls in snapshots, and leave out
+  what it holds for browsers that can't play it.
 
 ## 1.1.0
 

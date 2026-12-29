@@ -90,6 +90,8 @@
     'textField',
     'Iframe',
     'DisclosureTriangle',
+    'video',
+    'audio',
   ])
   // Interactive roles whose own content is more to act on (custom ones).
   const HOLDS_CHOICES = new Set(['listbox', 'combobox', 'treeitem'])
@@ -119,8 +121,11 @@
   ])
   const TRANSPARENT = new Set(['generic', 'none', 'presentation'])
   const SKIPPED = new Set(['script', 'style', 'template', 'noscript', 'head', 'meta', 'link', 'title'])
-  // HTML's, whose tagName is in capitals, not an SVG's <title>.
-  const isSkipped = (el, tag = tagOf(el)) => SKIPPED.has(tag) && el.tagName !== tag
+  // HTML's, not an SVG's <title>.
+  const isSkipped = (el, tag = tagOf(el)) => SKIPPED.has(tag) && spaceOf(el) === HTML
+  // What these hold is their first value, or for browsers that can't play them.
+  const CLOSED = new Set(['textarea', 'video', 'audio'])
+  const isClosed = (el, tag = tagOf(el)) => CLOSED.has(tag) && spaceOf(el) === HTML
   // Controls, whatever role the page gives them; <a href> too.
   const NATIVE = new Set(['button', 'input', 'select', 'summary', 'textarea'])
   // The attributes that say something of any element. Most have none of them, which one
@@ -221,6 +226,10 @@
       case 'object':
       case 'embed':
         return 'Iframe'
+      case 'video':
+        return has(el, 'controls') ? 'video' : 'generic'
+      case 'audio':
+        return has(el, 'controls') ? 'audio' : 'generic'
       case 'label':
         return 'LabelText'
       case 'p':
@@ -260,13 +269,17 @@
   const collapse = (s) => (s ? String(s).slice(0, 4000).replace(/\s+/g, ' ').trim() : '')
   const clip = (s, n = 120) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
-  // Every DOM read below goes through cursors and spends from one work
-  // budget per snapshot, so no page shape (any number of children, labels,
-  // ids, selected options or slotted nodes) can make a step large.
-  // Exhausted: names and values come out empty and the snapshot says so.
+  // Every DOM read below spends from one work budget per snapshot, which also ends
+  // with its time, so no page shape (any number of children, labels, ids, selected
+  // options or slotted nodes) can make a step large. Exhausted: names and values
+  // come out empty and the snapshot says so.
   let work = Infinity
+  let until = Infinity // when that time is over
   let cut = false // a search stopped at its limit: the result may miss something
-  const spend = () => --work >= 0
+  function spend() {
+    if (--work % 1024 === 0 && performance.now() > until) work = -1
+    return work >= 0
+  }
   // The first child element named name, among an element's first 100 child
   // nodes (of any kind: comments count too).
   function firstChildNamed(el, name) {
@@ -280,12 +293,23 @@
     }
     return null
   }
+  // The nodes assigned to each slot, looked up once per snapshot: Firefox makes a new
+  // list of them each time.
+  let slots = null
+  function assignedIn(slot) {
+    let nodes = slots?.get(slot)
+    if (nodes) return nodes
+    if (!spend()) return []
+    nodes = assignedTo(slot)
+    slots?.set(slot, nodes)
+    return nodes
+  }
   // Gives fn an element's children as the page renders them, until it returns false: a
   // shadow root's, the nodes assigned to a slot (or its fallback content), or its own.
   function eachChild(el, fn) {
     const shadow = shadowOf(el)
     if (!shadow && tagOf(el) === 'slot' && spaceOf(el) === HTML) {
-      const assigned = assignedTo(el)
+      const assigned = assignedIn(el)
       for (const c of assigned) if (!spend() || fn(c) === false) break
       if (assigned.length) return
     }
@@ -293,8 +317,6 @@
   }
   const SECTIONING = 'article, aside, main, nav, section'
   const FRAMES = new Set(['iframe', 'frame', 'object', 'embed'])
-  // What these hold is their first value, or for browsers that can't play them.
-  const CLOSED = new Set(['textarea', 'video', 'audio'])
 
   const VISIBLE = { visibilityProperty: true }
   // true: hidden with its subtree. "visibility": hidden itself, but children
@@ -326,8 +348,10 @@
       if (type !== 1 || depth > 30) return
       const tag = tagOf(n)
       if (isSkipped(n, tag) || n === skip) return
-      // A control inside a label isn't part of the label's text.
-      if (n !== root && (CLOSED.has(tag) || tag === 'select')) return
+      // A control inside a label isn't part of the label's text, nor what a player holds
+      // part of any.
+      if (isClosed(n, tag) && (n !== root || tag !== 'textarea')) return
+      if (n !== root && tag === 'select') return
       if (n !== root && isHidden(n) === true) return
       if (tag === 'input' && (n.type === 'button' || n.type === 'submit' || n.type === 'reset'))
         out += ' ' + (n.value || '')
@@ -368,8 +392,11 @@
     if (!byId) {
       labelIndex.set(root, (byId = new Map()))
       for (const label of root.querySelectorAll('label[for]')) {
-        const list = byId.get(attr(label, 'for'))
-        if (!list) byId.set(attr(label, 'for'), [label])
+        if (!spend()) break
+        const name = attr(label, 'for')
+        if (name.length > 256) continue
+        const list = byId.get(name)
+        if (!list) byId.set(name, [label])
         else if (list.length < 10) list.push(label)
       }
     }
@@ -618,8 +645,10 @@
   ) {
     const t0 = performance.now()
     work = maxWork
+    until = t0 + cpuMs
     cut = false
     labelIndex = null
+    slots = new Map()
     base = document.baseURI
     if (typeof base !== 'string' || base.length > 4096) base = null
     here = placeOf(tabUrl)
@@ -659,7 +688,7 @@
         truncated = `stopped at ${maxNodes} nodes`
         break
       }
-      if ((visited & 255) === 0 && performance.now() - t0 > cpuMs) {
+      if ((visited & 255) === 0 && performance.now() > until) {
         truncated = `stopped after ${cpuMs} ms`
         break
       }
@@ -753,7 +782,7 @@
         // A closed <details> shows only its first <summary>.
         const sm = firstChildNamed(el, 'summary')
         if (sm) kids.push(sm)
-      } else if (!CLOSED.has(tag)) {
+      } else if (!isClosed(el, tag)) {
         const room = Math.max(0, maxNodes - visited - stack.length)
         eachChild(el, (k) => {
           if (!spend()) return false
@@ -776,11 +805,12 @@
         places.push(place)
       }
     }
-    if (work < 0) truncated ||= 'names and values stopped at their work budget'
+    if (work < 0)
+      truncated ||= `names and values stopped at their ${performance.now() > until ? 'time' : 'work'} budget`
     else if (cut) truncated ||= "some names or closed sections weren't searched to the end"
-    work = Infinity
+    work = until = Infinity
     cut = false
-    labelIndex = null
+    labelIndex = slots = null
     return {
       records: `[${records.join()}]`,
       truncated,
@@ -810,7 +840,7 @@
   // rules (its own hidden state is the walker's to judge).
   function hiddenNow(el) {
     for (let c = el, a = parentOf(el), i = 0; a && i < 5000; c = a, a = parentOf(a), i++) {
-      if (isHidden(a) === true) return true
+      if (isHidden(a) === true || isClosed(a)) return true
       if (a.localName === 'details' && !a.open && c !== firstChildNamed(a, 'summary')) return true
     }
     return false
@@ -898,12 +928,12 @@
   function budgeted(fn) {
     work = 50_000
     cut = false
-    labelIndex = null
+    slots = new Map()
     try {
       return fn()
     } finally {
       work = Infinity
-      labelIndex = null
+      slots = null
     }
   }
 
