@@ -585,15 +585,22 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     })
   // What was set as the page reads it back: right after, and with its page wanted, once that
   // is done and has been read, as the page may have changed it by then, or put another
-  // element in its place. If that can't be told any more, what it was at first.
+  // element in its place. If that can't be told any more, what it was at first (once).
   async function readBack(a, going, read) {
     const first = await read()
     if (!going.wantsPage) return first
     await going.watched()
-    return (await stateThen(a, going, read)) ?? first
+    return (await stateThen(a, going, read)) ?? { ...first, once: true }
   }
   const LEFT =
     'Its element has left the page since: the page may have put another one in its place. Check what that holds.'
+  const ONCE =
+    "That is how it was right after: its page couldn't be asked again once it was done, as when it goes on to another one."
+  // What a result says of a readback: why it isn't verified, or if it is, whether once only.
+  const readNote = (verified, after, why) => {
+    const note = after.left ? LEFT : verified ? after.once && ONCE : why
+    return note ? { note } : {}
+  }
 
   async function type({ ref, text, clear = true, submit = false }, { going, signal } = {}) {
     text = String(text ?? '')
@@ -605,7 +612,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     const read = () => a.read('readState', { id })
     const typed = () => (submit ? read() : readBack(a, going, read))
     let verified
-    let extra = {}
+    let extra
     if (a.pre.kind === 'editable') {
       // A content-editable area or an editor built on one: the browser's own
       // editing command, so the editor gets the beforeinput and input it handles.
@@ -625,13 +632,14 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         (clear !== false || readable(prior)) &&
         editableMatches(prior?.text ?? '', after.text, text, clear) &&
         replacedExactly(ins.before, after.stored, text)
-      if (!verified)
-        extra = {
-          note: after.left
-            ? LEFT
-            : 'The editor changed or turned down the text (its own input handling); take a snapshot to see what it holds.',
-          ...(readable(after) ? { value: after.text.slice(0, 200) } : {}),
-        }
+      extra = {
+        ...readNote(
+          verified,
+          after,
+          'The editor changed or turned down the text (its own input handling); take a snapshot to see what it holds.',
+        ),
+        ...(!verified && readable(after) ? { value: after.text.slice(0, 200) } : {}),
+      }
     } else {
       // A field: focus, beforeinput, the value through the browser's own
       // setter (so frameworks that track the value they set see a change),
@@ -660,13 +668,14 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       const after = await typed()
       if (after.type === 'password' || after.wasPassword !== false) password = true
       verified = after.matchesSet === true
+      extra = readNote(
+        verified,
+        after,
+        'The page changed the value after it was set (its own input handling).',
+      )
       if (verified && a.pre.normalized && !password)
-        extra = { note: `the field keeps it in its own form: ${JSON.stringify(after.value)}` }
-      if (!verified)
-        extra = {
-          note: after.left ? LEFT : 'The page changed the value after it was set (its own input handling).',
-          ...(!password && typeof after.value === 'string' ? { value: after.value.slice(0, 200) } : {}),
-        }
+        extra.note = `the field keeps it in its own form: ${JSON.stringify(after.value)}${extra.note ? `. ${extra.note}` : ''}`
+      if (!verified && !password && typeof after.value === 'string') extra.value = after.value.slice(0, 200)
     }
     const result = {
       tabId: a.tabId,
@@ -723,13 +732,11 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       tabId: a.tabId,
       done: `selected ${names} in ${ref}`,
       verified,
-      ...(verified
-        ? {}
-        : {
-            note: after.left
-              ? LEFT
-              : 'The page changed the selection after it was made (its own handling); take a snapshot to see it.',
-          }),
+      ...readNote(
+        verified,
+        after,
+        'The page changed the selection after it was made (its own handling); take a snapshot to see it.',
+      ),
       ...(await where(a.tabId)),
     }
   }
@@ -817,13 +824,11 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       tabId: a.tabId,
       done: `put ${files.map((f) => `${f.name} (${KB(f.bytes.length)})`).join(', ')} on ${which}, ${ref}, and fired input and change`,
       verified,
-      ...(verified
-        ? {}
-        : {
-            note: after.left
-              ? LEFT
-              : "The file input doesn't hold exactly those files now: the page may have taken them, or turned them down. Take a snapshot to see before uploading them again.",
-          }),
+      ...readNote(
+        verified,
+        after,
+        "The file input doesn't hold exactly those files now: the page may have taken them, or turned them down. Take a snapshot to see before uploading them again.",
+      ),
       ...(await where(a.tabId)),
     }
   }

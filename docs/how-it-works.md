@@ -232,9 +232,10 @@ the click.
   `upload_file` checks names and sizes on the file input. Server receipt is a
   separate question. With `snapshot` the state is read again once the page is
   done, as the page may have changed it by then or put another element in its
-  place. With `submit` it is the one from right before Enter, since that often
-  empties the field. A click returns `verified: false` even when the expected
-  click event arrived.
+  place. If the page has gone on to another one by then, the first reading
+  counts, and `note` says so. With `submit` it is the one from right before
+  Enter, since that often empties the field. A click returns `verified: false`
+  even when the expected click event arrived.
 - `observed` records evidence such as navigation, an address change, tab
   closure, child tabs and DOM changes. The watch starts before the step and
   ends [once that has calmed down](#when-a-page-is-done), about half a second

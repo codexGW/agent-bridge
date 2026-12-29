@@ -1176,6 +1176,9 @@ test('what was set is read back once the page is done, if that is wanted', async
       const { result } = await act(setOff, { method, step, ...params, snapshot })
       assert.equal(result.verified, verified, `${method}, ${snapshot}`)
       assert.equal(/^Its element has left the page since/.test(result.note), setOff === replaces, method)
+      assert.equal(/^That is how it was right after: /.test(result.note), setOff === goesOn, method)
+      const why = /^The (page|editor) changed|^The file input doesn't hold exactly/
+      assert.equal(why.test(result.note), setOff === takesBack && !verified, method)
       if (snapshot) assert.equal(shows(result), sees)
       // Without its page that isn't read twice.
       const last = did.slice(did.lastIndexOf(step))
@@ -1235,7 +1238,10 @@ test('what was set in a frame that the page then takes out is not verified', asy
     gone.clear()
     assert.equal(error, undefined, what)
     assert.equal(result.verified, verified, what)
-    assert.equal(/^Its element has left the page since/.test(result.note), !verified, what)
+    assert.match(
+      result.note,
+      verified ? /^That is how it was right after: / : /^Its element has left the page/,
+    )
   }
   delete page.readState
 })
