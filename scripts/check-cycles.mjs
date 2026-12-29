@@ -16,7 +16,7 @@ if (!vm.SourceTextModule) {
 const { values } = parseArgs({ options: { root: { type: 'string' } } })
 const root = resolve(values.root ?? '.')
 const layers = new Map([
-  ['protocol.js', 'refs.js'], ['desktop.js', 'dialogs.js', 'downloads.js', 'network.js'], ['tabs.js'],
+  ['protocol.js', 'refs.js'], ['desktop.js', 'dialogs.js', 'downloads.js', 'bodies.js', 'network.js'], ['tabs.js'],
   ['pages.js'], ['actions.js', 'settle.js', 'wait.js'], ['api.js'], ['background.js'],
 ].flatMap((names, layer) => names.map(name => ['extension/' + name, layer])))
 

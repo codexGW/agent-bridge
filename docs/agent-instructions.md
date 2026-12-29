@@ -44,6 +44,9 @@ pages you build or preview yourself.
   in code as it is, paste it: `browser_api` with
   `navigator.clipboard.writeText`, then `press_key` with `Control+V`. That
   replaces what is on my clipboard.
+- To see what a page sends to its server and gets back, call
+  `network_requests` with `bodies: true`, let the page do it again, such as
+  with a reload, and call once more.
 - A real click can switch tabs. A new minimized agents' window may need
   me to show it once for real clicks. Real keys, real typing and typing
   into a prompt can bring the window forward.

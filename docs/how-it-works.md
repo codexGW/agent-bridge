@@ -1,6 +1,6 @@
 # How Agent Bridge works
 
-Agent Bridge 1.3.0 connects an MCP client to a running Zen session on Linux
+Agent Bridge 1.4.0 connects an MCP client to a running Zen session on Linux
 with X11. The extension owns browser state. A Node.js native host handles
 local files and desktop operations. Each client starts its own Node.js MCP
 server. Both Node processes use only built-in modules at runtime.
@@ -98,7 +98,7 @@ or stay within a layer as long as the graph remains acyclic.
 | Layer | Modules | Responsibility |
 | --- | --- | --- |
 | 0 | `protocol.js`, `refs.js` | Shared constants, ref allocation and lookup |
-| 1 | `desktop.js`, `dialogs.js`, `downloads.js`, `network.js` | Host requests, input turns, focus, dialog checks, downloads and request history |
+| 1 | `bodies.js`, `desktop.js`, `dialogs.js`, `downloads.js`, `network.js` | Host requests, input turns, focus, dialog checks, downloads, request history and bodies |
 | 2 | `tabs.js` | Window selection, tab lifecycle and load outcomes |
 | 3 | `pages.js` | Document access, page reads and geometry |
 | 4 | `actions.js`, `settle.js`, `wait.js` | Action steps, desktop gestures, what they set off and what is waited for |
@@ -623,18 +623,77 @@ page and any follow-up dialog before deciding what to do next.
 
 ## Network history and browser APIs
 
-Passive `webRequest` listeners retain up to 500 rows and about 4 MiB per
-tab, keeping the newest row whole. Redirect hops have separate rows.
-Tab `-1` holds traffic without a tab. Headers can include cookies and
-tokens. Bodies and WebSocket messages are absent. Clearing drops finished
-rows for that tab, including rows outside the filter. Closing or discarding
-a tab removes its history. A session marker reveals capture loss after
-a background restart.
+Passive `webRequest` listeners retain up to 500 rows and about 4 MiB per tab,
+keeping the newest row whole. Redirect hops have separate rows. A request that
+Firefox sends again to sign in keeps its row, which says so. Tab `-1` holds
+traffic without a tab. Headers can include cookies and tokens. WebSocket
+messages are absent. Clearing drops finished rows for that tab, including rows
+outside the filter. Closing or discarding a tab removes its history. A session
+marker reveals capture loss after a background restart.
 
 `browser_api` resolves a path under `browser` or `navigator`, lists
 namespace members or calls a method on its owning object with JSON
 arguments. It describes non-JSON values with `$type` where possible.
 A single request cannot subscribe to an event stream.
+
+### Request and response bodies
+
+The first call of `network_requests` with `bodies: true` starts to keep the
+bodies of its tab, so it shows none yet. That goes on until 15 minutes after
+the last such call. A call with `bodies: false`, closing or discarding the tab
+and turning off the bridge end it at once. In each case what was kept is
+forgotten.
+
+What a request sends comes with the event that announces it: the fields of a
+form, with the names of its files, or the bytes that a script sent. Firefox
+gives neither the fields of a form over 1 MiB nor what a file holds, and the
+result says so. Bytes are read in the charset that the request's `Content-Type`
+names, or as UTF-8, and so is what comes back.
+
+For what comes back, Firefox lets an add-on put a filter in the response's way.
+`bodies.js` hands every piece on to the page as it arrives, unchanged, and
+keeps a copy. The listeners that do this name the tab and the kinds of
+requests: documents, frames, fetches and XHR. Everything else in the tab and
+all other tabs go past the add-on. A response in that tab takes about 0.2 ms
+longer, and the events of a stream still arrive one by one.
+
+After 1 MiB of a response the browser goes on without the add-on, and about 16
+MiB are kept for a tab, the newest. A body goes with its row, if that is
+cleared or pushed out by newer ones. Responses that aren't text by their type
+are left alone, and so are downloads. `maxChars` says how much of each is
+shown, 2,000 characters by default.
+
+An empty body may be one that the page wasn't given. Firefox ends a response
+with nothing, and without a failure, if its CORS headers don't let the page
+have it or if it isn't packed as its `Content-Encoding` says. So the line of an
+empty body names both.
+
+The body of a 401 or 407 that asks for a sign-in which Firefox knows (Basic,
+Digest, NTLM or Negotiate) isn't kept either, and its line says so. Firefox may
+sign in by itself, and what comes back then passes through a filter that was
+put on the first response, whatever its type. Those that ask for something
+else, such as a token, are shown.
+
+A page's requests that a service worker answers have no body here. The requests
+that the worker makes for them are under tab `-1`, which takes `bodies: true`
+as well.
+
+While bodies are kept, a script isn't told when its response breaks off, such
+as when the server goes away. Firefox tells the filter only that the response
+has ended, and gives the script what came as if it were whole. The row shows
+the failure, and the body's line says that the page isn't told. After 1 MiB,
+when the filter is gone, the script is told, and pages and frames always are.
+Nor is it told of a compressed response that isn't packed as it says or was
+damaged on the way. It gets what Firefox could unpack, which may be nothing or
+end in wrong text, and the row and the body's line don't show it. All this goes
+for a service worker too while the bodies of tab `-1` are kept. To see how a
+page deals with such failures, call with `bodies: false` first.
+
+Firefox puts up no prompt for the two permissions this needs,
+`webRequestBlocking` and `webRequestFilterResponse`. If the add-on's process
+crashes while a response passes through, Firefox breaks that response off, and
+the page sees a failed request. Turning off the bridge or reloading the add-on
+in the middle of one does no harm.
 
 See the [architecture map](architecture.md), [verification guide](verification.md)
 and [manual release check](release-check.md) for code boundaries and tests.

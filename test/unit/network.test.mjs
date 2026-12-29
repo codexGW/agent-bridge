@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
+import { FOR_MS, MAX_BODY, MAX_KEPT } from '../../extension/bodies.js'
 import {
   lastAnswer,
   networkRequests,
@@ -19,12 +20,17 @@ function fakeStorage() {
     set: async (o) => void Object.assign(data, o),
   }
 }
+// As Firefox does, it goes by the tab and the types that a listener was added for.
 const event = () => {
-  const fns = []
+  const on = new Map() // listener -> [filter, options]
   return {
-    addListener: (fn) => fns.push(fn),
-    removeListener: (fn) => fns.includes(fn) && fns.splice(fns.indexOf(fn), 1),
-    fire: (...args) => [...fns].forEach((fn) => fn(...args)),
+    on,
+    addListener: (fn, ...how) => on.set(fn, how),
+    removeListener: (fn) => on.delete(fn),
+    fire: (d, ...more) => {
+      for (const [fn, [{ tabId = d.tabId, types } = {}]] of [...on])
+        if (tabId === d.tabId && (!types || types.includes(d.type))) fn(d, ...more)
+    },
   }
 }
 const state = { tabs: [] }
@@ -43,6 +49,7 @@ const browser = (globalThis.browser = {
     [
       'onBeforeRequest',
       'onSendHeaders',
+      'onHeadersReceived',
       'onResponseStarted',
       'onBeforeRedirect',
       'onCompleted',
@@ -51,13 +58,36 @@ const browser = (globalThis.browser = {
   ),
 })
 const wr = browser.webRequest
+// Responses that pass through the add-on: what the page gets of each, and as in Firefox, which
+// calls fit where it is.
+const filters = []
+wr.filterResponseData = (requestId) => {
+  const to = (status, ...from) => {
+    assert.ok(from.includes(f.status), `${status} while ${f.status}`)
+    f.status = status
+  }
+  const f = {
+    requestId,
+    status: 'uninitialized',
+    page: [],
+    write: (data) => (to('transferringdata', 'transferringdata'), f.page.push(data)),
+    disconnect: () => to('disconnected', 'transferringdata', 'finishedtransferringdata'),
+    close: () => to('closed', 'transferringdata', 'finishedtransferringdata'),
+    start: () => (to('transferringdata', 'uninitialized'), f.onstart({})),
+    piece: (data) => (f.status === 'transferringdata' ? f.ondata({ data }) : f.page.push(data)),
+    stop: () => f.status === 'transferringdata' && (to('finishedtransferringdata', f.status), f.onstop({})),
+  }
+  filters.push(f)
+  return f
+}
 let reqId = 0
 let clockMs = Date.UTC(2026, 10, 17, 12)
 // One request, as Firefox reports it: started, its headers sent, then as
 // end says: a redirect; a response that starts (status and headers) and
 // completes ("done"), is cut short ("cut") or goes on ("streaming"); a
-// failure before any response ("failed"); or nothing yet ("open").
-// Returns its requestId.
+// failure before any response ("failed"); or nothing yet ("open"). body is
+// what it sends, and pieces are what the page is to get, through the filters
+// put in the way. Returns its requestId.
 function fireRequest(
   tabId,
   url,
@@ -76,11 +106,13 @@ function fireRequest(
     parentFrameId = frameId ? 0 : -1,
     originUrl,
     end = 'done',
+    body = null,
+    pieces = [],
   } = {},
 ) {
   const from = { frameId, parentFrameId, ...(originUrl ? { originUrl } : {}) }
   const base = { requestId: id, tabId, url, method, type, ...from }
-  wr.onBeforeRequest.fire({ ...base, timeStamp: (clockMs += 10) })
+  wr.onBeforeRequest.fire({ ...base, timeStamp: (clockMs += 10), requestBody: body })
   wr.onSendHeaders.fire({ ...base, timeStamp: clockMs, requestHeaders: sent })
   const at = clockMs + ms
   if (end === 'redirect')
@@ -92,6 +124,16 @@ function fireRequest(
       responseHeaders: got,
       fromCache: false,
     })
+  if (!['failed', 'open'].includes(end))
+    wr.onHeadersReceived.fire({
+      ...base,
+      statusCode: status,
+      responseHeaders: redirect ? [...got, { name: 'Location', value: redirect }] : got,
+    })
+  const passes = filters.filter((f) => f.requestId === id && f.status === 'uninitialized')
+  for (const f of passes) f.start()
+  for (const piece of pieces) for (const f of passes) f.piece(piece)
+  if (end !== 'streaming') for (const f of passes) f.stop()
   if (['done', 'cut', 'streaming'].includes(end))
     wr.onResponseStarted.fire({
       ...base,
@@ -164,6 +206,19 @@ test('network: a row says when, method, status, type, MIME type, duration, Conte
     'GET 200 stylesheet 5 ms (cache) (frame) https://a.example/kept.css',
   ])
   assert.match(rows[6], /^GET pending xmlhttprequest in flight \(\d+ ms so far\) https:\/\/a\.example\/slow$/)
+})
+
+test('network: a request that Firefox sends again to sign in stays in its row, which ends with the answer', async () => {
+  const url = 'https://b.example/signed'
+  const id = fireRequest(2, url, { sent: [{ name: 'Accept', value: '*/*' }], end: 'open' })
+  fireRequest(2, url, { id, sent: [{ name: 'Authorization', value: 'Basic YQ==' }], ms: 7 })
+  const text = await listed({ tabId: 2, headers: true, clear: true, urlPattern: 'signed' })
+  assert.equal(rowsOf(text).length, 1)
+  assert.deepEqual(block(text, url), [
+    `GET 200 xmlhttprequest 17 ms (sent again to sign in) ${url}`,
+    '  > Authorization: Basic YQ==',
+  ])
+  assert.equal(rowsOf(await listed({ tabId: 2 })).length, 0)
 })
 
 test('network: headers: every one as sent and received, values whole, a repeated header once per value', async () => {
@@ -449,4 +504,512 @@ test('network: when a tab got the last answer its page may show, of those asked 
   }
   stopCapture()
   assert.equal(lastAnswer(81, since), -Infinity)
+})
+
+// ---------- bodies ----------
+const utf8 = (text) => new TextEncoder().encode(text).buffer
+const é = new Uint8Array([0xe9]).buffer // in some charsets
+const type = (value) => [{ name: 'content-type', value }]
+const JSON_TYPE = type('application/json')
+const NONE = '  < body: empty, or kept from the page by its CORS or Content-Encoding headers'
+const api = 'https://b.example/api'
+const raw = (...parts) => ({ raw: parts.map((p) => (typeof p === 'string' ? { bytes: utf8(p) } : p)) })
+const perTab = () =>
+  [wr.onBeforeRequest, wr.onHeadersReceived].flatMap((e) =>
+    [...e.on.values()].filter(([where]) => where.tabId !== undefined),
+  )
+
+test('bodies: kept from the first call that asks for them, for its tab alone', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] }) // until the last of these
+  await startCapture()
+  const sends = {
+    method: 'POST',
+    body: raw('{"a":', '1}'),
+    got: JSON_TYPE,
+    pieces: [utf8('{"b":'), utf8('2}')],
+  }
+  fireRequest(2, api, sends)
+  let text = await listed({ tabId: 2, bodies: true })
+  assert.match(
+    text,
+    /\nBodies are kept for this tab from now on, until 15 minutes after the last call with bodies: true\. Make the requests again to see theirs\.\n/,
+  )
+  assert.equal(block(text, api).length, 1)
+  assert.equal(filters.length, 0)
+  const where = { urls: ['<all_urls>'], tabId: 2 }
+  assert.deepEqual(perTab(), [
+    [where, ['requestBody']],
+    [
+      { ...where, types: ['main_frame', 'sub_frame', 'xmlhttprequest', 'json', 'other'] },
+      ['blocking', 'responseHeaders'],
+    ],
+  ])
+  fireRequest(1, 'https://a.example/api', sends)
+  fireRequest(2, `${api}?2`, sends)
+  assert.equal(filters.length, 1)
+  assert.deepEqual([filters[0].page, filters[0].status], [sends.pieces, 'closed'])
+  text = await listed({ tabId: 2, bodies: true })
+  const since = /\nBodies kept since \d\d:(\d\d):(\d\d\.\d{3})\.\n/.exec(text)
+  assert.ok((Date.now() / 1000 - since[1] * 60 - since[2] + 3600) % 3600 < 5, text)
+  assert.deepEqual(block(text, `${api}?2`).slice(1), [
+    '  > body (7 characters): {"a":1}',
+    '  < body (7 characters): {"b":2}',
+  ])
+  assert.equal(perTab().length, 2)
+  text = await listed({ tabId: 2, headers: true })
+  assert.ok(!text.includes('> body') && !text.includes('Bodies'), text)
+  // Each comes after its headers.
+  text = await listed({ tabId: 2, headers: true, bodies: true, urlPattern: '2$' })
+  assert.deepEqual(block(text, `${api}?2`).slice(1), [
+    '  < content-type: application/json',
+    '  > body (7 characters): {"a":1}',
+    '  < body (7 characters): {"b":2}',
+  ])
+  for (let i = 0; i < 12; i++) fireRequest(2, `https://b.example/more${i}`)
+  assert.equal(rowsOf(await listed({ tabId: 2, bodies: true })).length, 10)
+})
+
+test('bodies: what a request sent, as Firefox gives it', async () => {
+  for (const [body, ...lines] of [
+    [null],
+    [
+      { formData: { user: ['ada'], file: ['a.txt'] } },
+      '  > form (33 characters): {"user":["ada"],"file":["a.txt"]}',
+    ],
+    [raw('one\ntwo'), '  > body (7 characters): one\ntwo'],
+    [raw({ bytes: new Uint8Array([1, 0, 2]).buffer }), '  > body: 3 bytes, not text'],
+    // A last character whose bytes aren't all there, and one that was cut.
+    [raw('a=', { bytes: utf8('é').slice(0, 1) }), '  > body (3 characters): a=\ufffd'],
+    [
+      raw('the start', { bytes: utf8('é').slice(0, 1), truncated: true, originalSize: 99 }),
+      '  > body (the first 9 characters): the start',
+    ],
+    [raw({ file: '<file>' }), '  > body: a file, which Firefox does not show'],
+    [
+      raw('before ', { file: '<file>' }, ' after'),
+      '  > body (13 characters, and a file, which Firefox does not show): before  after',
+    ],
+    [raw(''), '  > body: empty'],
+    // A form without a field, or one that came as a stream.
+    [{ formData: {} }, '  > form: empty, or over 1 MiB, which Firefox does not show'],
+    [
+      { error: 'The request body is streamed and cannot be read' },
+      '  > body: The request body is streamed and cannot be read',
+    ],
+  ]) {
+    fireRequest(2, 'https://b.example/sent', {
+      method: 'POST',
+      body,
+      status: 302,
+      end: 'redirect',
+      redirect: api,
+    })
+    const text = await listed({ tabId: 2, bodies: true, limit: 1 })
+    const at = text.split('\n').findIndex((l) => l.includes(' https://b.example/sent '))
+    assert.equal(
+      text
+        .split('\n')
+        .slice(at + 1)
+        .join('\n'),
+      lines.join('\n'),
+    )
+  }
+  // In the charset that its header names, which a form's fields no longer have.
+  const cyrillic = { method: 'POST', sent: type('text/plain; charset=windows-1251') }
+  fireRequest(2, api, { ...cyrillic, body: raw({ bytes: é }) })
+  fireRequest(2, api, { ...cyrillic, body: { formData: { a: ['é'] } } })
+  assert.deepEqual(
+    (await listed({ tabId: 2, bodies: true, limit: 2 })).split('\n').filter((l) => l.startsWith('  > ')),
+    ['  > body (1 character): й', '  > form (11 characters): {"a":["é"]}'],
+  )
+})
+
+test('bodies: what came back, in any charset, and what is none or no text', async () => {
+  const UNTOLD = "; it broke off there, which the page isn't told while bodies are kept"
+  const breaks = { got: JSON_TYPE, end: 'cut', error: 'NS_ERROR_NET_PARTIAL_TRANSFER' }
+  const moved = [...JSON_TYPE, { name: 'Location', value: '/there' }]
+  const asks = (...values) => [...JSON_TYPE, ...values.map((value) => ({ name: 'WWW-Authenticate', value }))]
+  const signsIn = '  < body: not kept, since Firefox may sign in and get the page another answer'
+  for (const [how, ...lines] of [
+    [{ got: [], pieces: [utf8('no type')] }, '  < body (7 characters): no type'],
+    [
+      { got: type('text/html'), type: 'main_frame', pieces: [utf8('<p>\n</p>')] },
+      '  < body (8 characters): <p>\n</p>',
+    ],
+    [{ got: type('text/plain; charset=iso-8859-1'), pieces: [é] }, '  < body (1 character): é'],
+    [{ got: type('text/plain; CHARSET="Windows-1251"; x=y'), pieces: [é] }, '  < body (1 character): й'],
+    [{ got: type('text/plain;charset=windows-1251;x=y'), pieces: [é] }, '  < body (1 character): й'],
+    [
+      { got: type('text/plain; nocharset=utf-8;charset=iso-8859-1, text/plain'), pieces: [é] },
+      '  < body (1 character): é',
+    ],
+    [{ got: type('text/plain; charset=none'), pieces: [utf8('é')] }, '  < body (1 character): é'],
+    [{ got: type('text/plain; charset = windows-1251'), pieces: [é] }, '  < body (1 character): \ufffd'],
+    [
+      { got: type('text/plain; log="x\\";charset=utf-8"; charset=windows-1251'), pieces: [é] },
+      '  < body (1 character): й',
+    ],
+    [{ got: type('text/plain; log=";charset=windows-1251'), pieces: [é] }, '  < body (1 character): \ufffd'],
+    [
+      { got: type('text/plain; charset=windows-1251; charset=utf-8'), pieces: [é] },
+      '  < body (1 character): й',
+    ],
+    // A character whose bytes come in two pieces, and one that is no UTF-8.
+    [{ got: JSON_TYPE, pieces: [utf8('é').slice(0, 1), utf8('é').slice(1)] }, '  < body (1 character): é'],
+    [{ got: JSON_TYPE, pieces: [é, utf8('!')] }, '  < body (2 characters): \ufffd!'],
+    // One that isn't all there at the end, or not yet.
+    [{ got: JSON_TYPE, pieces: [utf8('aé').slice(0, 2)] }, '  < body (2 characters): a\ufffd'],
+    [
+      { got: JSON_TYPE, pieces: [utf8('aé').slice(0, 2)], end: 'streaming' },
+      '  < body (1 character, more may come): a',
+    ],
+    [{ got: JSON_TYPE, pieces: [new Uint8Array([0, 1]).buffer] }, '  < body: 2 bytes, not text'],
+    [{ got: JSON_TYPE }, NONE],
+    [{ got: JSON_TYPE, status: 500, pieces: [utf8('why')] }, '  < body (3 characters): why'],
+    [{ got: JSON_TYPE, status: 300, pieces: [utf8('which')] }, '  < body (5 characters): which'],
+    [{ got: moved, status: 201, pieces: [utf8('made')] }, '  < body (4 characters): made'],
+    [{ got: moved, status: 409, pieces: [utf8('there')] }, '  < body (5 characters): there'],
+    [{ got: JSON_TYPE, status: 302, pieces: [utf8('where')] }, '  < body (5 characters): where'],
+    ...[300, 305, 306, 399].map((status) => [
+      { got: moved, status, pieces: [utf8('there')] },
+      '  < body (5 characters): there',
+    ]),
+    // A filter put there would get what comes back once Firefox has signed in.
+    ...['Basic realm="x"', 'digest realm="x", nonce="y"', 'NTLM', 'Negotiate abc', 'Basic'].map((value) => [
+      { got: asks(value), status: 401, passes: 0 },
+      signsIn,
+    ]),
+    [{ got: asks('Bearer realm="x"', 'Basic realm="x"'), status: 401, passes: 0 }, signsIn],
+    [{ got: asks('Bearer realm="x"\nBasic realm="x"'), status: 401, passes: 0 }, signsIn],
+    [{ got: asks('Bearer realm="x", Basic realm="x"'), status: 401, passes: 0 }, signsIn],
+    [{ got: asks('Basic realm="x"'), status: 401, end: 'streaming', passes: 0 }, signsIn],
+    [
+      {
+        got: [...JSON_TYPE, { name: 'Proxy-Authenticate', value: 'Basic realm="x"' }],
+        status: 407,
+        passes: 0,
+      },
+      signsIn,
+    ],
+    // It knows no other way.
+    [
+      {
+        got: asks('Bearer realm="the \\", basic users", scope=basic', 'Basics x'),
+        status: 401,
+        pieces: [utf8('why')],
+      },
+      '  < body (3 characters): why',
+    ],
+    [{ got: JSON_TYPE, status: 401, pieces: [utf8('why')] }, '  < body (3 characters): why'],
+    [{ got: asks('Basic realm="x"'), status: 403, pieces: [utf8('why')] }, '  < body (3 characters): why'],
+    [{ got: asks('Basic realm="x"'), status: 407, pieces: [utf8('why')] }, '  < body (3 characters): why'],
+    [{ got: type('multipart/mixed; boundary=x'), pieces: [utf8('--x')] }, '  < body (3 characters): --x'],
+    [
+      { got: JSON_TYPE, body: raw('ask'), pieces: [utf8('so ')], end: 'streaming' },
+      '  > body (3 characters): ask',
+      '  < body (3 characters, more may come): so ',
+    ],
+    [{ got: null, pieces: [utf8('no headers')] }, '  < body (10 characters): no headers'],
+    [{ got: JSON_TYPE, end: 'streaming' }],
+    [
+      { got: JSON_TYPE, pieces: [utf8('half')], end: 'cut', error: 'NS_BINDING_ABORTED' },
+      '  < body (4 characters): half',
+    ],
+    // A script that waits for it isn't told that it broke off, but Firefox itself is of a page.
+    [{ ...breaks, pieces: [utf8('half')] }, `  < body (4 characters${UNTOLD}): half`],
+    [{ ...breaks, pieces: [new Uint8Array(3).buffer] }, `  < body: 3 bytes, not text${UNTOLD}`],
+    [{ ...breaks, type: 'sub_frame', pieces: [utf8('half')] }, '  < body (4 characters): half'],
+    // Refused: the row says why.
+    [{ got: JSON_TYPE, end: 'cut', error: 'NS_ERROR_DOM_CORP_FAILED' }],
+    // None that may hold text, or that need not wait for us.
+    [{ got: JSON_TYPE, method: 'HEAD', passes: 0 }],
+    ...[301, 302, 303, 307, 308].map((status) => [{ got: moved, status, passes: 0 }]),
+    [{ got: JSON_TYPE, status: 204, passes: 0 }],
+    [{ got: JSON_TYPE, status: 205, passes: 0 }],
+    [{ got: JSON_TYPE, status: 304, passes: 0 }],
+    [{ got: [{ name: 'Content-Type', value: 'image/png' }], passes: 0 }],
+    [{ got: type('application/octet-stream; name="a.json"'), passes: 0 }],
+    [{ got: type('application/vnd.openxmlformats-officedocument.wordprocessingml.document'), passes: 0 }],
+    [{ got: type('application/vnd.oasis.opendocument.text'), passes: 0 }],
+    [{ got: type('multipart/x-mixed-replace; boundary=x'), passes: 0 }],
+    [{ got: type('text/javascript'), type: 'script', passes: 0 }],
+    [{ got: type('text/css'), type: 'stylesheet', passes: 0 }],
+    [{ got: type('image/svg+xml'), type: 'image', passes: 0 }],
+  ]) {
+    filters.length = 0
+    fireRequest(2, 'https://b.example/got', how)
+    const text = await listed({ tabId: 2, bodies: true, limit: 1 })
+    const what = JSON.stringify(how)
+    assert.deepEqual(text.split(' https://b.example/got')[1], ['', ...lines].join('\n'), what)
+    assert.equal(filters.length, how.passes ?? 1, what)
+    assert.deepEqual(filters[0]?.page ?? [], how.pieces ?? [], what)
+  }
+  filters.length = 0
+  for (const mime of [
+    'text/csv',
+    'APPLICATION/JSON',
+    'application/ld+json',
+    'application/xhtml+xml',
+    'application/javascript',
+    'application/x-www-form-urlencoded',
+    'application/yaml',
+    'application/graphql',
+  ])
+    fireRequest(2, api, { got: [{ name: 'Content-Type', value: mime }] })
+  assert.equal(filters.length, 8)
+  // A response that becomes a download never starts to pass, and none of it is known.
+  filters.length = 0
+  const id = fireRequest(2, 'https://b.example/file', { end: 'open' })
+  const headers = {
+    requestId: id,
+    tabId: 2,
+    type: 'main_frame',
+    statusCode: 200,
+    responseHeaders: type('text/csv'),
+  }
+  wr.onHeadersReceived.fire(headers)
+  filters[0].onerror?.({})
+  wr.onCompleted.fire({ requestId: id, tabId: 2, statusCode: 200, timeStamp: clockMs })
+  assert.equal(block(await listed({ tabId: 2, bodies: true }), 'https://b.example/file').length, 1)
+  // With two in the way, as of a copy that is asked for in part, the body is there once.
+  const twice = fireRequest(2, 'https://b.example/twice', { end: 'open' })
+  for (const statusCode of [401, 200]) wr.onHeadersReceived.fire({ ...headers, requestId: twice, statusCode })
+  const both = filters.filter((f) => f.requestId === twice)
+  for (const f of both) f.start()
+  for (const f of both) f.piece(utf8('in'))
+  assert.equal(
+    block(await listed({ tabId: 2, bodies: true }), 'https://b.example/twice')[1],
+    '  < body (2 characters, more may come): in',
+  )
+  // Of several under way each gets its own, and one from before the capture none.
+  filters.length = 0
+  const [one] = ['one', 'two'].map((x) => fireRequest(2, `https://b.example/${x}`, { end: 'open' }))
+  wr.onHeadersReceived.fire({ ...headers, requestId: 'unknown' })
+  wr.onHeadersReceived.fire({ ...headers, requestId: one })
+  assert.deepEqual(
+    filters.map((f) => f.requestId),
+    [one],
+  )
+  filters[0].start()
+  filters[0].piece(utf8('first'))
+  const text = await listed({ tabId: 2, bodies: true })
+  assert.equal(block(text, 'https://b.example/one')[1], '  < body (5 characters, more may come): first')
+  assert.equal(block(text, 'https://b.example/two').length, 1)
+})
+
+test('bodies: of a request that Firefox sends again to sign in, what it sent and what the page got', async () => {
+  const url = 'https://b.example/signed'
+  const asks = {
+    tabId: 2,
+    type: 'xmlhttprequest',
+    statusCode: 401,
+    responseHeaders: [...type('text/html'), { name: 'WWW-Authenticate', value: 'Basic realm="x"' }],
+  }
+  const sends = { method: 'POST', body: raw('what is sent') }
+  for (const [got, ...lines] of [
+    [
+      { got: type('text/plain; charset=windows-1251'), pieces: [é] },
+      '  > body (12 characters): what is sent',
+      '  < body (1 character): й',
+    ],
+    [{ got: type('application/octet-stream') }, '  > body (12 characters): what is sent'],
+  ]) {
+    filters.length = 0
+    const id = fireRequest(2, url, { ...sends, end: 'open' })
+    wr.onHeadersReceived.fire({ ...asks, requestId: id })
+    assert.equal(filters.length, 0)
+    fireRequest(2, url, { ...sends, ...got, id })
+    assert.equal(filters.length, got.pieces ? 1 : 0)
+    const text = await listed({ tabId: 2, bodies: true, clear: true, urlPattern: 'signed' })
+    assert.equal(rowsOf(text).length, 1)
+    assert.match(block(text, url)[0], /^POST 200 xmlhttprequest \S+ 15 ms \(sent again to sign in\) /)
+    assert.deepEqual(block(text, url).slice(1), lines)
+  }
+})
+
+test('bodies: up to maxChars of each are shown, and the first 1 MiB kept', async () => {
+  const shows = async (more) => {
+    const text = await listed({ tabId: 2, bodies: true, limit: 1, ...more })
+    return text.split(` ${api}\n`)[1]
+  }
+  fireRequest(2, api, { got: JSON_TYPE, pieces: [utf8('é'.repeat(2001))] })
+  assert.equal(await shows(), `  < body (2000 of 2001 characters, see maxChars): ${'é'.repeat(2000)}`)
+  assert.equal(await shows({ maxChars: 2001 }), `  < body (2001 characters): ${'é'.repeat(2001)}`)
+  assert.equal(await shows({ maxChars: 1 }), '  < body (1 of 2001 characters, see maxChars): é')
+  const half = utf8('x'.repeat(MAX_BODY / 2))
+  for (const [pieces, says, status] of [
+    [[half, half], `3 of ${MAX_BODY} characters`, 'closed'],
+    [[half, half, utf8('y'), utf8('z')], '3 of the first 1048576 characters', 'disconnected'],
+    [[half, utf8('x'.repeat(MAX_BODY))], `3 of the first ${MAX_BODY} characters`, 'disconnected'],
+  ]) {
+    filters.length = 0
+    fireRequest(2, api, { body: { raw: pieces.map((bytes) => ({ bytes })) }, got: JSON_TYPE, pieces })
+    assert.equal(
+      await shows({ maxChars: 3 }),
+      `  > body (${says}, see maxChars): xxx\n  < body (${says}, see maxChars): xxx`,
+    )
+    // The page gets it all, and what is over goes past us.
+    assert.deepEqual([filters[0].page, filters[0].status], [pieces, status])
+  }
+  // Past that the page is told if it breaks off.
+  const over = [half, half, utf8('y')]
+  fireRequest(2, api, { got: JSON_TYPE, pieces: over, end: 'cut', error: 'NS_ERROR_NET_RESET' })
+  assert.equal(await shows({ maxChars: 1 }), '  < body (1 of the first 1048576 characters, see maxChars): x')
+})
+
+test('bodies: the oldest go once a tab has more than 16 MiB of them, their rows stay', async () => {
+  await listed({ tabId: 2, bodies: false })
+  await listed({ tabId: 2, bodies: true })
+  const piece = utf8('x'.repeat(MAX_BODY))
+  const most = MAX_KEPT / MAX_BODY
+  fireRequest(2, `${api}?empty`, { got: JSON_TYPE })
+  filters.length = 0
+  fireRequest(2, `${api}?0`, { got: JSON_TYPE, pieces: [utf8('first')], end: 'streaming' })
+  for (let i = 1; i <= most; i++) fireRequest(2, `${api}?${i}`, { got: JSON_TYPE, pieces: [piece] })
+  const text = await listed({ tabId: 2, bodies: true, limit: 500, maxChars: 1 })
+  assert.match(text, /\nBodies kept since [\d:.]+; older ones dropped: 1 \(about 16 MB are kept\)\.\n/)
+  assert.deepEqual(
+    [0, 1, most].map((i) => block(text, `${api}?${i}`).length),
+    [1, 2, 2],
+  )
+  assert.equal(block(text, `${api}?empty`)[1], NONE) // to forget it would make no room
+  // Its response is still coming: the browser goes on with it alone from the next piece on.
+  filters[0].piece(utf8('second'))
+  assert.equal(filters[0].status, 'disconnected')
+  assert.equal(filters[0].page.length, 2)
+  for (let i = 0; i < 2; i++) fireRequest(2, api, { got: JSON_TYPE, pieces: [piece] })
+  assert.match(await listed({ tabId: 2, bodies: true }), /; older ones dropped: 3 /)
+})
+
+test('bodies: those of rows that leave the history go with them, also what is still to come', async () => {
+  const piece = utf8('x'.repeat(MAX_BODY))
+  const most = MAX_KEPT / MAX_BODY
+  state.tabs.push({ id: 7, windowId: 1, url: 'https://b.example/', title: 'B too' })
+  const asks = (more) => listed({ tabId: 7, bodies: true, limit: 500, maxChars: 1, ...more })
+  const sends = { body: { raw: [{ bytes: piece }] } }
+  const fill = () => {
+    for (let i = 0; i < most / 2; i++) fireRequest(7, api, { ...sends, got: JSON_TYPE, pieces: [piece] })
+  }
+  const shown = (text) => text.split('\n').filter((l) => /^ {2}[<>] body \(1 of /.test(l)).length
+  await asks()
+  // Sent again to sign in, it still has what it sent once.
+  fireRequest(7, api, { ...sends, id: fireRequest(7, api, { ...sends, end: 'open' }) })
+  await asks({ clear: true })
+  fill()
+  let text = await asks({ clear: true })
+  assert.ok(shown(text) === most && !text.includes('older ones dropped'), text.slice(0, 900))
+  fill() // cleared, but only after that result
+  text = await asks()
+  assert.ok(shown(text) === most && !text.includes('older ones dropped'), text.slice(0, 900))
+  // One on its way and one that has yet to start stay when the others are cleared, with what they have.
+  await asks({ clear: true })
+  filters.length = 0
+  const going = { got: JSON_TYPE, pieces: [utf8('first')], end: 'streaming' }
+  fireRequest(7, `${api}?on`, going)
+  const waiting = fireRequest(7, `${api}?waiting`, { end: 'open' })
+  wr.onHeadersReceived.fire({
+    ...{ requestId: waiting, tabId: 7, type: 'xmlhttprequest', statusCode: 200 },
+    responseHeaders: JSON_TYPE,
+  })
+  assert.equal(filters.length, 2)
+  assert.match(
+    await asks({ clear: true }),
+    /\nCleared: 0 finished requests are gone; 2 still in flight stay\.\n/,
+  )
+  filters[0].piece(utf8('more'))
+  assert.equal(
+    block(await asks(), `${api}?on`)[1],
+    '  < body (1 of 9 characters, see maxChars, more may come): f',
+  )
+  // Then 500 others push them out.
+  const both = filters.slice()
+  for (let i = 0; i < MAX_ROWS; i++) fireRequest(7, `${api}?${i}`)
+  both[1].start()
+  for (const f of both) f.piece(piece)
+  assert.deepEqual(
+    both.map((f) => [f.status, f.page.length]),
+    [
+      ['disconnected', 3],
+      ['disconnected', 1],
+    ],
+  )
+  fill()
+  text = await asks()
+  assert.ok(shown(text) === most && !text.includes('older ones dropped'), text.slice(0, 900))
+  await asks({ bodies: false })
+})
+
+test('bodies: that ends when told to, 15 minutes after the last call for them, and with the tab or the capture', async () => {
+  const later = async (ms) => mock.timers.tick(ms)
+  const asks = (params) => listed({ tabId: 2, ...params })
+  const first = { got: JSON_TYPE, pieces: [utf8('first')], end: 'streaming' }
+  for (const [what, ends] of [
+    ['told to', () => asks({ bodies: false })],
+    [
+      '15 minutes after the last call for them',
+      async () => {
+        await later(FOR_MS - 1)
+        await asks({ bodies: true })
+        await later(FOR_MS - 1)
+        await asks()
+        assert.equal(perTab().length, 2)
+        await later(1)
+      },
+    ],
+    ['the tab unloaded', () => browser.tabs.onUpdated.fire(2, { discarded: true }, {})],
+    ['turned off', () => stopCapture()],
+    ['the tab closed', () => browser.tabs.onRemoved.fire(2, {})],
+  ]) {
+    await startCapture()
+    browser.tabs.onUpdated.fire(2, { discarded: false }, {})
+    await asks({ bodies: false })
+    await asks({ bodies: true, clear: true })
+    filters.length = 0
+    fireRequest(2, `${api}?on`, first)
+    const waiting = fireRequest(2, `${api}?waiting`, { end: 'open' })
+    wr.onHeadersReceived.fire({
+      requestId: waiting,
+      tabId: 2,
+      type: 'xmlhttprequest',
+      statusCode: 200,
+      responseHeaders: JSON_TYPE,
+    })
+    assert.equal(filters.length, 2, what)
+    await ends()
+    assert.equal(perTab().length, 0, what)
+    // Those on their way go past us from the next piece on.
+    filters[1].start()
+    for (const f of filters) f.piece(utf8('second'))
+    assert.deepEqual(
+      filters.map((f) => [f.status, f.page.length]),
+      [
+        ['disconnected', 2],
+        ['disconnected', 1],
+      ],
+      what,
+    )
+    if (what === 'the tab closed') continue
+    await startCapture()
+    const text = await asks({ bodies: true })
+    assert.match(text, /\nBodies are kept for this tab from now on/, what)
+    assert.ok(!text.includes('< body'), what)
+  }
+  // Each tab has its own time, counted anew if it was turned off in between.
+  const kept = () => perTab().map(([where]) => where.tabId)
+  await listed({ tabId: 1, bodies: true })
+  await later(60_000)
+  assert.match(await listed({ tabId: 1, bodies: false }), /\nNo bodies are kept for this tab any more\.\n/)
+  await listed({ tabId: -1, bodies: true })
+  await listed({ tabId: 1, bodies: true })
+  assert.deepEqual(kept(), [-1, 1, -1, 1])
+  await listed({ tabId: 1, bodies: false })
+  assert.deepEqual(kept(), [-1, -1])
+  await later(60_000)
+  await listed({ tabId: 1, bodies: true })
+  await later(FOR_MS - 60_000)
+  assert.deepEqual(kept(), [1, 1])
+  await later(60_000)
+  assert.deepEqual(kept(), [])
+  mock.timers.reset()
+  stopCapture()
 })

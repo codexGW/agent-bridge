@@ -126,7 +126,7 @@ for (const msg of [
     const fatal = await host.read()
     assert.equal(fatal.type, 'fatal')
     assert.equal(fatal.code, ERRORS.VERSION_MISMATCH)
-    for (const term of [msg.version, '1.3.0', msg.protocol ?? 'legacy', 'Reinstall', 'restart']) {
+    for (const term of [msg.version, '1.4.0', msg.protocol ?? 'legacy', 'Reinstall', 'restart']) {
       assert.ok(fatal.message.includes(term))
     }
     assert.equal((await client.read()).error.code, ERRORS.VERSION_MISMATCH)
@@ -191,7 +191,7 @@ integration(
     for (const protocolVersion of ['2025-06-18', '2025-03-26', '2024-11-05', 'future']) {
       const init = await rpc('initialize', { protocolVersion })
       assert.equal(init.protocolVersion, protocolVersion === 'future' ? '2025-06-18' : protocolVersion)
-      assert.equal(init.serverInfo.version, '1.3.0')
+      assert.equal(init.serverInfo.version, '1.4.0')
       assert.ok(init.instructions)
     }
     assert.deepEqual(await rpc('ping'), {})
@@ -268,6 +268,8 @@ integration(
       ['browser_api', { method: 'tabs.query', args: {} }],
       ['browser_api', { args: [] }],
       ['network_requests', { tabId: 1, limit: 501 }],
+      ['network_requests', { tabId: 1, bodies: 'all' }],
+      ['network_requests', { tabId: 1, bodies: true, maxChars: 0 }],
       ['navigate', { tabId: 1 }],
       ['snapshot', { maxChars: 999 }],
       ['snapshot', { maxChars: 200001 }],
@@ -317,6 +319,8 @@ integration(
       ['upload_file', { ref: 'e1', paths: ['/tmp/file'], snapshot: 'interactive' }],
       ['evaluate', { ref: 'e1', expression: '1 + 1', snapshot: 'full' }],
       ['network_requests', { tabId: -1, limit: 500, headers: true }],
+      ['network_requests', { tabId: 3, bodies: true, maxChars: 1_000_000 }],
+      ['network_requests', { tabId: 3, bodies: false }],
       ['browser_api', { method: 'example', args: [null, true, 1, 'x', [1], { nested: [false] }] }],
       ['list_tabs', { windowId: 2, limit: 1000 }],
       ['navigate', { tabId: 3, url: 'https://example.org/' }],
@@ -329,7 +333,11 @@ integration(
       const forwarded = await host.read()
       assert.equal(forwarded.protocol, protocol)
       // What an older add-on would do otherwise goes by a name that it doesn't know.
-      const method = { click: args.at && 'click_at', type: args.real && 'type_real' }[name]
+      const method = {
+        click: args.at && 'click_at',
+        type: args.real && 'type_real',
+        network_requests: args.bodies && 'network_bodies',
+      }[name]
       assert.equal(forwarded.method, method || name)
       assert.deepEqual(
         forwarded.params,
@@ -412,7 +420,7 @@ integration("MCP returns an action's result, then the page it asked for as text 
   const result = { tabId: 1, done: 'clicked e1' }
   const outline = 'Tab 1: Page\n\n- button "Go" [ref=e1]'
   const older =
-    "the add-on in Zen is older than this server (1.3.0) and can't return the page; use the snapshot tool until it is updated"
+    "the add-on in Zen is older than this server (1.4.0) and can't return the page; use the snapshot tool until it is updated"
   const text = (text) => ({ type: 'text', text })
   for (const [more, ...content] of [
     [{ snapshot: outline }, text(JSON.stringify(result, null, 2)), text(outline)],

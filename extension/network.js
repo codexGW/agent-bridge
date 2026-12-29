@@ -1,16 +1,18 @@
+import { bodyLines, dropBodies, dropBodiesOf, FOR_MS, keepBodies, MAX_KEPT } from './bodies.js'
 import { ERRORS } from './protocol.js'
 
 // network_requests: every request the browser makes, as Firefox's webRequest
 // events report it. The listeners only observe (none blocks or changes a
 // request), and run while Agent Bridge is on, for every tab, frame and window
-// the add-on is let into. Requests Firefox ties to no tab (a service worker's,
-// say) are kept under tab -1. Rows live in this script's memory only: the
-// newest 500 per tab, and about 4 MB of them, dropped when the tab closes or
-// the browser unloads it, and all of them when Agent Bridge is turned off.
+// the add-on is let into. What requests hold is for bodies.js. Requests Firefox
+// ties to no tab (a service worker's, say) are kept under tab -1. Rows live in
+// this script's memory only: the newest 500 per tab, and about 4 MB of them,
+// dropped when the tab closes or the browser unloads it, and all of them when
+// Agent Bridge is turned off.
 export const MAX_ROWS = 500
 export const MAX_BYTES = 4 << 20
 const LIMIT = 50 // rows shown by default
-const HEADERS_LIMIT = 10 // ...and with headers
+const HEADERS_LIMIT = 10 // ...and with headers or bodies
 
 const failure = (message, code) => Object.assign(new Error(message), code ? { code } : {})
 
@@ -51,14 +53,18 @@ function grow(row, n) {
     const gone = t.rows.shift()
     t.bytes -= gone.bytes
     t.dropped++
+    dropBodiesOf(gone)
     if (open.get(gone.requestId) === gone) open.delete(gone.requestId)
   }
 }
 
-// A redirect's next hop comes as a new start with the same requestId: a row of its own.
+// A redirect's next hop comes as a new start with the same requestId: a row of its own. So
+// does a request that Firefox sends again to sign in, but without an end: it stays in its row.
 function onStart(d) {
   if (closed.has(d.tabId)) return
   expect(d)
+  const before = open.get(d.requestId)
+  if (before) return void (before.again = true)
   if (!tabs.has(d.tabId)) tabs.set(d.tabId, { rows: [], bytes: 0, dropped: 0 })
   const row = {
     requestId: d.requestId,
@@ -136,6 +142,7 @@ export function lastAnswer(tabId, since, { own = false } = {}) {
 }
 
 function forget(tabId) {
+  dropBodies(tabId)
   tabs.delete(tabId)
   for (const [id, row] of open) if (row.tabId === tabId) open.delete(id)
 }
@@ -189,6 +196,7 @@ export function stopCapture() {
   for (const [name, fn] of LISTENERS) browser.webRequest[name].removeListener(fn)
   browser.tabs.onRemoved.removeListener(onRemoved)
   browser.tabs.onUpdated.removeListener(onUpdated)
+  dropBodies()
   closed.clear()
   tabs.clear()
   open.clear()
@@ -217,7 +225,12 @@ function rowLine(r) {
     r.end !== undefined
       ? `${Math.round(r.end - r.start)} ms`
       : `in flight (${Math.round(Date.now() - r.start)} ms so far)`
-  const marks = [r.cache && '(cache)', r.frame && '(frame)', r.from && `(from ${r.from})`].filter(Boolean)
+  const marks = [
+    r.again && '(sent again to sign in)',
+    r.cache && '(cache)',
+    r.frame && '(frame)',
+    r.from && `(from ${r.from})`,
+  ].filter(Boolean)
   return [
     clock(r.start),
     r.method,
@@ -235,7 +248,7 @@ function rowLine(r) {
 }
 
 export async function networkRequests(
-  { tabId, urlPattern, failedOnly = false, limit, clear = false, headers = false },
+  { tabId, urlPattern, failedOnly = false, limit, clear = false, headers = false, bodies, maxChars = 2000 },
   { userOn, signal },
 ) {
   let re = null
@@ -246,7 +259,7 @@ export async function networkRequests(
       throw failure(`urlPattern isn't a valid regular expression: ${e.message}`, ERRORS.BAD_PATTERN)
     }
   }
-  const max = Math.min(limit ?? (headers ? HEADERS_LIMIT : LIMIT), MAX_ROWS)
+  const max = Math.min(limit ?? (headers || bodies ? HEADERS_LIMIT : LIMIT), MAX_ROWS)
   const head = []
   if (tabId === -1)
     head.push("Tab -1: requests Firefox ties to no tab (a service worker's, and others no page made).")
@@ -260,9 +273,33 @@ export async function networkRequests(
   head.push(
     `Captured since ${day(from.at)}, when ${from.lost ? "the add-on's background restarted: the requests it had kept were lost" : "Agent Bridge started or was turned on: requests from before then aren't known"}.`,
   )
+  if (bodies) {
+    const kept = keepBodies(tabId, (id) => open.get(id))
+    const lost = kept.dropped
+      ? `; older ones dropped: ${kept.dropped} (about ${MAX_KEPT >> 20} MB are kept)`
+      : ''
+    head.push(
+      kept.had
+        ? `Bodies kept since ${clock(kept.since)}${lost}.`
+        : `Bodies are kept for this tab from now on, until ${FOR_MS / 60_000} minutes after the last call with bodies: true. Make the requests again to see theirs.`,
+    )
+  } else if (bodies === false) {
+    dropBodies(tabId)
+    head.push('No bodies are kept for this tab any more.')
+  }
   const t = tabs.get(tabId) ?? { rows: [], bytes: 0, dropped: 0 }
   const matched = t.rows.filter((r) => (!re || re.test(r.url)) && (!failedOnly || failed(r)))
   const shown = matched.slice(-max)
+  const body = shown.flatMap((r) => [
+    rowLine(r),
+    ...(headers
+      ? [
+          ...(r.sent ? r.sent.split('\n').map((h) => `  > ${h}`) : []),
+          ...(r.got ? r.got.split('\n').map((h) => `  < ${h}`) : []),
+        ]
+      : []),
+    ...(bodies ? bodyLines(r, maxChars) : []),
+  ])
   const which = [
     re && `match ${JSON.stringify(urlPattern)}`,
     failedOnly && 'failed (or got status 400 and up)',
@@ -286,6 +323,7 @@ export async function networkRequests(
   if (clear && t.rows.length) {
     const left = t.rows.filter((r) => open.get(r.requestId) === r)
     const gone = t.rows.length - left.length
+    for (const r of t.rows) if (!left.includes(r)) dropBodiesOf(r)
     head.push(
       `Cleared: ${gone} finished request${gone === 1 ? ' is' : 's are'} gone${left.length ? `; ${left.length} still in flight stay` : ''}.`,
     )
@@ -301,14 +339,5 @@ export async function networkRequests(
     head.push(
       `Each line: start time, method, status (with the failure, if it failed; pending if no response has started), type, MIME type, duration, the body's length as the server stated it (Content-Length), marks, address (-> where a redirect sent it)${headers ? '; > a request header as sent, < a response header as received' : ''}.`,
     )
-  const body = shown.flatMap((r) => [
-    rowLine(r),
-    ...(headers
-      ? [
-          ...(r.sent ? r.sent.split('\n').map((h) => `  > ${h}`) : []),
-          ...(r.got ? r.got.split('\n').map((h) => `  < ${h}`) : []),
-        ]
-      : []),
-  ])
   return [...head, ...(body.length ? ['', ...body] : [])].join('\n')
 }

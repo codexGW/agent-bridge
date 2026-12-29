@@ -1,7 +1,7 @@
 # Agent Bridge
 
 Agent Bridge connects an MCP client to your signed-in Zen browser on Linux
-with X11. **Version 1.3.0** provides 19 tools for working with tabs, reading
+with X11. **Version 1.4.0** provides 19 tools for working with tabs, reading
 and interacting with pages, inspecting requests and calling Firefox APIs.
 The add-on talks to a local native host. There are no runtime npm dependencies.
 
@@ -15,7 +15,7 @@ directly without running `npm ci`:
 npm run build
 ```
 
-The unsigned package is `dist/agent-bridge-1.3.0.xpi`.
+The unsigned package is `dist/agent-bridge-1.4.0.xpi`.
 
 **Development and automated checks:** requires **Node.js 24** (or **22.13+**
 for ESLint v10), npm, Git and Python 3:
@@ -42,7 +42,7 @@ To install the unsigned add-on in Zen:
 
 1. Open `about:config` and set `xpinstall.signatures.required` to `false`.
 2. Open `about:addons`, click the gear icon, choose **Install Add-on From
-   File…** and select `dist/agent-bridge-1.3.0.xpi`.
+   File…** and select `dist/agent-bridge-1.4.0.xpi`.
 
 Configure your MCP client to start this stdio server as `agent-bridge`.
 Substitute the absolute path to the checkout for `$PWD` in clients that do
@@ -88,7 +88,7 @@ add-on and MCP client entry separately.
 | `press_key` | Sends a real key or chord such as `Enter`, `Control+A` or `Shift+Tab` to a `tabId`. |
 | `handle_dialog` | Answers a dialog with `tabId` and `accept`. Supply `dialogId` to choose a candidate and `promptText` to replace a prompt's text. |
 | `evaluate` | Runs JavaScript in the page or a ref's frame. Give a `tabId` or `ref`. Waits up to 30 seconds and returns up to 50,000 JSON characters. |
-| `network_requests` | Lists requests by tab, including `-1` for traffic without a tab. Filter with `urlPattern` or `failedOnly`. |
+| `network_requests` | Lists requests by tab, including `-1` for traffic without a tab. Filter with `urlPattern` or `failedOnly`. Add `headers`, or `bodies` for what requests sent and what came back. |
 | `browser_api` | Calls a Firefox extension method with JSON `args`. Give a namespace such as `tabs` to list members, or an empty method to list namespaces. |
 
 Snapshot and screenshot default to the current tab. The agents' window supplies
@@ -153,6 +153,13 @@ While enabled, the bridge keeps up to 500 recent requests per tab in memory
 (about 4 MiB). Headers can include cookies and tokens. Set `headers: true`
 to display them or `clear: true` to drop finished requests after listing.
 Turning off the bridge clears the capture.
+
+Bodies aren't kept until you ask for them. Call `network_requests` with
+`bodies: true` for a tab, make the requests again, such as by reloading the
+page, and call it once more. It then shows what forms and scripts sent,
+passwords included, and the text that came back. This ends 15 minutes after the
+last such call or with `bodies: false`. See
+[request and response bodies](docs/how-it-works.md#request-and-response-bodies).
 
 Open and navigate wait up to 20 seconds for a page. `loading: true` means that
 the rest of it, such as pictures, was still on its way. Check `loaded`, the

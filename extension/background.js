@@ -20,8 +20,10 @@ const { commands: actions, where } = createActions(browser, pages, tabs)
 const acts = new Set([...Object.keys(actions), 'open_tab', 'navigate', 'handle_dialog'])
 actions.wait = createWait(browser, pages, tabs, where)
 const follow = createFollow(browser, pages, tabs, dialogs)
+const requests = (params, signal) => networkRequests(params, { userOn: tabs.userOn, signal })
 const independent = {
-  network_requests: (params, signal) => networkRequests(params, { userOn: tabs.userOn, signal }),
+  network_requests: requests,
+  network_bodies: requests, // with bodies: true
   browser_api: (params) => browserApi(params),
 }
 const reads = { snapshot: pages.snapshot, screenshot: pages.screenshot }

@@ -1,6 +1,6 @@
 # Architecture
 
-Agent Bridge 1.3.0 connects all 19 MCP tools through the local host.
+Agent Bridge 1.4.0 connects all 19 MCP tools through the local host.
 For a walkthrough of a call, including deadlines, input delivery and the
 evidence in each result, see [How it works](how-it-works.md).
 
@@ -25,7 +25,7 @@ The numbers describe dependency order. `background.js` is the entry point.
 | Layer | Flat modules under `extension/` | Responsibility |
 | --- | --- | --- |
 | 0 | `protocol.js`, `refs.js` | Wire constants and element references |
-| 1 | `desktop.js`, `dialogs.js`, `downloads.js`, `network.js` | Desktop requests, dialog state, downloads and request history |
+| 1 | `bodies.js`, `desktop.js`, `dialogs.js`, `downloads.js`, `network.js` | Desktop requests, dialog state, downloads, request history and bodies |
 | 2 | `tabs.js` | Tab and window selection |
 | 3 | `pages.js` | Frame access, snapshots and screenshots |
 | 4 | `actions.js`, `settle.js`, `wait.js` | Page interaction, its observed outcomes, when a page is done and waits for a text, a change or a file |
@@ -122,6 +122,14 @@ or discarding a tab drops its history. Switching off clears it all. Browser API
 calls resolve paths under `browser` or `navigator`, preserve the method receiver
 and describe non-JSON values with `$type`.
 
+`bodies.js` keeps what requests hold for the tabs that a call with
+`bodies: true` named, until 15 minutes after the last one. Both of its
+listeners are filtered by tab. The one for responses is blocking, and filtered
+by type as well. It leaves out what Firefox may answer itself by signing in. A
+response filter writes each piece on to the page before it keeps up to 1 MiB,
+about 16 MiB per tab, apart from the rows' 4 MiB. When a row leaves the
+history, `network.js` has its bodies dropped.
+
 ## Desktop operations
 
 The background binds the native port to `desktop.js`. Layer 1 serializes keys,
@@ -175,6 +183,12 @@ afresh even during the one-minute backoff after an unavailable result.
   the diff baseline and the history of requests stay as they were. An extension
   that doesn't know `cancel` ignores the message, so the protocol number is
   unchanged.
+- **Bodies are kept only where they were asked for.** A response filter sits in
+  the way of the page's traffic. It costs about 0.2 ms per response. A crash of
+  the add-on's process breaks off a response that passes through it, and a
+  script isn't told when one breaks off by itself or was damaged. So no tab
+  gets one until a call asks, and it doesn't stay for good. The first call
+  can't show what came before it, and the requests have to be made again.
 - **Pages are read with the browser's own getters.** In the isolated world each
   property of a page's node is looked up through Firefox's wrapper around it,
   which takes about ten times as long as the getter alone. So `outline.js`

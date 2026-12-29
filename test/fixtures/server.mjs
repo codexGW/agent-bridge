@@ -7,9 +7,20 @@ import path from 'node:path'
 import https from 'node:https'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
+import { deflateSync, gzipSync } from 'node:zlib'
 
 // What /bytes sends: every byte value, 16 times, in a scrambled order.
 export const BYTES = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 167 + (i >> 8)) & 0xff))
+
+// So many bytes of text, each line of it another.
+const numbered = (size) => {
+  const line = (_, i) => `${String(i).padStart(9, '0')}\n`
+  return Buffer.from(
+    Array.from({ length: Math.ceil(size / 10) }, line)
+      .join('')
+      .slice(0, size),
+  )
+}
 
 // A form body's fields ({ name: [values] }) and files ([{ field, name, type, bytes }]).
 function parseBody(type = '', body) {
@@ -49,6 +60,7 @@ export async function startSite() {
   const receipts = []
   const netHeaders = [] // [{ url, headers }] as /net/json got them
   const streams = [] // /net/stream responses still going
+  const posted = new Map() // address -> the bytes that came to /net/body with a POST
 
   const server = createServer((req, res) => {
     const u = new URL(req.url, 'http://localhost')
@@ -97,6 +109,47 @@ export async function startSite() {
         'x-observed': 'cut-short',
       })
       return res.write('the start of a body that never ends')
+    }
+    // As asked: ?text or ?size bytes of numbered lines, as ?type, with ?status, ?location, ?gzip (no:
+    // only its header says so), ?etag, ?cache or ?attachment, its second half ?ms later or, with
+    // ?breaks, never. ?damaged: packed, but with a wrong checksum, which comes ?ms later. With ?user
+    // it wants a sign-in first, of its own for each path. ?asks is what a 401 asks for in vain.
+    if (/^\/net\/body(\/|$)/.test(pathname)) {
+      const get = (name) => searchParams.get(name)
+      const headers = { 'content-type': get('type') ?? 'text/plain; charset=utf-8' }
+      if (get('etag')) Object.assign(headers, { etag: `"${get('etag')}"`, 'cache-control': 'no-cache' })
+      if (get('cache')) headers['cache-control'] = 'max-age=3600'
+      if (get('gzip')) headers['content-encoding'] = 'gzip'
+      if (get('damaged')) headers['content-encoding'] = 'deflate'
+      if (get('location')) headers.location = get('location')
+      if (get('asks')) headers['www-authenticate'] = get('asks')
+      if (get('attachment')) headers['content-disposition'] = `attachment; filename=${get('attachment')}`
+      if (get('user') && !req.headers.authorization) {
+        // Each path has a sign-in of its own.
+        res.writeHead(401, {
+          'content-type': 'text/html; charset=utf-8',
+          'www-authenticate': `Basic realm="${pathname}"`,
+        })
+        return res.end('sign in first')
+      }
+      if (headers.etag && req.headers['if-none-match'] === headers.etag)
+        return res.writeHead(304, headers).end()
+      const whole = get('size')
+        ? numbered(Number(get('size')))
+        : Buffer.from(get('text') ?? '', get('as') ?? 'utf8')
+      const body = get('gzip') === '1' ? gzipSync(whole) : get('damaged') ? deflateSync(whole) : whole
+      if (get('damaged')) body.write('oops', body.length - 4)
+      const later = get('damaged') ? body.length - 4 : body.length / 2
+      const chunks = []
+      req.on('data', (chunk) => chunks.push(chunk))
+      return req.on('end', () => {
+        if (req.method === 'POST') posted.set(req.url, Buffer.concat(chunks))
+        res.writeHead(Number(get('status') ?? 200), headers)
+        if (!get('ms')) return res.end(body)
+        res.write(body.subarray(0, later))
+        const rest = () => (get('breaks') ? res.destroy() : res.end(body.subarray(later)))
+        setTimeout(rest, Number(get('ms')))
+      })
     }
     if (pathname === '/net/stream') {
       res.writeHead(200, {
@@ -225,6 +278,7 @@ export async function startSite() {
     hits,
     receipts,
     netHeaders,
+    posted,
     endStreams: () => streams.splice(0).forEach((s) => s.end('data: two\n\n')),
     cross: (p) => base.replace('127.0.0.1', 'localhost') + p,
     url: (path) => base + path,
