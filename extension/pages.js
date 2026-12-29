@@ -402,9 +402,10 @@ export function createPages(browser, dialogs = defaultDialogs) {
             lines.push(`${ind(d)}- RootWebArea${x.name ? ` ${quote(x.name)}` : ''}`)
           continue
         }
-        // interactive: a row's controls on one line.
+        // interactive: a row's controls on one line, the first one's name the longest.
         const inRow = interactive && Number.isSafeInteger(x.row) && x.row > 0 && x.role !== 'Iframe'
-        const shown = !inRow ? x.name : clipName(x.name ?? '', rowAt ? ROW_LATER_NAME_CHARS : ROW_NAME_CHARS)
+        const first = x.control && !rowAt?.control
+        const shown = !inRow ? x.name : clipName(x.name ?? '', first ? ROW_NAME_CHARS : ROW_LATER_NAME_CHARS)
         let line = `${x.role}${shown ? ` ${quote(shown)}` : ''}`
         if (Number.isSafeInteger(x.id)) {
           const ref = await refs.issue({ ...rec, localId: x.id })
@@ -414,13 +415,13 @@ export function createPages(browser, dialogs = defaultDialogs) {
         if (x.url) line += ` url=${x.url}`
         for (const s of x.states ?? []) line += ` (${s})`
         if (x.limit) line += ` (${x.limit})`
-        if (inRow && rowAt) {
-          lines[rowAt.at] += ` | ${line}`
-          continue
-        }
         if (inRow) {
-          rowAt = { row: x.row, at: lines.length }
-          lines.push(`${ind(d)}- row: ${line}`)
+          if (rowAt) lines[rowAt.at] += ` | ${line}`
+          else {
+            rowAt = { row: x.row, at: lines.length }
+            lines.push(`${ind(d)}- row: ${line}`)
+          }
+          rowAt.control ||= x.control
           continue
         }
         lines.push(`${ind(d)}- ${line}`)

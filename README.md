@@ -75,7 +75,7 @@ add-on and MCP client entry separately.
 | `open_tab` | Opens a full URL in the background. Set `active` to select it. Choose a `windowId` or set `agentsWindow` to reuse a separate window created minimized. |
 | `navigate` | Loads a full URL in the given `tabId`. |
 | `close_tab` | Closes the given `tabId` and reports whether it is gone and which tab is current. |
-| `snapshot` | Reads text, roles, names, states and element refs, including frames. Set `interactive` for controls and headings, `ref` for one subtree or `diff` to compare with the previous read. |
+| `snapshot` | Reads text, roles, names, states and element refs, including frames. Set `interactive` for headings and what can be acted on, `ref` for one subtree or `diff` to compare with the previous read. |
 | `screenshot` | Returns an image and a note. Capture the visible area, set `fullPage` or give one element's `ref`. Choose JPEG (default) or PNG. |
 | `click` | Clicks with the left, middle or right button. Use `real: true` for trusted X11 events. Set `modifiers`, `count: 2` for a left double click or `force` to target a covered element directly. |
 | `type` | Replaces text in a field or editor. Set `clear: false` to insert at the caret or `submit: true` to send Enter. |

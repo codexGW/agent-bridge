@@ -17,7 +17,8 @@
       ' ',
     ),
   )
-  // Roles an agent can act on: interactive=true lists these and headings.
+  // Roles an agent can act on: interactive=true lists these, headings, and
+  // other elements that can be acted on (acts, in snapshot).
   const INTERACTIVE = new Set([
     'button',
     'link',
@@ -72,8 +73,11 @@
   ])
   const TRANSPARENT = new Set(['generic', 'none', 'presentation'])
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'HEAD', 'META', 'LINK', 'TITLE'])
-  // Structural roles shown without a name only in the full outline.
-  const STRUCTURAL = new Set(['paragraph', 'listitem', 'list', 'group', 'row', 'article'])
+  // Controls, whatever role the page gives them.
+  const NATIVE = 'a[href], button, input, select, summary, textarea'
+  // The arrow keys move the focus in a grid, so all but one part of it that
+  // can be acted on have tabindex -1.
+  const GRID_PARTS = new Set(['row', 'cell', 'gridcell', 'columnheader', 'rowheader'])
 
   function implicitRole(el) {
     switch (el.localName) {
@@ -669,29 +673,37 @@
       const role = top ? 'generic' : FRAMES.has(el.localName) ? 'Iframe' : roleOf(el)
       if (role === null) continue
       const isFrame = role === 'Iframe'
-      const editable = el.isContentEditable && (!el.parentElement || !el.parentElement.isContentEditable)
+      // Of a page that can be edited as a whole, its body.
+      const editable =
+        el.isContentEditable &&
+        (el === document.body || (el !== document.documentElement && !el.parentElement?.isContentEditable))
       const generic = TRANSPARENT.has(role)
-      const genericAction = !top && generic && (focusable(el) || editable || el.hasAttribute('onclick'))
-      let emit = false
-      let name = ''
-      if (!nowVisHidden) {
-        if (isFrame || !generic || genericAction) {
-          name = accName(el, role)
-          emit = !(STRUCTURAL.has(role) && interactive)
-        }
-        if (interactive && !(INTERACTIVE.has(role) || role === 'heading' || genericAction)) emit = false
-      }
+      const control = INTERACTIVE.has(role) || role === 'heading'
+      // Can be acted on whatever its role, like a table row to click or a day in a calendar.
+      const acts =
+        editable ||
+        (!top &&
+          (focusable(el) ||
+            el.hasAttribute('onclick') ||
+            el.matches(NATIVE) ||
+            (GRID_PARTS.has(role) && Number.isInteger(parseInt(el.getAttribute('tabindex'))))))
       let childD = d
       let pname = parentName
-      if (emit) {
+      if (!nowVisHidden && (acts || (interactive ? control : !generic))) {
+        let name = accName(el, role)
+        // Listed for what it does rather than for its role: its text says what
+        // it is, unless that text is its value.
+        if (!name && acts && !control && (interactive || generic) && !el.matches('select, textarea'))
+          name = textContentOf(el, 80)
         const id = reg.localIdOf(el)
         const rec = {
           id,
           d,
           role: role === 'img' ? 'image' : role,
-          name: clip(name || (genericAction ? textContentOf(el, 80) : '')),
+          name: clip(name),
         }
-        if (interactive && inRow && !isFrame) rec.row = inRow
+        if (interactive && inRow && !isFrame && role !== 'row')
+          Object.assign(rec, { row: inRow, control: control || generic })
         if (id == null)
           rec.limit =
             'no ref: this snapshot shows more than 10,000 elements with refs (snapshot one part with ref=, or use interactive: true)'
