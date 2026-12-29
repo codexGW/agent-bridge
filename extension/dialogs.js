@@ -144,7 +144,8 @@ function dialogOpen(tabId, found, opts) {
 }
 
 // While something is waited for, most of which comes sooner, the dialogs are looked at
-// after this long, and then this often.
+// after this long, and then this often, or less after a few seconds: each look costs the
+// browser some work.
 const FIRST_LOOK_MS = 100
 const NEXT_LOOK_MS = 250
 // Keep polling serial. An ambiguous match warns on reads and stops a stalled
@@ -175,6 +176,7 @@ export function createDialogs({ probe = dialogsOf } = {}) {
   }
 
   function whileWaiting(tabId, promise, { ms, late = (reason) => Error(reason), leaving = false } = {}) {
+    const began = Date.now()
     let timer,
       poll,
       over = false
@@ -185,7 +187,7 @@ export function createDialogs({ probe = dialogsOf } = {}) {
         if (over) return
         latest = found
         if (found.sure || (leaving && found.dialogs?.length)) throw dialogOpen(tabId, found, { leaving })
-        poll = setTimeout(start, NEXT_LOOK_MS)
+        poll = setTimeout(start, Math.max(NEXT_LOOK_MS, (Date.now() - began) / 10))
       }
       const start = () => check().catch(reject)
       poll = setTimeout(start, ms ? Math.min(FIRST_LOOK_MS, ms / 2) : FIRST_LOOK_MS)

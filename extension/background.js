@@ -7,6 +7,7 @@ import { browserApi } from './api.js'
 import { createPages } from './pages.js'
 import { createFollow, SETTLE_MS } from './settle.js'
 import { createTabCommands } from './tabs.js'
+import { createWait } from './wait.js'
 
 const version = browser.runtime.getManifest().version
 const tabs = createTabCommands(browser, {
@@ -16,6 +17,7 @@ const { list_tabs, open_tab, navigate, close_tab } = tabs
 const commands = { list_tabs, open_tab, navigate, close_tab }
 const pages = createPages(browser, dialogs)
 const { commands: actions, where } = createActions(browser, pages, tabs)
+actions.wait = createWait(browser, pages, tabs, where)
 const follow = createFollow(browser, pages, tabs, dialogs)
 const independent = {
   network_requests: (params, signal) => networkRequests(params, { userOn: tabs.userOn, signal }),
@@ -223,9 +225,13 @@ async function handle(source, { id, method, params, deadline }) {
   }
   let reply
   try {
-    if (reading) params.tabId = await pages.tabFor(params, tabs.currentTabId)
-    if (acting) params.tabId = await pages.tabFor(params, null)
-    const queued = !direct && method !== 'handle_dialog' && Number.isInteger(params.tabId)
+    const waits = method === 'wait'
+    if (reading || acting)
+      params.tabId = await pages.tabFor(params, reading || waits ? tabs.currentTabId : null)
+    // It begins in its turn, but holds up nothing: what is sent next may be what brings
+    // about what it waits for.
+    if (waits) await inQueue(params.tabId, () => {})
+    const queued = !direct && !waits && method !== 'handle_dialog' && Number.isInteger(params.tabId)
     const result = await (queued ? inQueue(params.tabId, () => run(true)) : run(false))
     reply = { id, result }
   } catch (e) {

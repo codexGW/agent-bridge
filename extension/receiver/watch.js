@@ -112,9 +112,23 @@
       discount: () => others.setTimeout--,
     }
   }
-  // How the page is getting on: what its DOM did (read-only), shadow trees included,
-  // open and closed, and what it asked for. One observer watches the document and every
-  // shadow root a bounded walk finds, until nobody has asked for 5 seconds.
+  // Has the observer watch the document and its shadow trees (read-only).
+  function observe(mo, roots) {
+    for (const root of [document, ...roots])
+      mo.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
+  }
+  // Has the page say so once it changes, for a call that waits for that.
+  function createTell(say, shadowRootsIn) {
+    let mo
+    return function tell() {
+      mo?.disconnect()
+      mo = new MutationObserver(() => (mo.disconnect(), say('changed')))
+      observe(mo, shadowRootsIn(document).roots)
+    }
+  }
+  // How the page is getting on: what its DOM did, shadow trees included, open and closed,
+  // and what it asked for. One observer watches the document and every shadow root a
+  // bounded walk finds, until nobody has asked for 5 seconds.
   function createPulse(clock, shadowRootsIn) {
     const MAX_CHANGES = 10_000 // past that the page counts as busy
     let watching = null // { mo, roots, complete, changes, last }
@@ -135,8 +149,7 @@
       stop()
       const mo = new MutationObserver(noted)
       watching = { mo, ...shadowRootsIn(document), changes: 0, last: clock.now() }
-      for (const root of [document, ...watching.roots])
-        mo.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
+      observe(mo, watching.roots)
     }
     function stop() {
       watching?.mo.disconnect()
@@ -191,7 +204,7 @@
       }
     }
   }
-  function createOperations({ withElement, outline: { shadowRootsIn } }) {
+  function createOperations({ withElement, say, outline: { shadowRootsIn } }) {
     const clock = createClock(globalThis)
     const recorder = createRecorder(globalThis, clock)
     return {
@@ -202,6 +215,7 @@
       drawn: () =>
         new Promise((done) => clock.requestAnimationFrame(() => clock.requestAnimationFrame(done))),
       pulse: createPulse(clock, shadowRootsIn),
+      tell: createTell(say, shadowRootsIn),
     }
   }
   Object.assign(createOperations, { createRecorder, createClock, createPulse })

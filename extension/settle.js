@@ -206,8 +206,10 @@ export function createFollow(browser, pages, { pageOf }, dialogs) {
       stop,
       seen: () => seen,
       // What happens from now on is told as the step's. What an earlier one left due still
-      // is. The page hears of it at once, so a step sent next finds it watched.
-      start(of = null, { windows = false } = {}) {
+      // is. The page hears of it at once, so a step sent next finds it watched. anew: what
+      // the page asked for before isn't waited for, unless it is a new one.
+      start(of = null, { windows = false, anew = false } = {}) {
+        if (anew) since = pageOf(tabId).left >= since ? pageOf(tabId).left : Infinity
         listen(windows)
         recs = of
         const goesOn = started !== undefined

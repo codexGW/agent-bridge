@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Part</title></head>
+<body>
+<p id="part">Nothing in the frame</p>
+<script>
+  onmessage = (e) => (document.getElementById('part').textContent = e.data)
+</script>
+</body></html>

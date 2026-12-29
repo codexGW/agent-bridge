@@ -1,6 +1,6 @@
 # Architecture
 
-Agent Bridge 1.2.0 connects all 16 MCP tools through the local host.
+Agent Bridge 1.3.0 connects all 17 MCP tools through the local host.
 For a walkthrough of a call, including deadlines, input delivery and the
 evidence in each result, see [How it works](how-it-works.md).
 
@@ -28,7 +28,7 @@ The numbers describe dependency order. `background.js` is the entry point.
 | 1 | `desktop.js`, `dialogs.js`, `network.js` | Desktop requests, dialog state and request history |
 | 2 | `tabs.js` | Tab and window selection |
 | 3 | `pages.js` | Frame access, snapshots and screenshots |
-| 4 | `actions.js`, `settle.js` | Page interaction, its observed outcomes and when a page is done |
+| 4 | `actions.js`, `settle.js`, `wait.js` | Page interaction, its observed outcomes, when a page is done and waits for a text or change |
 | 5 | `api.js` | Browser APIs |
 | 6 | `background.js` | Add-on lifecycle, connection and dispatch |
 
@@ -102,6 +102,11 @@ requests and what the page itself reports, and layer 3 reads it. `open_tab`
 and `handle_dialog` bypass the tab's queue, so for them this part takes a turn
 in it. MCP emits the JSON result followed by the outline as a second text
 block.
+
+`wait.js` has layer 3 read the page until a text shows, or until the page isn't
+as last shown. The receivers report the next DOM change after each read, so it
+reads again only then, or once a second for what changes without one. The call
+takes its turn in the tab's queue without holding it.
 
 `network_requests` and `browser_api` bypass the page queues and dialog checks.
 While enabled, passive `webRequest` listeners retain up to 500 rows and about 4

@@ -356,6 +356,26 @@ test('a page tells whether it changed, when it last did and whether what it aske
   assert.equal(page.watched().length, 1)
 })
 
+test('a page tells once that it has changed, wherever, each time it is asked to', () => {
+  const tree = {}
+  const said = []
+  const page = watchedPage({
+    say: (type) => said.push(type),
+    shadowRootsIn: () => ({ roots: new Set([tree]), complete: true }),
+  })
+  page.change()
+  assert.deepEqual(said, [])
+  for (let i = 1; i <= 2; i++) {
+    page.tell()
+    page.tell()
+    assert.equal(page.watched().length, 2, 'the document and the shadow tree, once')
+    assert.ok(page.watched().includes(tree))
+    page.change()
+    page.change()
+    assert.deepEqual(said, Array(i).fill('changed'))
+  }
+})
+
 test('a page has been drawn once its second frame from now has come', async () => {
   const page = watchedPage()
   let drawn = false

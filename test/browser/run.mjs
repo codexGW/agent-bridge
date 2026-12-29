@@ -9,6 +9,7 @@ import { after } from './after.mjs'
 import { network } from './network.mjs'
 import { browserApi } from './browser-api.mjs'
 import { reading } from './reading.mjs'
+import { waits } from './waits.mjs'
 import { startSite } from '../fixtures/server.mjs'
 
 const t = await setup()
@@ -48,7 +49,7 @@ async function currentAt(url) {
 }
 
 async function installation() {
-  assert.deepEqual(await t.addon(), { version: '1.2.0', isActive: true, unsigned: true })
+  assert.deepEqual(await t.addon(), { version: '1.3.0', isActive: true, unsigned: true })
   assert.ok(await until(async () => (await t.button())?.inNavbar))
   const mismatch = await t.raw({ id: 8, protocol: protocol + 1, method: 'list_tabs', params: {} })
   assert.equal(mismatch.id, 8)
@@ -323,6 +324,7 @@ try {
   const ctx = { t, m, site, ok, snap: (args) => m.call('snapshot', args) }
   await actions(ctx) // it allows user scripts, for evaluate
   await after(ctx)
+  await waits(ctx)
   await gestures(ctx)
   await network(ctx)
   await browserApi(ctx)

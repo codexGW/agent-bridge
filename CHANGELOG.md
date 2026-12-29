@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- Wait for something with the new `wait` tool: until one of several texts shows
+  on the page or none does any more, until an element is gone, or until the
+  page isn't as last shown. It answers about 10 ms after the change on most
+  pages, and other calls for the tab go ahead meanwhile.
+
 ## 1.2.0
 
 - Answer as soon as the page is done instead of after a fixed pause. A click

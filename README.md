@@ -1,7 +1,7 @@
 # Agent Bridge
 
 Agent Bridge connects an MCP client to your signed-in Zen browser on Linux
-with X11. **Version 1.2.0** provides 16 tools for working with tabs, reading
+with X11. **Version 1.3.0** provides 17 tools for working with tabs, reading
 and interacting with pages, inspecting requests and calling Firefox APIs.
 The add-on talks to a local native host. There are no runtime npm dependencies.
 
@@ -15,7 +15,7 @@ directly without running `npm ci`:
 npm run build
 ```
 
-The unsigned package is `dist/agent-bridge-1.2.0.xpi`.
+The unsigned package is `dist/agent-bridge-1.3.0.xpi`.
 
 **Development and automated checks:** requires **Node.js 24** (or **22.13+**
 for ESLint v10), npm, Git and Python 3:
@@ -42,7 +42,7 @@ To install the unsigned add-on in Zen:
 
 1. Open `about:config` and set `xpinstall.signatures.required` to `false`.
 2. Open `about:addons`, click the gear icon, choose **Install Add-on From
-   File…** and select `dist/agent-bridge-1.2.0.xpi`.
+   File…** and select `dist/agent-bridge-1.3.0.xpi`.
 
 Configure your MCP client to start this stdio server as `agent-bridge`.
 Substitute the absolute path to the checkout for `$PWD` in clients that do
@@ -76,6 +76,7 @@ add-on and MCP client entry separately.
 | `navigate` | Loads a full URL in the given `tabId`, or a link's address as its snapshot shows it. |
 | `close_tab` | Closes the given `tabId` and reports whether it is gone and which tab is current. |
 | `snapshot` | Reads text, roles, names, states and element refs, including frames. Set `interactive` for headings and what can be acted on, `ref` for one subtree or `diff` to compare with the previous read. Links on the tab's own site have addresses such as `/path` or `#part`. `urls: false` leaves addresses out. |
+| `wait` | Waits until one of the texts in `text` shows on the page, or with `gone: true` until none does. Without `text`, until the page or the `ref` isn't as its last snapshot showed it. Gives up after `seconds` (20 by default, 45 at most). |
 | `screenshot` | Returns an image and a note. Capture the visible area, set `fullPage` or give one element's `ref`. Choose JPEG (default) or PNG. |
 | `click` | Clicks with the left, middle or right button. Use `real: true` for trusted X11 events. Set `modifiers`, `count: 2` for a left double click or `force` to target a covered element directly. |
 | `type` | Replaces text in a field or editor. Set `clear: false` to insert at the caret or `submit: true` to send Enter. |
@@ -124,6 +125,11 @@ usually within about half a second and after about 10 seconds at most. Its
 header says if more was still on its way. If the page can't be shown, such as
 while a dialog is open or with an add-on older than 1.1.0, `snapshotSkipped`
 says why and the result is otherwise unchanged.
+
+Use `wait` for what takes longer than that, such as a report that a server has
+to put together. It answers
+[within moments of the change](docs/how-it-works.md#waiting-for-a-text-or-a-change),
+and other calls for the tab go ahead meanwhile.
 
 For `evaluate`, enable the optional user scripts permission under
 `about:addons` → Agent Bridge → Permissions. `browser_api` can change browser

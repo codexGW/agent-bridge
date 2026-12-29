@@ -1,4 +1,4 @@
-# Manual release check for Agent Bridge 1.2.0
+# Manual release check for Agent Bridge 1.3.0
 
 Run this after the [automated suites](verification.md). Use a real X11
 desktop with Cinnamon and Muffin, a disposable account and Zen profile,
@@ -10,7 +10,7 @@ versions, keyboard layout, display scale and any unexpected focus change.
 
 - [ ] Follow the [installation steps](../README.md#install-and-configure-mcp)
   in the test account. Check that the button is blue with no badge and
-  the MCP client lists 16 tools. Start without `--no-activate`.
+  the MCP client lists 17 tools. Start without `--no-activate`.
 - [ ] From the checkout, serve the test pages on loopback. Keep this
   terminal open. Use the printed URL followed by each filename below.
 
@@ -48,6 +48,10 @@ get fresh refs. Compare the results with the actual page and browser UI.
   each with `snapshot: "diff"`. Compare the reply with the page: both answers,
   the text found and then the page it left for. In the snapshot, the Slow page
   link's address starts with `/`. Pass that to `navigate` as it is.
+- [ ] Open `after.html` again. Call `wait` with `text: ["second answer"]` and
+  click Ask twice while it waits. The click must go ahead at once and the wait
+  must end as the second answer appears. Then wait for `text: ["never"]` with
+  `seconds: 3` and check that it says so after three seconds.
 - [ ] Use `upload_file` on Receipt file with `paths` containing the absolute
   path to the checkout's `LICENSE`. Verify the filename and size. Use a
   default `click` on Place order. Inspect `observed` and read the Received

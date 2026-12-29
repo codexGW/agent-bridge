@@ -19,8 +19,8 @@ function event() {
     addListener: (fn) => listeners.add(fn),
     removeListener: (fn) => listeners.delete(fn),
     count: () => listeners.size,
-    fire: (value) => {
-      for (const fn of listeners) fn(value)
+    fire: (...values) => {
+      for (const fn of listeners) fn(...values)
     },
   }
 }
@@ -84,10 +84,16 @@ const loads = (tabId) =>
 // tab isn't selected or its window is minimized, and its frames come every 20 ms, or then,
 // once it is warmed up, every second. In a minimized window none do.
 let warm = false
+const says = (type) =>
+  browser.runtime.onMessage.fire(
+    { type, receiverId: 'receiver' },
+    { id: browser.runtime.id, tab: { id: 10 } },
+  )
 function newPage() {
   const page = watchedPage({
     delay: (ms) => Math.max(ms, tabs[0].active && windows[0].state !== 'minimized' ? 0 : 1000),
     alive: () => web === page,
+    say: says,
   })
   return page
 }
@@ -206,6 +212,7 @@ const browser = (globalThis.browser = {
       const name = args?.name ?? op
       if (mute && ['pulse', 'snapshot'].includes(name)) return { error: 'no access' }
       const pulse = name === 'pulse' && web.pulse(args) // before any step that is sent next
+      if (args?.tell) web.tell()
       const value = (await answer(name, null, { ...args, documentId })) || pulse || (page[name] ?? {})
       return { value: answered(value) }
     },
@@ -1645,6 +1652,530 @@ test('what a new page does is none of what a click changed', async () => {
     const { result } = await act(setOff, { snapshot: 'full' })
     const unknown = "unknown (the page went away or didn't answer)"
     assert.deepEqual([i, result.observed.domChanged], [i, unknown])
+  }
+})
+
+// ---------- wait ----------
+const text = (text) => ({ d: 0, text })
+// The page as it shows by now, for a snapshot of it.
+const now = (...records) => (page.snapshot = { records: [root, ...records] })
+// What a wait gives, how long it took and how often the page was read for it. goes: what the
+// page does meanwhile, begun once the wait has been sent.
+async function waitFor(params, goes = () => {}) {
+  did = []
+  const start = Date.now()
+  const reply = send('wait', { tabId: 10, ...params })
+  goes()
+  const { result, error } = await settled(reply)
+  const looks = did.filter((name) => name === 'snapshot').length
+  return { ...result, error, took: Date.now() - start, looks }
+}
+const about = (took, ms, more = 60) => assert.ok(took >= ms && took <= ms + more, `${took} ms, not ${ms}`)
+
+test('a wait ends as soon as a text shows, and reads the page only as it changes meanwhile', async () => {
+  web = newPage()
+  now(text('Working'))
+  const r = await waitFor({ text: ['Saved', 'Failed'] }, () => {
+    later(700, () => web.change())
+    later(3500, () => (now(button('Undo'), text('Could not save: it failed.')), web.change()))
+  })
+  about(r.took, 3500)
+  assert.equal(r.done, 'waited 3.5 s until "Saved" or "Failed" showed')
+  assert.equal(r.verified, true)
+  assert.deepEqual(r.found, ['text: Could not save: it failed.'])
+  assert.equal(r.note, undefined)
+  // At first, as it changed, and once a second since.
+  assert.ok(r.looks <= 6, `${r.looks} looks`)
+
+  const again = await waitFor({ text: ['Undo'] })
+  about(again.took, 0)
+  assert.equal(again.done, 'didn\'t have to wait: "Undo" shows')
+  assert.match(again.found.join(), /^button "Undo" \[ref=e\d+\]$/)
+  assert.equal(again.looks, 1)
+})
+
+test('a text is found as the page shows it, whatever elements it is in', async () => {
+  web = newPage()
+  const link = { role: 'link', d: 1, id: 7, name: 'Order 12' }
+  const input = { role: 'textbox', d: 0, id: 8, name: 'Search', value: 'red shoes' }
+  const icon = { role: 'image', d: 0, id: 9, name: '' }
+  now(
+    text('Total'),
+    text(': 5'),
+    text('Status :'),
+    icon,
+    text('ready'),
+    icon,
+    text('again'),
+    text('items'),
+    link,
+    text('is on its way'),
+    input,
+    text(`${'x '.repeat(900)}end`),
+  )
+  for (const [sought, found] of [
+    ['total: 5 STATUS: ready', 'text: Total'],
+    ['Ready again', 'text: ready'],
+    ['order   12 is\non its way', /^link "Order 12" \[ref=e\d+\]$/],
+    ['search red', /^textbox "Search" \[ref=e\d+\] value="red shoes"$/],
+    ['x x end', /^text: x x [x ]+$/],
+    ['New', null], // the page's title
+    ['totals', null],
+    ['12is', null],
+  ]) {
+    const r = await waitFor({ text: [sought], seconds: 1 })
+    assert.equal(r.verified, found !== null, sought)
+    if (found)
+      assert.match(r.found.join('\n'), found === String(found) ? RegExp(`^${found}$`) : found, sought)
+  }
+  // Those of the first few places, in the page's order.
+  now(...['One', 'Two', 'One', 'One', 'One', 'One', 'Two'].map(text))
+  const { found } = await waitFor({ text: ['two', 'one'] })
+  assert.deepEqual(
+    found,
+    ['One', 'Two', 'One', 'One', 'One'].map((t) => `text: ${t}`),
+  )
+})
+
+test('a wait for a text to go ends once none of them shows', async () => {
+  web = newPage()
+  now(text('Loading the list'), text('Saving'))
+  const r = await waitFor({ text: ['loading', 'saving'], gone: true }, () => {
+    later(1500, () => (now(text('Saving')), web.change()))
+    later(2500, () => (now(text('A list')), web.change()))
+  })
+  about(r.took, 2500)
+  assert.equal(r.done, 'waited 2.5 s until "loading" and "saving" no longer showed')
+  assert.deepEqual([r.verified, r.found, r.note], [true, undefined, undefined])
+
+  // It may be yet to come.
+  const none = await waitFor({ text: ['loading'], gone: true })
+  assert.equal(none.done, 'didn\'t have to wait: "loading" doesn\'t show')
+  assert.match(none.note, /^If it was still to come, /)
+
+  now(text('Loading'))
+  // The note is on what is to be gone.
+  now({ role: 'Iframe', d: 0, id: 6, frame: 3 }, text('Loading'))
+  const there = await waitFor({ text: ['loading'] })
+  assert.deepEqual([there.verified, there.note], [true, undefined])
+
+  now(text('Loading'))
+  const still = await waitFor({ text: ['saving', 'loading'], gone: true, seconds: 2 })
+  about(still.took, 2000)
+  assert.equal(still.done, 'waited 2.0 s, and "saving" and "loading" still showed')
+  assert.deepEqual([still.verified, still.found], [false, ['text: Loading']])
+
+  // It may be in a frame that can't be read.
+  now({ role: 'Iframe', d: 0, id: 6, frame: 3 })
+  const partly = await waitFor({ text: ['loading'], gone: true })
+  assert.equal(partly.verified, false)
+  assert.match(
+    partly.note,
+    /It may show in what couldn't be read of the page: a frame that couldn't be read\.$/,
+  )
+})
+
+test('a wait for an element to go ends once it is hidden or has left the page', async () => {
+  web = newPage()
+  now(button('Upload'))
+  await look()
+  for (const [what, then, note] of [
+    ['left', { stale: true }, `${ref} has left the page.`],
+    ['hidden', { hidden: true }],
+    ['empty', { records: [] }],
+  ]) {
+    page.snapshot = { records: [button('Upload')] }
+    const r = await waitFor({ tabId: undefined, ref, gone: true }, () =>
+      later(600, () => ((page.snapshot = then), web.change())),
+    )
+    about(r.took, 600)
+    assert.equal(r.done, `waited 0.6 s until ${ref} no longer showed`, what)
+    assert.deepEqual([r.verified, r.note], [true, note], what)
+  }
+  now(button('Upload'))
+  const still = await waitFor({ ref, gone: true, seconds: 1 })
+  assert.equal(still.done, `waited 1.0 s, and ${ref} still showed`)
+  // A text can't show in it any more either.
+  page.snapshot = { stale: true }
+  assert.match((await waitFor({ ref, text: ['Sent'] })).error.message, /is stale/)
+  const none = await waitFor({ ref, text: ['Sent'], gone: true })
+  assert.deepEqual([none.verified, none.note], [true, `${ref} has left the page.`])
+})
+
+test('a wait without a text ends once the page is not as it was last shown', async () => {
+  for (const interactive of [false, true]) {
+    web = newPage()
+    now(button('Upload'), text('One'))
+    await settled(send('snapshot', { tabId: 10, interactive }))
+    const r = await waitFor({}, () => {
+      // Neither the focus nor an element like the one before makes a difference.
+      later(300, () => (now({ ...button('Upload', 9), states: ['focused'] }, text('One')), web.change()))
+      later(1500, () => (now(button('Upload', 9), text('Two')), web.change()))
+    })
+    about(r.took, 1500)
+    assert.equal(r.done, 'waited 1.5 s until the page changed')
+    assert.equal(r.verified, true)
+    // It has not been shown since.
+    const again = await waitFor({})
+    assert.equal(again.done, "didn't have to wait: the page has changed since it was last shown")
+    assert.equal(again.looks, 1)
+    const { result } = await settled(send('snapshot', { tabId: 10, interactive, diff: true }))
+    assert.equal(/\+ - text: Two/.test(result), !interactive)
+    await settled(send('snapshot', { tabId: 10, interactive }))
+    const still = await waitFor({ seconds: 1 })
+    assert.equal(still.done, "waited 1.0 s, and the page didn't change")
+    assert.equal(still.verified, false)
+  }
+})
+
+test('a wait for an element to change takes no notice of the rest of the page', async () => {
+  web = newPage()
+  const list = (...names) => [
+    { role: 'list', d: 0, id: 11, name: 'Chat' },
+    ...names.map((n) => ({ d: 1, text: n })),
+  ]
+  now(...list('Hello'), text('12:00'))
+  const { result } = await settled(send('snapshot', { tabId: 10 }))
+  const [, chat] = /list "Chat" \[ref=(e\d+)\]/.exec(result)
+  const all = page.snapshot.records
+  // A snapshot of it alone has only what it holds.
+  const only = (...names) => (page.snapshot = { records: list(...names) })
+  only('Hello')
+  const r = await waitFor({ ref: chat }, () => {
+    later(500, () => web.change())
+    later(900, () => (only('Hello', 'Hi!'), web.change()))
+  })
+  about(r.took, 900)
+  assert.equal(r.done, `waited 0.9 s until ${chat} changed`)
+  // The answer had come before it was waited for.
+  assert.match((await waitFor({ ref: chat })).done, /^didn't have to wait: e\d+ has changed since/)
+  page.snapshot = { stale: true }
+  const left = await waitFor({ ref: chat })
+  assert.deepEqual([left.verified, left.note], [true, `${chat} has left the page.`])
+
+  // One that the last snapshot didn't show counts from now on.
+  page.snapshot = { records: all }
+  await settled(send('snapshot', { tabId: 10 }))
+  page.snapshot = { records: [button('Upload')] }
+  await settled(send('snapshot', { tabId: 10 }))
+  only('Hello')
+  assert.equal((await waitFor({ ref: chat, seconds: 1 })).verified, false)
+})
+
+test('a wait goes on through other pages, and until they have something to show', async () => {
+  web = newPage()
+  now(text('Sign in'))
+  await settled(send('snapshot', { tabId: 10 }))
+  const go =
+    (documentId, ...records) =>
+    () => {
+      later(500, leave)
+      later(700, () => (says('pagehide'), arrive(documentId)))
+      later(800, parse)
+      later(1200, () => (now(...records), web.change(), load()))
+    }
+  const r = await waitFor({ text: ['Welcome'] }, go('wait1', text('Welcome')))
+  about(r.took, 1200)
+  assert.equal(r.verified, true)
+  const other = await waitFor({}, go('wait2', text('Another')))
+  assert.deepEqual([other.verified, other.took < 100], [true, true], 'it is another page already')
+  await settled(send('snapshot', { tabId: 10 }))
+  const next = await waitFor({}, go('wait3', text('Another')))
+  about(next.took, 1200)
+  // One just like it is another one too, but not for an element of it.
+  await settled(send('snapshot', { tabId: 10 }))
+  documents[10] = 'wait3b'
+  assert.match((await waitFor({})).done, /^didn't have to wait/)
+  now(button('Upload'))
+  const { found } = await waitFor({ text: ['upload'] })
+  const [, inIt] = /\[ref=(e\d+)\]/.exec(found)
+  assert.equal((await waitFor({ ref: inIt, seconds: 1 })).verified, false)
+  now(text('Another'))
+  const gone = await waitFor({ text: ['another'], gone: true }, go('wait4', text('A third')))
+  about(gone.took, 1200)
+  now()
+  assert.equal(
+    (await waitFor({ text: ['third'], gone: true, seconds: 1 })).verified,
+    true,
+    'nothing at the end',
+  )
+})
+
+test('a wait holds up no other call on its tab, but begins in its turn', async () => {
+  page.preflight = field
+  web = newPage()
+  now(button('Upload'))
+  await look()
+  const wait = send('wait', { text: ['Sent'] }) // on the tab that the user is on
+  during = (name) => name === 'pointerClick' && later(900, () => (now(text('Sent')), web.change()))
+  mock.timers.tick(100)
+  await tick()
+  const start = Date.now()
+  await settled(send('click', { ref }))
+  assert.ok(Date.now() - start < 300, 'the click went ahead')
+  const { result } = await settled(wait)
+  about(Date.now() - start, 900)
+  assert.deepEqual([result.tabId, result.verified], [10, true])
+
+  // One sent after a click sees what that has set off.
+  now(button('Upload'))
+  await look()
+  during = (name) => {
+    if (name === 'preflight') return new Promise((resolve) => later(300, () => resolve(field)))
+    if (name === 'pointerClick') now(button('Upload'), text('Sent'))
+  }
+  send('click', { ref })
+  await tick()
+  assert.match((await settled(send('wait', { tabId: 10, text: ['sent'] }))).result.done, /^didn't have/)
+  during = null
+})
+
+test('a wait ends with its tab, its call or a dialog over the page', async () => {
+  web = newPage()
+  now(text('Working'))
+  const closed = await waitFor({ tabId: 20, text: ['Sent'] }, () =>
+    later(800, () => (gone.add(20), browser.tabs.onRemoved.fire(20))),
+  )
+  gone.clear()
+  about(closed.took, 800)
+  assert.equal(closed.done, 'waited 0.8 s, until the tab closed')
+  assert.deepEqual([closed.verified, closed.closed], [false, true])
+
+  const cancelled = await waitFor({ text: ['Sent'] }, () => later(300, cancelLast))
+  about(cancelled.took, 300)
+  assert.ok(cancelled.error)
+  did = []
+  await settled(send('list_tabs', {}))
+  mock.timers.tick(5000)
+  await tick()
+  assert.ok(!did.includes('snapshot'), 'it reads the page no more')
+
+  const asked = await waitFor({ text: ['Sent'] }, () => later(600, () => (open = [dialog('confirm')])))
+  about(asked.took, 600, 300)
+  assert.match(asked.done, /^waited 0\.\d s, until a dialog opened that is over the page, or may be$/)
+  assert.equal(asked.dialog.kind, 'confirm')
+  const before = await waitFor({ text: ['Sent'] })
+  open = []
+  assert.match(before.done, /^nothing: the page is waiting for a dialog/)
+  assert.equal(before.looks, 0)
+})
+
+test('a wait looks once more at its end, and in between for what no change tells', async () => {
+  web = newPage()
+  const input = { role: 'textbox', d: 0, id: 8, name: 'Code' }
+  now(input)
+  // A script sets the value of a field, say.
+  const r = await waitFor({ text: ['1234'] }, () => later(2300, () => now({ ...input, value: '1234' })))
+  about(r.took, 2300, 1000)
+  assert.equal(r.verified, true)
+  now(input)
+  const last = await waitFor({ text: ['1234'], seconds: 2 }, () =>
+    later(1950, () => now({ ...input, value: '1234' })),
+  )
+  about(last.took, 2000)
+  assert.equal(last.verified, true)
+})
+
+test('a page that changes all the time is read less and less often for a wait', async () => {
+  web = newPage()
+  now(text('Working'))
+  const read = []
+  during = (name) => void (name === 'snapshot' && read.push(Date.now()))
+  let goesOn = true
+  const change = () =>
+    goesOn && (web.change({ type: 'attributes', attributeName: 'style' }), later(10, change))
+  await waitFor({ text: ['Sent'], seconds: 40 }, change)
+  goesOn = false
+  const within = (from, to) => read.filter((at) => at >= read[0] + from && at < read[0] + to).length
+  assert.ok(within(0, 1000) >= 15, `${within(0, 1000)} at first`)
+  assert.ok(within(30_000, 31_000) <= 2, `${within(30_000, 31_000)} in the end`)
+  // One that takes long to read rests for longer.
+  read.length = 0
+  goesOn = true
+  page.snapshot = { ...page.snapshot, stats: { visited: 9, ms: 90 } }
+  await waitFor({ text: ['Sent'], seconds: 5 }, change)
+  goesOn = false
+  assert.ok(within(0, 5000) <= 12, `${within(0, 5000)} of a large one`)
+  // Even one that doesn't change is read now and then.
+  for (const [ms, looks] of [
+    [1, 16],
+    [300, 6],
+    [900, 4],
+  ]) {
+    read.length = 0
+    page.snapshot = { ...page.snapshot, stats: { visited: 9, ms } }
+    await waitFor({ text: ['Sent'], seconds: 15 })
+    assert.equal(read.length, looks, `${ms} ms`)
+  }
+  during = null
+})
+
+test('a page is read for a wait as it was last shown, to compare the two', async () => {
+  web = newPage()
+  now(button('Upload'))
+  const options = []
+  for (const params of [{ interactive: true, urls: false }, { interactive: true }, {}]) {
+    await settled(send('snapshot', { tabId: 10, ...params }))
+    during = (name, args) =>
+      void (name === 'snapshot' && options.push([args.fewRefs, args.urls, args.maxText]))
+    await waitFor({ seconds: 1 })
+    during = null
+  }
+  assert.deepEqual(options, [
+    ...Array(2).fill([true, false, undefined]),
+    ...Array(2).fill([true, true, undefined]),
+    ...Array(2).fill([false, true, undefined]),
+  ])
+})
+
+test('a wait goes on when the page can not be read for a while, and says so at the end', async () => {
+  web = newPage()
+  const failing = (reads) => {
+    during = (name) => {
+      if (name === 'snapshot' && reads-- > 0) throw Error('gone')
+    }
+  }
+  now(text('Sent'))
+  failing(2)
+  const r = await waitFor({ text: ['Sent'] })
+  about(r.took, 500, 100)
+  assert.deepEqual([r.verified, r.note], [true, undefined])
+  failing(2)
+  assert.equal((await waitFor({ text: ['Seen'], seconds: 2 })).note, undefined, 'it could be read at last')
+  failing(Infinity)
+  const never = await waitFor({ text: ['Sent'], seconds: 2 })
+  assert.equal(never.verified, false)
+  assert.match(never.note, /^At last, the page couldn't be read: the page went away while it was being read/)
+  // It hangs for some seconds.
+  let hangs = true
+  during = (name) => name === 'snapshot' && hangs && new Promise(() => {})
+  const busy = await waitFor({ text: ['Sent'] }, () => later(6000, () => (hangs = false)))
+  during = null
+  about(busy.took, 10_500)
+  assert.equal(busy.verified, true)
+
+  // Too large to be read with few refs: with all of them, as far as that gets.
+  const sizes = []
+  during = (name, args) => {
+    if (name !== 'snapshot') return
+    sizes.push([args.fewRefs, args.urls, args.maxText, args.tell])
+    return { records: [root, text('Sent')], truncated: args.fewRefs && 'stopped at 20000 nodes' }
+  }
+  assert.equal((await waitFor({ text: ['Sent'] })).verified, true)
+  during = null
+  assert.deepEqual(
+    sizes,
+    [true, false].map((few) => [few, false, Infinity, true]),
+  )
+})
+
+test('a wait gives up on a page closed to add-ons, unless another is coming in', async () => {
+  web = newPage()
+  now(text('Working'))
+  await settled(send('snapshot', { tabId: 10 }))
+  documents[10] = 'closed1'
+  assert.equal((await waitFor({ text: ['Sent'] })).error.code, 'NO_ACCESS')
+  tabs[0].status = 'loading'
+  const r = await waitFor({ text: ['Sent'] }, () => {
+    later(900, () => (leave(), arrive('wait5')))
+    later(1000, () => (now(text('Sent')), parse(), load()))
+  })
+  about(r.took, 1000, 300)
+  assert.equal(r.verified, true)
+})
+
+test('a frame that hangs holds up only the first look of a wait', async () => {
+  web = newPage()
+  now({ role: 'Iframe', d: 0, id: 6, frame: 1 })
+  let asked = 0
+  during = (name, { documentId } = {}) => {
+    if (name === 'snapshot' && documentId === 'frame10') return (asked++, new Promise(() => {}))
+  }
+  const r = await waitFor({ text: ['Sent'], seconds: 10 }, () =>
+    later(7000, () => (now(text('Sent')), web.change())),
+  )
+  during = null
+  about(r.took, 7000)
+  assert.deepEqual([r.verified, asked], [true, 1])
+})
+
+test('a tab that is not selected is warmed up for a wait, and an unloaded one loaded', async () => {
+  web = newPage()
+  now(text('Working'))
+  tabs[0].active = false
+  await waitFor({ text: ['Sent'], seconds: 3 })
+  assert.ok(did.filter((name) => name === 'warmup').length >= 3)
+  tabs[0].active = true
+  await waitFor({ text: ['Sent'], seconds: 3 })
+  assert.ok(!did.includes('warmup'))
+
+  tabs[1].discarded = true
+  const r = await waitFor({ tabId: 20, text: ['Working'] })
+  assert.match(r.loaded, /^Tab 20 was unloaded; it was loaded again/)
+  assert.equal(r.verified, true)
+})
+
+test('the page after a wait is read once that is calm, whatever it asked for before', async () => {
+  web = newPage()
+  now(text('Working'))
+  await settled(send('snapshot', { tabId: 10 }))
+  const sent = () => (now(text('Sent')), web.change())
+  const r = await waitFor({ text: ['Sent'], snapshot: 'diff' }, () => {
+    // It hears of news through a request that stays open until there is some.
+    later(100, () => traffic('onBeforeRequest', 'xmlhttprequest', { requestId: 'poll' }))
+    later(1000, sent)
+    later(1100, () => (now(text('Sent'), text('Two more')), web.change()))
+  })
+  traffic('onCompleted', 'xmlhttprequest', { requestId: 'poll', statusCode: 200 })
+  about(r.took, 1250)
+  assert.match(r.snapshot, /\n\+ - text: Sent\n\+ - text: Two more\n- - text: Working$/)
+  assert.deepEqual([r.url, r.user], [undefined, undefined], 'its header has those')
+
+  // A timer it asks for right then may be due.
+  const timed = await waitFor({ text: ['Done'], snapshot: 'full' }, () => {
+    later(1000, () => (now(text('Done')), web.change()))
+    later(1050, () => web.timer(() => (now(text('Done'), text('Three')), web.change()), 300))
+  })
+  about(timed.took, 1500, 100)
+  assert.match(timed.snapshot, /Three/)
+
+  // A new page's own requests are waited for.
+  const fresh = await waitFor({ text: ['Hello'], snapshot: 'full' }, () => {
+    later(300, leave)
+    later(500, () => (says('pagehide'), arrive('wait6')))
+    later(600, () => (now(text('Hello')), web.change(), parse(), load()))
+    ask(650, 1400)
+    later(1420, () => (now(text('Hello'), text('News')), web.change()))
+  })
+  about(fresh.took, 1570)
+  assert.match(fresh.snapshot, /News/)
+  const late = await waitFor({ text: ['Nothing'], seconds: 1, snapshot: 'full' })
+  assert.equal(late.verified, false)
+  assert.match(late.snapshot, /News/)
+})
+
+test('a wait leaves time for its last look and the page', async () => {
+  web = newPage()
+  now(text('Working'))
+  const reply = send('wait', { tabId: 10, text: ['Sent'], seconds: 45, snapshot: 'full' }, 20_000)
+  const start = Date.now()
+  const { result } = await settled(reply)
+  about(Date.now() - start, 12_150, 100)
+  assert.equal(result.done, 'waited 12.0 s, and "Sent" didn\'t show')
+  assert.match(result.snapshot, /Working/)
+  // It is 20 seconds unless told otherwise, also for a call without a deadline.
+  did = []
+  const plain = await settled(send('wait', { tabId: 10, text: ['Sent'] }, 0))
+  assert.equal(plain.result.done, 'waited 20.0 s, and "Sent" didn\'t show')
+  const looks = did.filter((name) => name === 'dialogs').length
+  assert.ok(looks > 20 && looks < 40, `the dialogs were looked at ${looks} times`)
+})
+
+test('a wait for nothing is refused', async () => {
+  for (const params of [{ text: [] }, { text: ['Sent', ' '] }, { text: 'Sent' }, { gone: true }]) {
+    const { error, looks } = await waitFor(params)
+    assert.equal(error.code, 'INVALID_REQUEST', JSON.stringify(params))
+    assert.equal(looks, 0)
   }
 })
 

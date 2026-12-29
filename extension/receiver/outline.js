@@ -268,7 +268,7 @@
     if (name === null) return null
     return root.querySelector(name ? `slot[name="${CSS.escape(name)}"]` : 'slot:not([name]), slot[name=""]')
   }
-  const collapse = (s) => (s ? String(s).slice(0, 4000).replace(/\s+/g, ' ').trim() : '')
+  const collapse = (s, most = 4000) => (s ? String(s).slice(0, most).replace(/\s+/g, ' ').trim() : '')
   const clip = (s, n = 120) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
   // Every DOM read below spends from one work budget per snapshot, which also ends
@@ -638,6 +638,7 @@
       fewRefs = false,
       tabUrl = null,
       urls = true,
+      maxText = 200, // characters shown of one text
       maxNodes = 20_000,
       maxDepth = 100,
       cpuMs = 200,
@@ -703,8 +704,8 @@
       const type = typeOf(n)
       if (type === 3) {
         if (unseen || interactive) continue
-        const txt = collapse(dataOf(n).slice(0, 1000))
-        if (txt && txt !== parentName) add({ d, text: clip(txt, 200) })
+        const txt = collapse(dataOf(n), 5 * maxText)
+        if (txt && txt !== parentName) add({ d, text: clip(txt, maxText) })
         continue
       }
       if (type !== 1) continue

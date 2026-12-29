@@ -2,6 +2,7 @@ export const INSTRUCTIONS = `These are the user's real Zen tabs. Use list_tabs t
 Open tabs in the background unless asked to show them. Check loaded, the final URL and the user's current tab before continuing.
 Use snapshot for text and element refs, including frames. Use interactive or ref to narrow it, diff to compare, and screenshot for pixels. A ref carries its tab. Take a new snapshot after STALE_REF.
 Input is synthetic by default. Real clicks may select a tab. press_key and typing into a prompt may also raise its window. Check verified and observed, and look at the page before relying on an effect or repeating an action. An action, open_tab and navigate included, can return the page in the same reply: pass snapshot: "diff" for what changed, or "interactive" or "full". If a dialog blocks the page, use handle_dialog. For uncertain matches, choose a listed id explicitly.
+For what takes longer than an action waits for, use wait, which answers as soon as it is there, not repeated snapshots.
 Use evaluate for page JavaScript, network_requests for recent traffic, and browser_api for Firefox APIs.`
 
 const schema = (properties, required = []) => ({
@@ -101,6 +102,32 @@ export const TOOLS = [
         maximum: 200000,
         description: 'Cut the outline at this many characters (default 30000)',
       },
+    }),
+  },
+  {
+    name: 'wait',
+    description:
+      "Wait until a text shows on the page, frames included. Without text, until the page, or the element ref, isn't as its last snapshot showed it. Answers at once if that is so already.",
+    inputSchema: schema({
+      tabId: optionalTab,
+      text: {
+        type: 'array',
+        items: { type: 'string' },
+        minItems: 1,
+        description:
+          'Any one of these will do, such as ["Saved", "Error"]: part of what a snapshot shows, in any case',
+      },
+      gone: {
+        type: 'boolean',
+        description:
+          'Until none of the texts shows any more, or without text, until the element ref is gone or hidden',
+      },
+      ref: {
+        type: 'string',
+        description: 'Look only at this element and what it holds (a ref from a snapshot)',
+      },
+      seconds: { type: 'integer', minimum: 1, maximum: 45, default: 20, description: 'The longest to wait' },
+      snapshot,
     }),
   },
   {

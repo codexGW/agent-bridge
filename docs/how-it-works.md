@@ -1,6 +1,6 @@
 # How Agent Bridge works
 
-Agent Bridge 1.2.0 connects an MCP client to a running Zen session on Linux
+Agent Bridge 1.3.0 connects an MCP client to a running Zen session on Linux
 with X11. The extension owns browser state. A Node.js native host handles
 local files and desktop operations. Each client starts its own Node.js MCP
 server. Both Node processes use only built-in modules at runtime.
@@ -52,7 +52,7 @@ The gray slashed icon marks this state.
 
 ## Following a tool call
 
-`mcp/tools.mjs` defines the 16 schemas. The server handles initialization,
+`mcp/tools.mjs` defines the 17 schemas. The server handles initialization,
 ping and tool discovery locally. It validates a call and opens a fresh
 socket so cancellation can close that call's connection independently.
 If a socket closes after its call was passed on and before the reply, the
@@ -70,8 +70,9 @@ connection, deadline and any cancellation are checked when the turn arrives. A
 cancelled call, or one whose connection ends, is also stopped right before its
 next step: a click, a key, a script, text or part of a file. The wait for its
 page [to be done](#when-a-page-is-done) ends too. Calls for different tabs can
-overlap. `handle_dialog` bypasses this queue so it can unblock a page.
-`network_requests` and `browser_api` also run directly.
+overlap. `handle_dialog` bypasses this queue so it can unblock a page. A `wait`
+begins in its turn but holds up nothing, as the next call may bring about what
+it waits for. `network_requests` and `browser_api` also run directly.
 
 The extension can send an `ask` back to the host while a tool is running.
 These operations have separate ids and return as `answer` on the same port.
@@ -100,7 +101,7 @@ or stay within a layer as long as the graph remains acyclic.
 | 1 | `desktop.js`, `dialogs.js`, `network.js` | Host requests, input turns, focus, dialog checks and request history |
 | 2 | `tabs.js` | Window selection, tab lifecycle and load outcomes |
 | 3 | `pages.js` | Document access, page reads and geometry |
-| 4 | `actions.js`, `settle.js` | Action steps, desktop gestures and what they set off |
+| 4 | `actions.js`, `settle.js`, `wait.js` | Action steps, desktop gestures, what they set off and what is waited for |
 | 5 | `api.js` | Firefox API calls |
 | 6 | `background.js` | Toolbar, native connection, queues and dispatch |
 
@@ -333,6 +334,28 @@ shows the tab that was acted on, not one the action opened. With a dialog in
 the way, a tab that has closed, a page closed to extensions, no time left or
 an add-on older than 1.1.0, the result comes as usual with the reason in
 `snapshotSkipped`. For a dialog it says which one it is and how to answer it.
+
+### Waiting for a text or a change
+
+`wait` reads the page, frames included, and answers at once if what it waits
+for is there. If not, every document reports its next DOM change, in shadow
+trees too, and the page is read again. On a page of ordinary size the answer
+comes about 10 ms after the change. What changes without the DOM, such as the
+value of a field, is found within a second or so, as the page is also read that
+often. Reading takes at most a sixth of the page's time, so with 15,000
+elements an answer takes about 0.2 seconds, and up to a second on a page that
+changes all the time.
+
+`text` is looked for in all that a full snapshot shows, in any case, even where
+that cuts a text short or where the text goes on in the next element. `found`
+gives the lines that have it. Without `text` the page, or the element of `ref`,
+is compared with its last snapshot, so a change made before the call counts
+too. A new ref for the same element or a moved focus is no change.
+
+A wait goes on when the tab gets a new page. It ends early if the tab closes, a
+dialog opens or, without `text`, the element leaves the page. Once the time is
+up, `verified: false` and `done` say that nothing came. With `snapshot` the
+page is returned as after an action.
 
 ### Uploads and scripts
 

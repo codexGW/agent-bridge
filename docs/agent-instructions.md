@@ -21,9 +21,10 @@ pages you build or preview yourself.
   Leave mine in place unless I ask you to change them.
 - Use refs from a fresh snapshot. Pass `snapshot: "diff"` with an action to
   get what changed on the page in the same reply. Check that, `verified` and
-  `observed` before relying on the result or repeating an action. If what you
-  expect isn't there yet, look again with `snapshot` and `diff: true`.
-  On `STALE_REF`, take a new snapshot and use the new ref.
+  `observed` before relying on the result or repeating an action. If what
+  you expect isn't there yet, use `wait` with a `text` that will show, or
+  with `gone: true` for one that will go. On `STALE_REF`, take a new
+  snapshot and use the new ref.
 - A real click can switch tabs. A new minimized agents' window may need
   me to show it once for real clicks. Real keys and typing into a prompt
   can bring the window forward.

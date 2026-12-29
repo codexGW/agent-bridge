@@ -26,7 +26,7 @@ They also check ref allocation and eviction, dialog probes, ordered receiver
 scripts, exact frame targeting, diffs, screenshot blocks and pre-send failures.
 The action tests cover gesture validation, editor text checks, dialog outcomes,
 chunked file reads, request retention and API serialization. The transport
-tests check all 16 tool names, array arguments and `--no-activate`. A stalled
+tests check all 17 tool names, array arguments and `--no-activate`. A stalled
 helper fixture checks process isolation. Fake Xlib, clocks and event targets
 exercise keycode recovery, modifier order, Unicode typing, window targeting,
 X error handler restoration, trusted-event filtering and cleanup. Check modifier
@@ -74,12 +74,15 @@ in a frame or after the server has answered. One of them takes a checkbox back
 and another rewrites a field, which the result must tell. On a page with more
 than 10,000 elements this must leave earlier refs working. Pages and frames
 whose end comes late or never must be read within their limits, and at once on
-a second look. The network suite compares rows with loopback requests,
-including redirects, streams, a WebSocket handshake and service worker traffic.
-It stops the test browser's extension process by PID to verify restart loss
-reporting. The API suite checks browser state, downloaded bytes and clipboard
-text. Run on the isolated test machine; local unit tests do not establish these
-Zen results.
+a second look. The wait checks change a page in the selected tab and in the
+background: a text across elements, in a shadow tree, in a frame and at the end
+of a long log, a spinner that goes and a field's value. They measure how long
+after the change the answer comes. A click sent during a wait must go ahead.
+The network suite compares rows with loopback requests, including redirects,
+streams, a WebSocket handshake and service worker traffic. It stops the test
+browser's extension process by PID to verify restart loss reporting. The API
+suite checks browser state, downloaded bytes and clipboard text. Run on the
+isolated test machine; local unit tests do not establish these Zen results.
 
 Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
 Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,
@@ -101,7 +104,7 @@ ordering.
 ### Real desktop qualification
 
 Use the [release checklist](release-check.md) in a disposable Zen session on
-a real Cinnamon desktop with Muffin under X11. Compare all 16 tools with
+a real Cinnamon desktop with Muffin under X11. Compare all 17 tools with
 visible outcomes, including compact mode, Glance, window focus, first show
 of a minimized window, menus and dialog selection in a large tab set.
 Record this result separately from Xvfb with Metacity. Each window manager
@@ -110,12 +113,12 @@ can handle activation and minimized windows differently.
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
-Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.2.0.xpi`.
-Expect 18 entries in total, including `manifest.json`, two icons and the
+Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.3.0.xpi`.
+Expect 19 entries in total, including `manifest.json`, two icons and the
 background, tabs, protocol, refs, desktop, dialogs, pages, actions, settle,
-network and API modules. Under `receiver/` expect `outline.js`, `actions.js`,
-`watch.js` and `entry.js`.
-Keep machine-specific logs outside Git.
+wait, network and API modules. Under `receiver/` expect `outline.js`,
+`actions.js`, `watch.js` and `entry.js`. Keep machine-specific logs outside
+Git.
 
 ## 5. Cleanup
 
@@ -134,4 +137,4 @@ browser processes, settings and profile files untouched.
 | 2 | Page reading | Frame outlines, references and screenshot fixtures |
 | 3 | Actions, network and browser APIs | Page events, receipts, request logs and browser state |
 | 4 | Desktop | Isolated X11 input and AT-SPI dialog tests |
-| 5 | Integration and release | 18-file XPI, automated suites and [all 16 tools on Cinnamon/Muffin](release-check.md) |
+| 5 | Integration and release | 19-file XPI, automated suites and [all 17 tools on Cinnamon/Muffin](release-check.md) |

@@ -110,7 +110,7 @@ function listedOf(items) {
 
 // The lines of an outline. interactive: the controls of a row share one, the
 // first control's name the longest.
-function linesOf(items, interactive) {
+export function linesOf(items, interactive) {
   const lines = []
   let rowAt = null // the row being put on one line { row, at, control }
   for (const x of items) {
@@ -155,6 +155,17 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // full; null if it couldn't be read so), complete (whether that is all of it),
   // interactive and urls (the outline it was), listed (its changes were shown since) }.
   const looks = new Map()
+  const changes = new Map() // tabId -> its next change (see changed), if one is waited for
+
+  // A promise of a tab's next change, as told by a page in it that was read with tell.
+  function changed(tabId) {
+    if (!changes.has(tabId)) changes.set(tabId, Promise.withResolvers())
+    return changes.get(tabId).promise
+  }
+  function tell(tabId) {
+    changes.get(tabId)?.resolve()
+    changes.delete(tabId)
+  }
 
   function forgetDocument(documentId) {
     receivers.delete(documentId)
@@ -167,9 +178,11 @@ export function createPages(browser, dialogs = defaultDialogs) {
     refs.resumeDocument(rec.documentId)
   }
 
-  // Pages leaving and coming back from the back/forward cache, as their receivers report it.
+  // What receivers report: a page that changed, or that leaves for the back/forward cache
+  // or comes back from it.
   browser.runtime.onMessage.addListener((msg, sender) => {
     if (sender.id !== browser.runtime.id || !sender.tab || typeof msg?.receiverId !== 'string') return
+    tell(sender.tab.id)
     const r = [...receivers.values()].find(
       (x) => x.receiverId === msg.receiverId && x.tabId === sender.tab.id,
     )
@@ -194,6 +207,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     refs.forgetTab(tabId)
     baselines.delete(tabId)
     looks.delete(tabId)
+    tell(tabId)
   })
 
   // What a ref points at. A page back from the back/forward cache can be shown
@@ -394,10 +408,11 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // and is named as there. This fails where an interactive read may get further: when
   // a size or time budget runs out, or the reader in a frame fails. busy: the frames
   // that didn't answer in time, and their errors, so that a second read doesn't wait
-  // for them again.
+  // for them again. tell: has changed(tabId) tell of what comes after this. ms: how long
+  // the walkers took.
   async function read(
     tabId,
-    { interactive = false, urls = true, fewRefs = false, ref, busy = new Map() },
+    { interactive = false, urls = true, fewRefs = false, ref, busy = new Map(), tell, maxText },
     signal,
   ) {
     const { top, byId } = await framesOf(tabId)
@@ -439,6 +454,8 @@ export function createPages(browser, dialogs = defaultDialogs) {
           urls,
           tabUrl: top.url,
           fewRefs,
+          tell,
+          maxText,
           maxNodes: nodesLeft,
           cpuMs: Math.min(DOC_CPU_MS, cpuLeft),
           maxBytes: DOC_BYTES,
@@ -524,7 +541,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
       items.push({ d: 0, note: `${ref} shows nothing now: it is hidden, or empty` })
     const tab = await browser.tabs.get(tabId)
     await assertSame(tabId, [top, ...used], 'read')
-    return { tab, top, used, items, gaps }
+    return { tab, top, used, items, gaps, ms: TOTAL_CPU_MS - cpuLeft }
   }
 
   // What is said above an outline. maybe: a line about dialogs that may be over
@@ -980,6 +997,9 @@ export function createPages(browser, dialogs = defaultDialogs) {
   }
   return {
     tabFor,
+    read,
+    changed,
+    lastLook: (tabId) => looks.get(tabId),
     screenPoint,
     stillThere,
     askPage,
