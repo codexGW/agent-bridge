@@ -127,7 +127,7 @@
     // What in a label takes a click for itself (HTML's interactive content). The label
     // passes any other click on it on to its control.
     const OWN_CLICK =
-      'a[href], audio[controls], button, details, embed, iframe, img[usemap], input, label, select, textarea, video[controls]'
+      ':any-link, audio[controls], button, details, embed, iframe, img[usemap], input, label, select, textarea, video[controls]'
     // What's at the element's centre, or at another point, in the composed tree: ok if
     // it's the element (or inside it, or a label that passes the click on to it), with the
     // point checked (CSS pixels in its document's visible area), where a real click goes.

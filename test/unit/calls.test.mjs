@@ -1180,6 +1180,16 @@ test('what was set is read back once the page is done, if that is wanted', async
       const last = did.slice(did.lastIndexOf(step))
       if (!snapshot) assert.equal(last.filter((name) => reads.includes(name)).length, 1)
     }
+  // A box whose click has another take its place, or leads to another page.
+  for (const [setOff, note] of [
+    [replaces, /^Its element has left the page since/],
+    [goesOn, /^Whether one click left it checked isn't known: its page went away/],
+  ]) {
+    for (const op of reads) Object.defineProperty(page, op, state)
+    const { result } = await act(setOff, { method: 'set_checked', checked: true, snapshot: 'full' })
+    assert.equal(result.verified, false)
+    assert.match(result.note, note)
+  }
   // Enter may well empty the field, so that is read before.
   for (const op of reads) Object.defineProperty(page, op, state)
   const sent = { method: 'type', step: 'pressEnter', text: 'a', submit: true, snapshot: 'full' }
@@ -1187,6 +1197,46 @@ test('what was set is read back once the page is done, if that is wanted', async
   const { result } = await act(() => ((set = false), show('Sent')), sent)
   assert.deepEqual([result.verified, shows(result)], [true, 'Sent'])
   for (const op of [...reads, 'insertText']) delete page[op]
+})
+
+test('what was set in a frame that the page then takes out is not verified', async () => {
+  const [inside, top] = ['frame10', documents[10]]
+  page.preflight = field
+  page.readState = { matchesSet: true }
+  const frame = (frameId, documentId) => ({ frameId, documentId, url, parentFrameId: frameId - 1 })
+  for (const [what, then, verified] of [
+    ['takes it out', [frame(0, top)], false],
+    ['puts another in its place', [frame(0, top), frame(9, 'frame40')], false],
+    // By then there is nothing more to read, and it was right.
+    ['has it go on to another page', [frame(0, top), frame(1, 'frame40')], true],
+    ['goes on to another page itself', [frame(0, 'new52')], true],
+    ['closes', null, true],
+  ]) {
+    web = newPage()
+    let frames = [frame(0, top), frame(1, inside)]
+    during = (name, { documentId } = {}) => {
+      if (name === 'frames' && !frames) throw Error('Invalid tab ID')
+      if (name === 'frames') return frames
+      if (name === 'snapshot')
+        return {
+          records: [
+            documentId === top && frames[1]
+              ? { role: 'Iframe', d: 0, id: 6, frame: frames[1].frameId }
+              : button('Inside'),
+          ],
+        }
+      if (name === 'change') web.timer(() => ((frames = then), gone.add(inside), web.change()), 300)
+    }
+    const { result: before } = await settled(send('snapshot', { tabId: 10 }))
+    const [, target] = /"Inside" \[ref=(e\d+)\]/.exec(before)
+    const { result, error } = await settled(send('type', { ref: target, text: 'a', snapshot: 'full' }))
+    during = null
+    gone.clear()
+    assert.equal(error, undefined, what)
+    assert.equal(result.verified, verified, what)
+    assert.equal(/^Its element has left the page since/.test(result.note), !verified, what)
+  }
+  delete page.readState
 })
 
 test('a page is done only once all is that the steps before the last set off', async () => {
@@ -1393,9 +1443,12 @@ test('a real click in a frame is not sent to what came over the frame, nor to wh
         if (name === 'press') x = args.x
         if (name !== 'frameAt') return read(name, args)
         if (did.indexOf('hover') !== did.lastIndexOf('hover')) since ??= Date.now()
-        if (args.documentId === around) return says(since && Date.now() - since, n++)
-        // The outer one passes on what the inner one says.
-        return at(args.documentId === 'doc10' ? args.x : 11)
+        const box =
+          args.documentId === around
+            ? says(since && Date.now() - since, n++)
+            : // The outer one passes on what the inner one says.
+              at(args.documentId === 'doc10' ? args.x : 11)
+        return { ...box, left: box.x - args.x }
       }
       did = []
       const { result, error } = await settled(send('click', { ref: inside, real: true }))
@@ -1406,6 +1459,48 @@ test('a real click in a frame is not sent to what came over the frame, nor to wh
       assert.equal(did.includes('hover'), !/^(was|is cut)/.test(what), label)
     }
   during = null
+})
+
+test('a real click is checked where its pixel is, in its page and in those around its frame', async () => {
+  page.preflight = field
+  const frames = { doc10: 1, frame10: 2 }
+  // A frame in a frame, the inner one drawn smaller.
+  const boxes = {
+    doc10: { left: 5, top: 3, scaleX: 1, scaleY: 1 },
+    frame10: { left: 10, top: 4, scaleX: 0.5, scaleY: 0.25 },
+  }
+  const { hitCheck, screen, frameAt } = page
+  // Its centre is at 25.15, 17.225 in the tab. With two pixels to one, the nearest is at
+  // 25, 17, and with one to two at 26, 18.
+  for (const [ratio, pixel, inFrame, inside] of [
+    [2, [50, 34], [20, 14], [20, 40]],
+    [0.5, [13, 9], [21, 15], [22, 44]],
+  ]) {
+    web = newPage()
+    Object.assign(page, { hitCheck: { ...hitCheck, x: 20.3, y: 40.9 }, screen: { ...screen, ratio } })
+    const asked = {}
+    let pressed
+    during = (name, { documentId, ...args } = {}) => {
+      const frame = frames[documentId]
+      if (name === 'snapshot')
+        return { records: [frame ? { role: 'Iframe', d: 0, id: 6, frame } : button('Inside')] }
+      if (name === 'press') pressed = [args.x, args.y]
+      if (name === 'hitCheck' && args.at) asked.inside = [args.at.x, args.at.y]
+      if (name !== 'frameAt') return
+      asked[documentId] = [args.x, args.y]
+      const { left, top, scaleX, scaleY } = boxes[documentId]
+      return { ...frameAt, ...boxes[documentId], x: left + args.x * scaleX, y: top + args.y * scaleY }
+    }
+    const { result: before } = await settled(send('snapshot', { tabId: 10 }))
+    const [, ref] = /"Inside" \[ref=(e\d+)\]/.exec(before)
+    did = []
+    const { result } = await settled(send('click', { ref, real: true }))
+    during = null
+    assert.match(result.done, /press and release .* were sent/)
+    assert.deepEqual([pressed, asked], [pixel, { inside, frame10: inside, doc10: inFrame }])
+    assert.equal(did.filter((name) => name === 'screen').length, 1, 'nothing has moved')
+  }
+  Object.assign(page, { hitCheck, screen })
 })
 
 test('a cancelled call waits for its page no longer, nor does the next one on the tab', async () => {

@@ -4,6 +4,9 @@
   div { position: relative; height: 50px }
   button { position: absolute; width: 220px; height: 40px }
   button[hidden] { display: none }
+  /* Its centre is half a pixel to the left of the other one. */
+  #half { width: 221px }
+  #half + button { left: 111px }
   section { position: relative; height: 200px; transform: scale(.75); transform-origin: 0 0 }
   section > button { inset: 0; width: auto; height: auto }
   iframe { width: 600px; height: 200px; border: 0 }
@@ -12,6 +15,7 @@
 <!-- What each control does as the pointer comes over it, or as its press ends. -->
 <div><button id="brief">Covered for a moment</button><button hidden>Over it</button></div>
 <div><button id="good">Covered for good</button><button hidden>Over that</button></div>
+<div><button id="half">Half covered</button><button hidden>Over its right half</button></div>
 <div><button id="moves">Moves away</button></div>
 <div><button id="hover">Works on the hover</button></div>
 <div><button id="release">Works on the release</button></div>
@@ -26,7 +30,7 @@
     e.target.onmouseenter = null
     setTimeout(() => (e.target.nextElementSibling.hidden = true), 200)
   }
-  $('good').onmouseenter = cover
+  $('good').onmouseenter = $('half').onmouseenter = cover
   $('moves').onmouseenter = (e) => (e.target.style.left = '300px')
   $('hover').onmouseenter = () => setTimeout(() => show('Hovered'), 300)
   $('release').onmousedown = () =>

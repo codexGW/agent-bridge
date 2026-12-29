@@ -575,15 +575,22 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     }
   }
 
+  // How an element is once its page is done: left if the page no longer has it, or the frame
+  // it was in, and null if that can't be told (the page went on to another one, say).
+  const stateThen = (a, going, read) =>
+    going.within(read).catch(async (e) => {
+      const { top, byId } = await framesOf(a.tabId).catch(() => ({}))
+      const same = top?.documentId === a.recs.at(-1).documentId
+      return e.left || (same && !byId.has(a.b.frameId)) ? { left: true } : null
+    })
   // What was set as the page reads it back: right after, and with its page wanted, once that
   // is done and has been read, as the page may have changed it by then, or put another
-  // element in its place (left). If that can't be told any more (the page went on to another
-  // one, say), what it was at first.
-  async function readBack(going, read) {
+  // element in its place. If that can't be told any more, what it was at first.
+  async function readBack(a, going, read) {
     const first = await read()
     if (!going.wantsPage) return first
     await going.watched()
-    return going.within(read).catch((e) => (e.left ? { left: true } : first))
+    return (await stateThen(a, going, read)) ?? first
   }
   const LEFT =
     'Its element has left the page since: the page may have put another one in its place. Check what that holds.'
@@ -596,7 +603,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     const how = clear === false ? 'inserted at the caret' : 'replacing what it held'
     // Before Enter, as the page may well empty the field for that.
     const read = () => a.read('readState', { id })
-    const typed = () => (submit ? read() : readBack(going, read))
+    const typed = () => (submit ? read() : readBack(a, going, read))
     let verified
     let extra = {}
     if (a.pre.kind === 'editable') {
@@ -710,7 +717,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     // The very options asked for, not the same positions (the page's handlers
     // may have reordered or replaced them).
     const which = { id: sid, optionIds: a.pre.optionIds, expect: a.pre.expect }
-    const after = await readBack(going, () => a.read('selectedAre', which))
+    const after = await readBack(a, going, () => a.read('selectedAre', which))
     const verified = after.matched === true
     return {
       tabId: a.tabId,
@@ -746,7 +753,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       )
     const { pc, observed } = await clickAndWatch(a, going, false)
     const read = () => a.read('readState', { id: a.b.localId })
-    const after = pc.gone ? null : await going.within(read).catch(() => null)
+    const after = pc.gone ? null : await stateThen(a, going, read)
     // The three states the check before the click and the snapshot see:
     // a native box's indeterminate, or aria-checked="mixed", reads as mixed.
     const now =
@@ -766,11 +773,16 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       now === 'mixed'
         ? `One click left it mixed (indeterminate), neither checked nor unchecked`
         : `One click didn't leave it ${state}`
+    const note = !after
+      ? `Whether one click left it ${state} isn't known: its page went away or didn't answer.`
+      : after.left
+        ? LEFT
+        : `${left}; it isn't clicked again. Take a snapshot to see it.`
     return {
       tabId: a.tabId,
       done: `clicked ${ref} to make it ${state} (synthetic pointer and mouse events, then a click)`,
       verified,
-      ...(verified ? {} : { note: `${left}; it isn't clicked again. Take a snapshot to see it.` }),
+      ...(verified ? {} : { note }),
       ...clickFacts(pc),
       observed,
       ...(await where(a.tabId)),
@@ -791,7 +803,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     if (sf.refused) throw a.turnedDown(sf.refused, 'nothing was uploaded')
     await on('input', { select: true })
     await on('change')
-    const after = await readBack(going, () => a.read('fileState', { id: a.pre.inputId }))
+    const after = await readBack(a, going, () => a.read('fileState', { id: a.pre.inputId }))
     const verified =
       after.file === true &&
       after.files?.length === files.length &&

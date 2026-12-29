@@ -71,9 +71,10 @@ get fresh refs. Compare the results with the actual page and browser UI.
   profile and retry. Compare the `trusted` flags for default and real
   clicks. Also read `document.title` using a ref inside a frame.
 - [ ] Real-click each button on `pointer.html`, those in its frame last. As the
-  pointer comes over them, the page covers three and moves two, two of these by
-  their frame. Covered for good and Covers its frame must be refused with
-  nothing pressed. The others must be clicked, wherever they are by then.
+  pointer comes over them, the page covers four and moves two, two of these by
+  their frame. Covered for good, Half covered and Covers its frame must be
+  refused with nothing pressed. The others must be clicked, wherever they are by
+  then.
 - [ ] Use real middle-click and Control+Click on Gesture link. Compare
   modifier flags, `auxclick` or `click` and `observed.newTabs` with what
   opened. Try Shift+Click. Zen Glance can use Shift+Click by default to

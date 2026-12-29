@@ -1775,18 +1775,20 @@ try {
         r.text,
       )
     }
-    r = await realOn('Covered for good')
-    const after = (await m.call('snapshot', { tabId: json.tabId })).text
-    ok(
-      'a real click on an element that its page then covers for good is refused, and what covers it gets no press',
-      r.isError &&
-        code(r) === 'NOT_REACHED' &&
-        /as the pointer came over it, that changed what is there: something else covers it \(a <button>\)/.test(
-          r.text,
-        ) &&
-        !after.includes('text: Clicked Over'),
-      `${r.text}\n${after}`,
-    )
+    for (const name of ['Covered for good', 'Half covered']) {
+      r = await realOn(name)
+      const after = (await m.call('snapshot', { tabId: json.tabId })).text
+      ok(
+        `a real click on an element that its page then covers for good is refused, and what covers it gets no press: ${name}`,
+        r.isError &&
+          code(r) === 'NOT_REACHED' &&
+          /as the pointer came over it, that changed what is there: something else covers it \(a <button>\)/.test(
+            r.text,
+          ) &&
+          !after.includes('text: Clicked Over'),
+        `${r.text}\n${after}`,
+      )
+    }
     await realOn('Inside', 'textbox')
     r = await m.call('press_key', { tabId: json.tabId, key: 'a', snapshot: 'diff' })
     ok(

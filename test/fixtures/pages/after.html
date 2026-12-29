@@ -23,6 +23,7 @@
 <label>Pick <select id="pick"><option>None</option><option>One</option></select></label>
 <label><input id="more" type="checkbox"> Show more</label>
 <label><input id="refused" type="checkbox"> Allow all</label>
+<label><input id="replaced" type="checkbox"> Keep all</label>
 <label>Attachment <input id="file" type="file"></label>
 <section id="part" aria-label="Part"><button id="inner">Change the part</button> <button id="close">Close the part</button></section>
 <main id="out" aria-label="Out"></main>
@@ -72,6 +73,9 @@
     const text = await ask(700, 'Refused')
     setTimeout(() => ((e.target.checked = false), show(text)), 100)
   }
+  // As when a page draws its form anew: another box takes its place.
+  $('replaced').onchange = (e) =>
+    setTimeout(() => (e.target.replaceWith(e.target.cloneNode()), show('Drawn anew')), 300)
   $('file').onchange = async (e) => show(await ask(700, `Got ${e.target.files[0].name}`))
   $('inner').onclick = () => $('part').prepend('The part changed ')
   $('close').onclick = () => ($('part').remove(), show('The part closed'))

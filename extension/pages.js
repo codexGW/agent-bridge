@@ -884,7 +884,8 @@ export function createPages(browser, dialogs = defaultDialogs) {
     return r.ok ? r : { ...r, why: `in the page around its frame, ${r.why}` }
   }
 
-  // Where to click an element on the screen, for the host, and in each page on the way there.
+  // Where to click an element: the pixel of the screen, for the host, and where that is in
+  // each page on the way there.
   async function screenPoint(a, ref) {
     const nothing = 'Nothing was pressed or clicked.'
     const hit = await a.read('hitCheck', { id: a.b.localId })
@@ -896,7 +897,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     if (frame?.documentId !== a.b.documentId)
       throw stale(ref, `tab ${a.tabId} no longer shows the page it came from`)
     let documentId = a.b.documentId
-    const frames = [] // from the element's outwards: its element, the point in it and around it
+    const frames = [] // from the element's outwards: its element and its box in the page around
     const within = (lo, v, hi) => (lo == null || v >= lo) && (hi == null || v < hi)
     while (frame.frameId !== 0) {
       const owner = owners.get(documentId)
@@ -904,10 +905,9 @@ export function createPages(browser, dialogs = defaultDialogs) {
         throw failure(
           `can't place ${ref}'s frame in the page: take a snapshot that shows the frame, then try again. ${nothing}`,
         )
-      const from = { x, y }
-      const at = await outside(ref, owner, from)
+      const at = await outside(ref, owner, { x, y })
       ;({ x, y } = at)
-      frames.push({ owner, from, x, y })
+      frames.push({ owner, ...at })
       scaleX *= at.scaleX
       scaleY *= at.scaleY
       const shown =
@@ -927,21 +927,20 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const s = await ask(await topReceiver(a.tabId, top), 'screen')
     if (!within(0, x, s.width) || !within(0, y, s.height))
       throw failure(`${ref} wasn't clicked: its centre is outside the page's visible area. ${nothing}`)
-    // The screen point is rounded to a device pixel (up to half of one off),
-    // and the browser places the event back in the element's document, in a
-    // whole CSS pixel there (up to half of one more). So an event from it is
-    // within one device pixel, in that document's CSS pixels, plus one CSS
-    // pixel: 2 at 100%; more where a device pixel is more than one CSS pixel
-    // (zoomed out, or in a frame scaled down).
-    const near = (scale) => 1 / (s.ratio * scale) + 1
-    return {
-      x: Math.round((s.x + x) * s.ratio),
-      y: Math.round((s.y + y) * s.ratio),
-      cssX: x,
-      cssY: y,
-      inDoc: { x: hit.x, y: hit.y, tx: near(scaleX), ty: near(scaleY) },
-      frames,
+    const pixel = { x: Math.round((s.x + x) * s.ratio), y: Math.round((s.y + y) * s.ratio) }
+    // That can be half a pixel off, where something else may be.
+    let at = { x: pixel.x / s.ratio - s.x, y: pixel.y / s.ratio - s.y }
+    for (const f of frames.toReversed()) {
+      f.from = { x: (at.x - f.left) / f.scaleX, y: (at.y - f.top) / f.scaleY }
+      ;({ x: f.x, y: f.y } = at)
+      at = f.from
     }
+    // An event comes in whole CSS pixels of the element's document, so one from there is
+    // within one of those, and one device pixel is allowed for besides: 2 in all at 100%,
+    // more where a device pixel is more than one CSS pixel (zoomed out, or in a frame
+    // scaled down).
+    const near = (scale) => 1 / (s.ratio * scale) + 1
+    return { ...pixel, inDoc: { ...at, tx: near(scaleX), ty: near(scaleY) }, frames }
   }
 
   // Whether the pointer still gets to the element at the point that screenPoint gave: ok, or

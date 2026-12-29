@@ -68,6 +68,7 @@ export async function after({ t, m, site, ok }) {
     ['select_option', { ref: R('combobox', 'Pick'), option: 'One' }, 'text: Picked One'],
     ['set_checked', { ref: R('checkbox', 'Show more'), checked: true }, 'text: More is true'],
     ['set_checked', { ref: R('checkbox', 'Allow all'), checked: true }, 'text: Saving', 'text: Refused'],
+    ['set_checked', { ref: R('checkbox', 'Keep all'), checked: true }, 'text: Drawn anew'],
     ['upload_file', { ref: R('button', 'Attachment'), paths: [file] }, 'text: Got after.txt'],
     ['evaluate', { tabId, expression: "document.getElementById('now').click()" }, 'text: Shown now'],
     ['click', { ref: R('button', 'Start a stream') }, 'text: Streamed one'],
@@ -90,6 +91,12 @@ export async function after({ t, m, site, ok }) {
       ok(
         '...and that the page took it back then',
         r.json?.verified === false && /\bdidn't leave it checked\b/.test(r.json.note),
+        r.text,
+      )
+    if (last === 'text: Drawn anew')
+      ok(
+        '...and that another element took its place',
+        r.json?.verified === false && /^Its element has left the page since/.test(r.json.note),
         r.text,
       )
   }

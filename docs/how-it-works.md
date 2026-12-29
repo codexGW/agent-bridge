@@ -68,9 +68,9 @@ The extension resolves the target tab before queueing reads and actions.
 Commands for one tab run in order. A failed command releases the next one. The
 connection, deadline and any cancellation are checked when the turn arrives. A
 cancelled call, or one whose connection ends, is also stopped right before its
-next step: a click, a key, a script, text or part of a file. It doesn't wait
-for its page any longer either. Calls for different tabs can overlap.
-`handle_dialog` bypasses this queue so it can unblock a page.
+next step: a click, a key, a script, text or part of a file. The wait for its
+page [to be done](#when-a-page-is-done) ends too. Calls for different tabs can
+overlap. `handle_dialog` bypasses this queue so it can unblock a page.
 `network_requests` and `browser_api` also run directly.
 
 The extension can send an `ask` back to the host while a tool is running.
