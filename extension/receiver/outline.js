@@ -353,6 +353,7 @@
   // Firefox's own el.labels searches the whole document for each control.
   let labelIndex = null
   let base = null // the document's base URL for this snapshot, or null if absurdly long
+  let here = null // the tab's own address for this snapshot: { site, page }
   function buildLabelIndex() {
     labelIndex = new Map()
     const cursors = document.documentElement ? [{ next: document.documentElement, root: document }] : []
@@ -570,16 +571,34 @@
   }
   const focusable = (el) =>
     el.tabIndex >= 0 && !isDisabled(el) && (el.hasAttribute('tabindex') || el.isContentEditable)
-  // A link's address without its user name or password.
+  // An address without its user name or password. The base is checked once per
+  // snapshot; a huge one resolves nothing relative.
+  function plainUrl(raw, from = base) {
+    const u = from === null ? new URL(raw) : new URL(raw, from)
+    u.username = ''
+    u.password = ''
+    return u
+  }
+  function placeOf(address) {
+    try {
+      const { origin, href } = plainUrl(address, null)
+      return { site: origin + '/', page: href.split('#')[0] }
+    } catch {
+      return { site: null, page: null }
+    }
+  }
+  // A link's address, from where it leaves the tab's own: #part on its page, /path on
+  // its site (but not //path, which reads as another site's).
   function linkUrl(el) {
     const raw = el.getAttribute('href') ?? ''
     if (raw.length > 2048) return '(a very long address)'
     try {
-      // The base is checked once per snapshot; a huge one resolves nothing relative.
-      const u = base === null ? new URL(raw) : new URL(raw, base)
-      u.username = ''
-      u.password = ''
-      return clip(u.href, 150)
+      const { href } = plainUrl(raw)
+      const [page] = href.split('#')
+      const { site } = here
+      const same = page === here.page && href !== page
+      const near = href.startsWith(site) && href[site.length] !== '/'
+      return clip(same ? href.slice(page.length) : near ? href.slice(site.length - 1) : href, 150)
     } catch {
       return ''
     }
@@ -601,13 +620,16 @@
   // whatever bound stopped it is in truncated. fewRefs: all of it but frames in
   // controls, but only what an interactive outline lists has an id, and its
   // records are as there. Of use only in full, so it ends at the first thing
-  // left out: what comes later must not take the ids of that.
+  // left out: what comes later must not take the ids of that. tabUrl: the address
+  // of the tab, which links are shown from. urls: false leaves theirs out.
   function snapshot(
     reg,
     {
       root = null,
       interactive = false,
       fewRefs = false,
+      tabUrl = null,
+      urls = true,
       maxNodes = 20_000,
       maxDepth = 100,
       cpuMs = 200,
@@ -622,6 +644,7 @@
     labelIndex = null
     base = document.baseURI
     if (typeof base !== 'string' || base.length > 4096) base = null
+    here = placeOf(tabUrl)
     const records = []
     const asInteractive = interactive || fewRefs
     const active = deepActive()
@@ -717,7 +740,7 @@
             'no ref: this snapshot shows more than 10,000 elements with refs (snapshot one part with ref=, or use interactive: true)'
         const v = valueOf(el, role)
         if (v !== '' && collapse(v) !== rec.name) rec.value = clip(collapse(v), 80)
-        if (role === 'link' && el.hasAttribute('href')) rec.url = linkUrl(el)
+        if (urls && role === 'link' && el.hasAttribute('href')) rec.url = linkUrl(el)
         const st = statesOf(el, role, active)
         if (st.length) rec.states = st
         if (editable) rec.states = [...(rec.states ?? []), 'editable']

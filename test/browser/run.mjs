@@ -110,6 +110,15 @@ async function navigation(tabId) {
     assert.ok((await t.windows()).flat().includes(fragment.url))
   }
   assert.equal(site.hits.filter((path) => path === '/page?title=Destination').length, 1)
+  // As a snapshot shows a link of the tab's own page or site.
+  for (const [shown, full] of [
+    ['#there', url + '#there'],
+    ['/page?title=Short', page('Short')],
+  ]) {
+    const short = await navigate(shown)
+    assert.ok(short.loaded)
+    assert.equal(short.url, full)
+  }
   const end = page('Redirected')
   const redirect = await navigate(site.url('/redirect?to=' + encodeURIComponent(end)))
   assert.equal(redirect.loaded, true)

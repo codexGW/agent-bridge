@@ -61,7 +61,17 @@ export const TOOLS = [
   {
     name: 'navigate',
     description: 'Load an address in a tab and wait up to 20 seconds for the page.',
-    inputSchema: schema({ tabId, url, snapshot }, ['tabId', 'url']),
+    inputSchema: schema(
+      {
+        tabId,
+        url: {
+          type: 'string',
+          description: "Full address including the scheme, or a link's as the tab's snapshot shows it",
+        },
+        snapshot,
+      },
+      ['tabId', 'url'],
+    ),
   },
   {
     name: 'close_tab',
@@ -71,10 +81,11 @@ export const TOOLS = [
   {
     name: 'snapshot',
     description:
-      "Read a page as a text outline, frames included: one line per element with its role, name, ref, value, link address and states, and the page's text.",
+      "Read a page as a text outline, frames included: one line per element with its role, name, ref, value, link address (from / on its own site, # on its own page) and states, and the page's text.",
     inputSchema: schema({
       tabId: optionalTab,
       interactive: { type: 'boolean', description: 'Only what can be acted on, and headings' },
+      urls: { type: 'boolean', description: 'false leaves out the addresses of links (default true)' },
       ref: {
         type: 'string',
         description: 'Show only the part of the page inside this element (a ref from an earlier snapshot)',

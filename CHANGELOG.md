@@ -11,6 +11,9 @@
   says that the rest of it, such as pictures, is still on its way.
 - Look for open dialogs in about 4 ms instead of 32, before and after every
   action and before every read.
+- Show the addresses of links in snapshots from where they leave the tab's own,
+  such as `/path` or `#part`, which `navigate` takes too. Pass `urls: false` to
+  `snapshot` to leave them out.
 - Keep two real clicks on one spot far enough apart that the browser doesn't
   count them as a double click.
 

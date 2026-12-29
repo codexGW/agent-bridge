@@ -103,7 +103,9 @@ async function outline({ t, m, site, snap }) {
     `combobox "Country" \\[ref=e\\d+\\] value="Norway"`,
     `option "Norway" \\[ref=e\\d+\\] \\(selected\\)`,
     `heading "Shipping" \\[ref=e\\d+\\] \\(level=2\\)`,
-    `link "Home" \\[ref=e\\d+\\] url=${esc(site.url('/a'))}`,
+    `link "Home" \\[ref=e\\d+\\] url=/a$`,
+    `link "To the form" \\[ref=e\\d+\\] url=#street$`,
+    `link "Elsewhere" \\[ref=e\\d+\\] url=http://example\\.org/c$`,
     `switch "Dark mode" \\[ref=e\\d+\\] \\(checked\\)`,
     `generic "Notes editor" \\[ref=e\\d+\\] \\(editable\\)`,
     `slider "Thermostat" \\[ref=e\\d+\\] value="21 °C"`,
@@ -218,6 +220,20 @@ async function outline({ t, m, site, snap }) {
   ok(
     'diff: no changes since then',
     r.text.endsWith('\n\nNo changes since the last snapshot of this tab.'),
+    r.text,
+  )
+  await t.evaluate(outlineCtx, `history.pushState(null, '', '/pages/moved?in=place')`)
+  r = await snap({ tabId: outlineTab, interactive: true, diff: true })
+  ok(
+    'diff: an address that changed in place changes no link of the page',
+    r.text.includes(`URL: ${site.url('/pages/moved?in=place')}\n`) &&
+      r.text.endsWith('\n\nNo changes since the last snapshot of this tab.'),
+    r.text,
+  )
+  r = await snap({ tabId: outlineTab, urls: false })
+  ok(
+    'snapshot: urls false leaves out the addresses of links, and says so',
+    /^Showing: no link addresses$/m.test(r.text) && refOf(r.text, 'link', 'Home') && !/ url=/.test(r.text),
     r.text,
   )
 

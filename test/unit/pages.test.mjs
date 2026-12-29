@@ -709,6 +709,47 @@ test('a tab closed by the time its page is shown leaves nothing to compare with'
   assert.match(await after('diff'), whole)
 })
 
+test('a page shown without link addresses goes on so, and is compared only with the like', async () => {
+  const { page, look, after } = shownPage()
+  page.answer = ({ urls, tabUrl }) => {
+    assert.equal(tabUrl, page.url)
+    return {
+      value: { records: [{ role: 'link', name: page.name, id: 1, d: 0, url: urls ? '/a' : undefined }] },
+    }
+  }
+  page.url = 'https://a.example/'
+  page.name = 'One'
+  assert.equal(await look({ urls: false }), '- link "One" [ref=e1]')
+  page.name = 'Two'
+  assert.equal(await after('diff'), '+ - link "Two" [ref=e1]\n- - link "One" [ref=e1]')
+  assert.equal(await look(), '- link "Two" [ref=e1] url=/a')
+  assert.match(await look({ urls: false, diff: true }), /^- link "Two" \[ref=e1\]$/)
+  assert.equal(await look({ urls: false, diff: true }), same)
+  assert.equal(await after('interactive'), '- link "Two" [ref=e1] url=/a')
+  assert.equal(await look({ urls: false, interactive: true }), '- link "Two" [ref=e1]')
+})
+
+test('a page that may not be done is shown only for its news since it was shown the same way', async () => {
+  const { pages, context, show, look } = shownPage()
+  const early = (how, more) =>
+    pages.snapshotAfter(1, how, { ...context, early: { fresh: false, ref: 'e9', ...more } })
+  show('Ready')
+  for (const how of ['diff', 'interactive', 'full']) assert.equal(await early(how), undefined, how)
+  await look()
+  assert.equal(await early('full'), undefined)
+  show('Saved')
+  assert.equal(await early('interactive'), undefined)
+  assert.match(await early('full'), /- text: Saved$/)
+  await look({ urls: false })
+  show('Sent')
+  assert.equal(await early('full'), undefined)
+  // A new one, once there is something on it.
+  show()
+  assert.equal(await early('full', { fresh: true }), undefined)
+  show('New')
+  assert.match(await early('full', { fresh: true }), /- text: New$/)
+})
+
 test('outline enforces node, time, UTF-8 and work budgets and reports the actual limit', () => {
   const root = { nodeType: 1, localName: 'html', tagName: 'HTML' }
   const world = createContext({
@@ -732,6 +773,57 @@ test('outline enforces node, time, UTF-8 and work budgets and reports the actual
   const small = walk({ maxBytes: 250 })
   assert.match(small.truncated, /MiB of outline/)
   assert.equal(small.records.length, 1)
+})
+
+test("links are shown from where they leave the tab's own address, or without theirs", () => {
+  const root = { nodeType: 1, localName: 'html', tagName: 'HTML' }
+  const world = createContext({
+    URL,
+    TextEncoder,
+    document: { documentElement: root, title: 'Page', baseURI: 'https://a.example/docs/page?x=1' },
+    performance: { now: () => 0 },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+  })
+  runInContext(readFileSync(new URL('../../extension/receiver/outline.js', import.meta.url), 'utf8'), world)
+  const shown = (href, options) => {
+    const attributes = { href, 'aria-label': 'Link' }
+    root.firstChild = {
+      ...{ nodeType: 1, localName: 'a', tagName: 'A', parentElement: root, tabIndex: 0 },
+      hasAttribute: (name) => name in attributes,
+      getAttribute: (name) => attributes[name] ?? null,
+      matches: () => true,
+      getRootNode: () => world.document,
+    }
+    const { records } = world.__agentBridgeOutline.snapshot({ localIdOf: () => 1 }, options)
+    assert.equal(records[1].role, 'link')
+    return records[1].url
+  }
+  const tabUrl = 'https://me@a.example/docs/page?x=1#top'
+  const long = 'x'.repeat(200)
+  for (const [href, expected] of [
+    ['#part', '#part'],
+    ['#', '#'],
+    ['page?x=1#part', '#part'],
+    ['', '/docs/page?x=1'], // the page itself
+    ['page#part', '/docs/page#part'],
+    ['../other?y=2#z', '/other?y=2#z'],
+    ['https://user:secret@a.example/in', '/in'],
+    ['https://a.example//b.example/', 'https://a.example//b.example/'],
+    ['//b.example/', 'https://b.example/'],
+    ['http://a.example/', 'http://a.example/'],
+    ['https://a.example.org/', 'https://a.example.org/'],
+    ['https://a.example:8443/', 'https://a.example:8443/'],
+    ['blob:https://a.example/1', 'blob:https://a.example/1'],
+    ['mailto:me@a.example', 'mailto:me@a.example'],
+    [`/${long}`, `/${long.slice(0, 148)}…`],
+  ])
+    assert.equal(shown(href, { tabUrl }), expected, href)
+  // From a frame of another site, or a file, or with no address known.
+  assert.equal(shown('/docs', { tabUrl: 'https://b.example/' }), 'https://a.example/docs')
+  assert.equal(shown('file:///b.html', { tabUrl: 'file:///a.html' }), 'file:///b.html')
+  assert.equal(shown('file:///a.html#b', { tabUrl: 'file:///a.html' }), '#b')
+  assert.equal(shown('/docs'), 'https://a.example/docs')
+  assert.equal(shown('/docs', { tabUrl, urls: false }), undefined)
 })
 
 test('registry caps live ids, preserves recently read elements and reports releases without reuse', async () => {

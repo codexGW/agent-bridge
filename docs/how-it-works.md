@@ -196,8 +196,15 @@ it is left out. So is a control inside another one, such as a button in a
 link, unless that is a custom list box, combo box or tree item. The full
 outline does show those controls.
 
+A link's address is shown from where it leaves the tab's own, which the
+header gives: `/path` on the same site and `#part` on the same page. Any
+other is shown in full. Names and passwords are left out and long addresses
+are cut. `navigate` takes these short forms too. Many links on a page can
+have the same name and lead to different places, so addresses are only left
+out on request, with `urls: false`.
+
 The last complete outline per tab is the basis for `diff: true`. The
-documents, `interactive` setting and subtree ref must match. Comparison
+documents, `interactive` and `urls` settings and subtree ref must match. Comparison
 counts duplicate lines and distinguishes reordering from an unchanged
 outline. The display limit applies after comparison. A shortened full
 display retains its baseline. A partial read or cut diff clears it. Once an

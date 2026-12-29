@@ -121,6 +121,21 @@ test('session focus order survives background restart behind the minimized agent
 test('absolute addresses and Firefox network and blocked page details', () => {
   assert.throws(() => parseAddress('example.org'), { code: 'INVALID_REQUEST' })
   assert.equal(parseAddress('https://example.org').href, 'https://example.org/')
+  // As snapshots show links of the tab's own page and site. //host is another one.
+  const on = 'https://example.org/docs/page?x=1#top'
+  for (const [shown, href] of [
+    ['#part', 'https://example.org/docs/page?x=1#part'],
+    ['/a?b', 'https://example.org/a?b'],
+    ['https://other.example/a', 'https://other.example/a'],
+  ])
+    assert.equal(parseAddress(shown, on).href, href)
+  for (const [shown, from] of [
+    ['//other.example/a', on],
+    ['a', on],
+    ['', on],
+    ['/a', 'about:blank'],
+  ])
+    assert.throws(() => parseAddress(shown, from), { code: 'INVALID_REQUEST' })
   assert.equal(errorPage('https://example.org/'), null)
   for (const page of ['neterror', 'blocked']) {
     const address = `about:${page}?u=https%3A%2F%2Fexample.org%2F&e=blocked&d=No+access`
@@ -297,7 +312,7 @@ for (const [what, at, expected, events, params] of [
     5,
     { loaded: true, url: `${here}#part` },
     [[5, 'onReferenceFragmentUpdated', `${here}#part`]],
-    { url: `${here}#part` },
+    { url: '#part' },
   ],
   ['takes too long to come', 20_000, { loaded: false, note: /^still loading after 20 s$/ }, [[0, 'leaves']]],
 ])
@@ -306,7 +321,7 @@ for (const [what, at, expected, events, params] of [
     const api = mock([win(1)])
     const tab = await api.tabs.get(10)
     Object.assign(tab, { url: here, title: '', status: 'complete' })
-    api.tabs.update = async () => tab
+    api.tabs.update = async (id, { url }) => (URL.canParse(url) ? tab : Promise.reject(Error('Illegal URL')))
     const commands = createTabCommands(api)
     let result
     const task = commands.navigate({ tabId: 10, url: there, ...params }).then((r) => (result = r))

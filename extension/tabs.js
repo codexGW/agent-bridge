@@ -78,9 +78,11 @@ export function createFocusTracker(api = browser) {
   return { ready, currentTab, currentTabId: async () => (await currentTab())?.id ?? null }
 }
 
-export function parseAddress(url) {
+// on: the address of the tab it is for, whose snapshots show links from there (/path,
+// #part).
+export function parseAddress(url, on) {
   try {
-    return new URL(url)
+    return on && /^(#|\/(?!\/))/.test(url) ? new URL(url, on) : new URL(url)
   } catch {
     throw invalid(`"${url}" isn't a full address. Include the scheme, such as https://example.com/.`)
   }
@@ -407,7 +409,7 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
 
     async navigate({ tabId, url, snapshot }, wanted = () => {}) {
       const tab = await browser.tabs.get(tabId)
-      const target = parseAddress(url)
+      const target = parseAddress(url, tab.url)
       const now = URL.parse(tab.url)
       // A repeat fragment scrolls without emitting a navigation event.
       const sameSpot =
@@ -417,7 +419,7 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
         target.href.split('#')[0] === now.href.split('#')[0]
       const update = () => {
         wanted()
-        return browser.tabs.update(tabId, { url })
+        return browser.tabs.update(tabId, { url: target.href })
       }
       if (sameSpot && tab.status === 'complete' && !tab.discarded) {
         await waitForDialog(tabId, update())

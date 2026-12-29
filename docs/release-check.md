@@ -46,7 +46,8 @@ get fresh refs. Compare the results with the actual page and browser UI.
 - [ ] Open `after.html` with `snapshot: "interactive"` and use the refs from
   that reply. Click Ask twice, type into Search and click Save and leave,
   each with `snapshot: "diff"`. Compare the reply with the page: both answers,
-  the text found and then the page it left for.
+  the text found and then the page it left for. In the snapshot, the Slow page
+  link's address starts with `/`. Pass that to `navigate` as it is.
 - [ ] Use `upload_file` on Receipt file with `paths` containing the absolute
   path to the checkout's `LICENSE`. Verify the filename and size. Use a
   default `click` on Place order. Inspect `observed` and read the Received
