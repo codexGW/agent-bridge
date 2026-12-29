@@ -205,18 +205,27 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
       since,
       wantsPage: !!look,
       page: () => page,
-      // turn: runs that in its turn, if it has none yet.
-      read: (turn = (run) => run()) =>
-        unread ? Promise.reject(unread) : waiting((until) => turn(() => read(until))),
+      // turn: runs that in its turn, if it has none yet. anew: what the page asked for before
+      // isn't waited for, unless it is a new one.
+      read({ turn = (run) => run(), anew = false } = {}) {
+        if (unread) return Promise.reject(unread)
+        async function begin(until) {
+          if (anew) {
+            const { left } = pageOf(tabId)
+            since = left >= since ? left : Infinity
+            await pulse({ fresh: true }).catch(() => (recs = null))
+          }
+          return read(until)
+        }
+        return waiting((until) => turn(() => begin(until)))
+      },
       within: waiting,
       listen,
       stop,
       seen: sofar,
       // What happens from now on is told as the step's. What an earlier one left due still
-      // is. The page hears of it at once, so a step sent next finds it watched. anew: what
-      // the page asked for before isn't waited for, unless it is a new one.
-      start(of = null, { windows = false, anew = false } = {}) {
-        if (anew) since = pageOf(tabId).left >= since ? pageOf(tabId).left : Infinity
+      // is. The page hears of it at once, so a step sent next finds it watched.
+      start(of = null, { windows = false } = {}) {
         listen(windows)
         recs = of
         const goesOn = started !== undefined

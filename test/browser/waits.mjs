@@ -30,9 +30,11 @@ export async function waits({ m, site, ok }) {
       ['log', { text: ['build finished'] }, /^text: \[0\] a line of the log \[1\] /],
       ['frame', { text: ['shown in the frame'] }, 'text: Shown in the frame'],
       ['drawn', { text: ['drawn in a frame'] }, 'text: Drawn in a frame', 1500],
+      ['inner', { text: ['processing'], gone: true }],
       ['quiet', { ref: spinner, gone: true }],
       ['chat', { ref: chat }],
       ['value', { text: ['code 4711'] }, /^textbox "Code" \[ref=e\d+\].* value="Code 4711"$/, 1500],
+      ['output', { text: ['all done here'] }, /^textbox "Output" \[ref=e\d+\].*… ….* All done here/, 1500],
       ['root', { text: ['a new shadow tree'] }, 'text: A new shadow tree', 1500],
     ]) {
       const r = await waitFor(tabId, change, args)
@@ -52,6 +54,12 @@ export async function waits({ m, site, ok }) {
   await Promise.all([all('in the selected tab', front), all('in a background tab', back)])
 
   const { tabId } = front.json
+  const long = [/\n *- text: (\[0\] a line .*)/, /\n *- textbox "Output" .* value="(.*)"/]
+  ok(
+    'wait: finds in long texts and values what a snapshot leaves out of them',
+    long.every((x, i) => x.exec(front.page)?.[1].length === [200, 80][i]),
+    front.page,
+  )
   let r = await waitFor(tabId, null, { text: ['Idle'], gone: true })
   ok('wait: for what has gone already, it answers at once', r.json?.verified === true && r.ms < 500, r.text)
   r = await waitFor(tabId, null, { text: ['never'], seconds: 2, snapshot: 'interactive' })
@@ -62,6 +70,31 @@ export async function waits({ m, site, ok }) {
       r.ms < 3500 &&
       /\n- RootWebArea "Waits"\n/.test(r.page),
     `${r.ms} ms\n${r.text}`,
+  )
+  // The page that is read at the end of a wait doesn't cut short what is seen of an action.
+  const notify = refOf(front.page, 'checkbox', 'Notify')
+  const [asked, set] = await Promise.all([
+    m.call('wait', { tabId, text: ['sending'], snapshot: 'full' }),
+    m.call('set_checked', { ref: notify, checked: true }),
+  ])
+  ok(
+    'wait: beside it, an action still sees that the page takes back what it did',
+    asked.json?.verified === true &&
+      / text: Rejected\n/.test(asked.page) &&
+      set.json?.verified === false &&
+      set.json.observed.watchedMs >= 400,
+    `${asked.text}\n${set.text}`,
+  )
+  // Though no snapshot has shown that frame.
+  const fresh = (await m.call('open_tab', { url: site.url('/pages/waits.html') })).json.tabId
+  r = await m.call('wait', { tabId: fresh, text: ['processing'] })
+  const [found, inFrame] = /^button "Processing" \[ref=(e\d+)\]/.exec(r.json?.found?.[0]) ?? []
+  const shot = await m.call('screenshot', { ref: inFrame })
+  await m.call('close_tab', { tabId: fresh })
+  ok(
+    'wait: what it finds in a frame in a control has a ref that can be used',
+    found && /Screenshot of element/.test(shot.text),
+    `${r.text}\n${shot.text}`,
   )
   // The clock's change is one.
   r = await waitFor(tabId, null, { snapshot: 'diff' })
@@ -102,6 +135,19 @@ export async function waits({ m, site, ok }) {
     'wait: what was last shown is still so',
     r.json?.done === "waited 1.0 s, and the page didn't change",
     r.text,
+  )
+  // Once the last that it shows is gone, there is nothing more to wait for.
+  await m.call('navigate', { tabId, url: site.url('/page?title=Last') })
+  await run(
+    tabId,
+    "(document.body.textContent = 'Working'), void setTimeout(() => (document.body.textContent = ''), 600)",
+  )
+  const gone = await waitFor(tabId, null, { text: ['working'], gone: true, seconds: 5 })
+  const already = await waitFor(tabId, null, { text: ['working'], gone: true, seconds: 5 })
+  ok(
+    'wait: the last that a page shows is gone as soon as it is empty',
+    gone.json?.verified === true && gone.ms < 1500 && already.json?.verified === true && already.ms < 300,
+    `${gone.ms} ms\n${gone.text}\n${already.ms} ms\n${already.text}`,
   )
   await m.call('navigate', { tabId, url: site.url('/doc.pdf') })
   r = await m.call('wait', { tabId, text: ['PDF'] })

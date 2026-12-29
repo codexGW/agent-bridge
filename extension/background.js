@@ -121,8 +121,8 @@ async function readPage(method, params, { signal, deadline, onShown }) {
 // That page's header tells anew where the tab and the user are. If the action wasn't
 // followed until it had been read, it is now, in the tab's queue, which the action may
 // have gone around (not queued). The result is never lost to that: where the page can't
-// be read, or not in the call's time, it says why.
-async function withPage(result, going, queued) {
+// be read, or not in the call's time, it says why. anew: for a wait, which was no action.
+async function withPage(result, going, { queued, anew }) {
   const { tabId, next, closed } = result
   // A page that had come in may have given way to one that didn't.
   const told = (more) => ({ ...result, ...(result.loaded && tabs.shown(tabId)), ...more })
@@ -131,7 +131,7 @@ async function withPage(result, going, queued) {
   if (snapshot === undefined && (next || closed))
     return told({ snapshotSkipped: next ? DIALOG : 'the tab closed' })
   try {
-    snapshot ??= await going.read(queued ? undefined : (run) => inQueue(tabId, run))
+    snapshot ??= await going.read({ anew, ...(!queued && { turn: (run) => inQueue(tabId, run) }) })
     for (const field of ['url', 'title', 'loading', 'user', 'dialogCheck']) delete result[field]
     return told({ snapshot })
   } catch (e) {
@@ -221,7 +221,7 @@ async function handle(source, { id, method, params, deadline }) {
     if (acts.has(method)) acted.set(params.tabId ?? result.tabId, going.since)
     if (how) {
       if (params.tabId === undefined) going = following(result.tabId, going.since) // a new tab
-      result = await withPage(result, going, queued)
+      result = await withPage(result, going, { queued, anew: method === 'wait' })
     }
     // Only what the caller gets to see has been shown.
     signal.throwIfAborted()

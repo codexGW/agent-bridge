@@ -2231,7 +2231,7 @@ test('a text is found as the page shows it, whatever elements it is in', async (
     ['Ready again', 'text: ready'],
     ['order   12 is\non its way', /^link "Order 12" \[ref=e\d+\]$/],
     ['search red', /^textbox "Search" \[ref=e\d+\] value="red shoes"$/],
-    ['x x end', /^text: x x [x ]+$/],
+    ['x x end', /^text: x x [x ]+… …x [x ]+ end$/],
     ['New', null], // the page's title
     ['totals', null],
     ['12is', null],
@@ -2406,12 +2406,88 @@ test('a wait goes on through other pages, and until they have something to show'
   now(text('Another'))
   const gone = await waitFor({ text: ['another'], gone: true }, go('wait4', text('A third')))
   about(gone.took, 1200)
-  now()
-  assert.equal(
-    (await waitFor({ text: ['third'], gone: true, seconds: 1 })).verified,
-    true,
-    'nothing at the end',
+  // That may well come only once it has been loaded.
+  await settled(send('snapshot', { tabId: 10 }))
+  const slow = await waitFor({}, () => {
+    later(500, leave)
+    later(700, () => (says('pagehide'), arrive('wait5'), parse(), load()))
+    later(1200, () => (now(text('Drawn')), web.change()))
+  })
+  about(slow.took, 1200)
+})
+
+test('the last that a page shows is gone at once, but for a page that is still coming in', async () => {
+  web = newPage()
+  now(text('Working'))
+  const emptied = () => later(500, () => (now(), web.change()))
+  const r = await waitFor({ text: ['working'], gone: true }, emptied)
+  about(r.took, 500)
+  assert.deepEqual([r.done, r.found], ['waited 0.5 s until "working" no longer showed', undefined])
+  about((await waitFor({ text: ['working'], gone: true })).took, 0)
+  // Nor does it take longer to be another one than it was last shown.
+  now(text('Working'))
+  await settled(send('snapshot', { tabId: 10 }))
+  about((await waitFor({}, emptied)).took, 500)
+  leave()
+  const loading = await waitFor({ text: ['working'], gone: true }, () => later(700, load))
+  about(loading.took, 700, 1000)
+  leave()
+  const never = await waitFor({ text: ['working'], gone: true, seconds: 1 })
+  assert.deepEqual([never.verified, never.took < 1100], [true, true], 'nothing at the end')
+  load()
+  // Of an element that is there, it is gone even then.
+  now(button('Upload'))
+  await look()
+  leave()
+  about((await waitFor({ ref, text: ['working'], gone: true })).took, 0)
+  load()
+})
+
+test('what a text was last found in is not told of an element that has left', async () => {
+  web = newPage()
+  now(button('Upload'))
+  await look()
+  const r = await waitFor({ ref, text: ['upload'], gone: true }, () =>
+    later(400, () => ((page.snapshot = { stale: true }), web.change())),
   )
+  about(r.took, 400)
+  assert.deepEqual([r.verified, r.note, r.found], [true, `${ref} has left the page.`, undefined])
+})
+
+test('of a long text, a wait tells how it begins and what is around what was found', async () => {
+  web = newPage()
+  const log = `${'one line and another '.repeat(30)}Build: OK in 3 s, ${'and more '.repeat(30)}`
+  now({ role: 'textbox', d: 0, id: 8, name: 'Log', value: log })
+  const { found } = await waitFor({ text: ['build:ok', 'BUILD: ok'] })
+  assert.match(
+    found[0],
+    /^textbox "Log" \[ref=e\d+\] value="one line .*… ….* another Build: OK in 3 s, and more /,
+  )
+  assert.ok(found[0].length <= 205, `${found[0].length}`)
+  // Where that can't be told, as it is spaced otherwise, it is how it begins.
+  const [other] = (await waitFor({ text: ['build:ok'] })).found
+  assert.ok(other.startsWith('textbox "Log"') && other.length === 200)
+})
+
+test('a wait that returns the page begins to follow it only in its turn', async () => {
+  page.preflight = field
+  web = newPage()
+  now(button('Upload'))
+  await look()
+  const wait = send('wait', { tabId: 10, text: ['Sending'], snapshot: 'full' })
+  await tick()
+  during = (name) => {
+    if (name !== 'pointerClick') return
+    web.timer(() => (now(text('Rejected')), web.change()), 450)
+    now(button('Upload'), text('Sending'))
+    web.change()
+  }
+  const { result } = await settled(send('click', { ref }))
+  during = null
+  about(result.observed.watchedMs, 500)
+  const { result: waited } = await settled(wait)
+  assert.match(waited.done, /^waited 0\.\d s until "Sending" showed$/)
+  assert.match(waited.snapshot, /Rejected/)
 })
 
 test('a wait holds up no other call on its tab, but begins in its turn', async () => {
@@ -2529,8 +2605,7 @@ test('a page is read for a wait as it was last shown, to compare the two', async
   const options = []
   for (const params of [{ interactive: true, urls: false }, { interactive: true }, {}]) {
     await settled(send('snapshot', { tabId: 10, ...params }))
-    during = (name, args) =>
-      void (name === 'snapshot' && options.push([args.fewRefs, args.urls, args.maxText]))
+    during = (name, args) => void (name === 'snapshot' && options.push([args.fewRefs, args.urls, args.whole]))
     await waitFor({ seconds: 1 })
     during = null
   }
@@ -2571,14 +2646,14 @@ test('a wait goes on when the page can not be read for a while, and says so at t
   const sizes = []
   during = (name, args) => {
     if (name !== 'snapshot') return
-    sizes.push([args.fewRefs, args.urls, args.maxText, args.tell])
+    sizes.push([args.fewRefs, args.urls, args.whole, args.tell])
     return { records: [root, text('Sent')], truncated: args.fewRefs && 'stopped at 20000 nodes' }
   }
   assert.equal((await waitFor({ text: ['Sent'] })).verified, true)
   during = null
   assert.deepEqual(
     sizes,
-    [true, false].map((few) => [few, false, Infinity, true]),
+    [true, false].map((few) => [few, false, true, true]),
   )
 })
 
@@ -2665,6 +2740,16 @@ test('the page after a wait is read once that is calm, whatever it asked for bef
   const late = await waitFor({ text: ['Nothing'], seconds: 1, snapshot: 'full' })
   assert.equal(late.verified, false)
   assert.match(late.snapshot, /News/)
+  // The page may just then be gone.
+  let went = false
+  during = (name, { fresh } = {}) => {
+    if (name !== 'pulse' || !fresh || went) return
+    went = true
+    throw Error('gone')
+  }
+  const { snapshot } = await waitFor({ text: ['News'], snapshot: 'full' })
+  during = null
+  assert.ok(went && /News/.test(snapshot), snapshot)
 })
 
 test('a wait leaves time for its last look and the page', async () => {

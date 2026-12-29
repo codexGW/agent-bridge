@@ -518,7 +518,7 @@
   }
   // A control's value; a password's is never shown.
   const RANGE_ROLES = new Set(['slider', 'spinbutton', 'progressbar', 'meter', 'scrollbar'])
-  function valueOf(el, role) {
+  function valueOf(el, role, most) {
     const tag = spaceOf(el) === HTML ? tagOf(el) : null
     if (tag === 'input') {
       if (el.type === 'password') return el.value ? '••••' : ''
@@ -531,13 +531,13 @@
             .join(', ') + (el.files?.length > 5 ? ', …' : '')
         )
       if (/^(checkbox|radio|button|submit|reset|image)$/.test(el.type)) return ''
-      return el.value.slice(0, 1000)
+      return el.value.slice(0, most)
     }
     if (tag === 'progress') return el.position >= 0 ? `${Math.round(el.position * 100)}%` : ''
     if (tag === 'meter') return String(el.value)
     if (RANGE_ROLES.has(role))
-      return (attr(el, 'aria-valuetext') || attr(el, 'aria-valuenow') || '').slice(0, 1000)
-    if (tag === 'textarea') return el.value.slice(0, 1000)
+      return (attr(el, 'aria-valuetext') || attr(el, 'aria-valuenow') || '').slice(0, most)
+    if (tag === 'textarea') return el.value.slice(0, most)
     if (tag === 'select') {
       // Its options (and those in optgroups), walked with a budget: the
       // browser's selectedOptions would search all of them for each one.
@@ -631,17 +631,18 @@
   // whatever bound stopped it is in truncated. fewRefs: all of it but frames in
   // controls, but only what an interactive outline lists has an id, and its
   // records are as there. Of use only in full, so it ends at the first thing
-  // left out: what comes later must not take the ids of that. tabUrl: the address
-  // of the tab, which links are shown from. urls: false leaves theirs out.
+  // left out: what comes later must not take the ids of that. whole: with those
+  // frames, and with texts and values however long. tabUrl: the address of the
+  // tab, which links are shown from. urls: false leaves theirs out.
   function snapshot(
     reg,
     {
       root = null,
       interactive = false,
       fewRefs = false,
+      whole = false,
       tabUrl = null,
       urls = true,
-      maxText = 200, // characters shown of one text
       maxNodes = 20_000,
       maxDepth = 100,
       cpuMs = 200,
@@ -658,6 +659,7 @@
     base = document.baseURI
     if (typeof base !== 'string' || base.length > 4096) base = null
     here = placeOf(tabUrl)
+    const [mostText, mostValue] = whole ? [Infinity, Infinity] : [200, 80] // characters shown
     const records = []
     const asInteractive = interactive || fewRefs
     const active = deepActive()
@@ -707,8 +709,8 @@
       const type = typeOf(n)
       if (type === 3) {
         if (unseen || interactive) continue
-        const txt = collapse(dataOf(n), 5 * maxText)
-        if (txt && txt !== parentName) add({ d, text: clip(txt, maxText) })
+        const txt = collapse(dataOf(n), 5 * mostText)
+        if (txt && txt !== parentName) add({ d, text: clip(txt, mostText) })
         continue
       }
       if (type !== 1) continue
@@ -722,7 +724,7 @@
       const role = top ? 'generic' : FRAMES.has(tag) ? 'Iframe' : roleOf(el, plain)
       if (role === null) continue
       const isFrame = role === 'Iframe'
-      if (isFrame && fewRefs && inControl) continue
+      if (isFrame && fewRefs && inControl && !whole) continue
       // An editor, not what is in it. Of a page that can be edited as a whole, the body.
       const editable =
         el === body
@@ -750,7 +752,8 @@
         // it is, unless that text is its value.
         const field = tag === 'select' || tag === 'textarea' || isPicture(el, tag)
         if (!name && acts && !control && (asInteractive || generic) && !field) name = textContentOf(el, 80)
-        const id = fewRefs && (inControl || !(acts || control)) ? undefined : reg.localIdOf(el)
+        const few = fewRefs && !isFrame && (inControl || !(acts || control))
+        const id = few ? undefined : reg.localIdOf(el)
         const rec = {
           id,
           d,
@@ -762,8 +765,8 @@
         if (id === null)
           rec.limit =
             'no ref: this snapshot shows more than 10,000 elements with refs (snapshot one part with ref=, or use interactive: true)'
-        const v = valueOf(el, role)
-        if (v !== '' && collapse(v) !== rec.name) rec.value = clip(collapse(v), 80)
+        const v = collapse(valueOf(el, role, 5 * mostText), 5 * mostText)
+        if (v && v !== rec.name) rec.value = clip(v, mostValue)
         if (urls && role === 'link' && has(el, 'href')) rec.url = linkUrl(el)
         const st = statesOf(el, role, active, plain)
         if (st.length) rec.states = st

@@ -405,14 +405,15 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // read), items, gaps (what couldn't be read) }. An item is a record of the page's
   // walker, its depth, row and ref now the whole page's, or a note on what isn't
   // there. fewRefs: all of it, but only what an interactive outline lists has a ref,
-  // and is named as there. This fails where an interactive read may get further: when
-  // a size or time budget runs out, or the reader in a frame fails. busy: the frames
-  // that didn't answer in time, and their errors, so that a second read doesn't wait
-  // for them again. tell: has changed(tabId) tell of what comes after this. ms: how long
-  // the walkers took.
+  // and is named as there, and frames in controls are left out. This fails where an
+  // interactive read may get further: when a size or time budget runs out, or the
+  // reader in a frame fails. whole: with those frames, and with texts and values however
+  // long. busy: the frames that didn't answer in time, and their errors, so that a second
+  // read doesn't wait for them again. tell: has changed(tabId) tell of what comes after
+  // this. ms: how long the walkers took.
   async function read(
     tabId,
-    { interactive = false, urls = true, fewRefs = false, ref, busy = new Map(), tell, maxText },
+    { interactive = false, urls = true, fewRefs = false, whole, ref, busy = new Map(), tell },
     signal,
   ) {
     const { top, byId } = await framesOf(tabId)
@@ -454,8 +455,8 @@ export function createPages(browser, dialogs = defaultDialogs) {
           urls,
           tabUrl: top.url,
           fewRefs,
+          whole,
           tell,
-          maxText,
           maxNodes: nodesLeft,
           cpuMs: Math.min(DOC_CPU_MS, cpuLeft),
           maxBytes: DOC_BYTES,

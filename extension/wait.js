@@ -40,6 +40,12 @@ function holding(items, texts) {
   return items.filter((item) => found.has(item)).slice(0, LINES)
 }
 
+// A line that holds one of the texts: if it is long, how it begins and what is around that.
+function shortly(line, texts) {
+  const at = Math.max(...texts.map((text) => line.toLowerCase().indexOf(text.toLowerCase())))
+  return at < 150 ? line.slice(0, 200) : `${line.slice(0, 60)}… …${line.slice(at - 40, at + 100)}`
+}
+
 // Of an outline's lines, an element's and those of what it holds.
 function linesUnder(ref, lines) {
   const depth = (line) => line.search(/\S/)
@@ -83,18 +89,20 @@ export function createWait(browser, pages, { load, downloads }, where) {
     // For a text, only what can be acted on needs a ref. To compare, the page is read as it
     // was last shown.
     let fewRefs = last === null || !!(last?.lines && last.interactive)
-    const as = last === null ? { urls: false, maxText: Infinity } : { urls: last?.urls }
+    const as = last === null ? { urls: false, whole: true } : { urls: last?.urls }
     let before = last?.lines && (ref == null ? last.lines : linesUnder(ref, last.lines))
     before &&= content(before)
     let showing = [] // the items that hold one of the texts
 
     // Whether it is as is waited for. A new page may have nothing to show yet.
-    function met({ items, top }) {
-      if (ref == null && items.length < 2 && Date.now() < end) return false
+    function met({ tab, items, top }) {
+      const another = ref == null && !!last && last.documentId !== top.documentId
+      const blank = ref == null && items.length < 2 && (another || tab.status === 'loading')
+      if (blank && Date.now() < end) return false
       if (texts) showing = holding(items, texts)
       if (texts) return !showing.length === gone
       if (gone) return items.every((item) => item.note !== undefined)
-      if (ref == null && last && last.documentId !== top.documentId) return true
+      if (another) return true
       const now = content(linesOf(items))
       before ??= now
       return now !== before
@@ -117,7 +125,10 @@ export function createWait(browser, pages, { load, downloads }, where) {
           ms = page.ms
           problem = null
         } catch (e) {
-          if (e.code === ERRORS.STALE_REF && (gone || !texts)) return { first, left: true }
+          if (e.code === ERRORS.STALE_REF && (gone || !texts)) {
+            showing = []
+            return { first, left: true }
+          }
           const comingIn = e.code === ERRORS.NO_ACCESS && tab.status === 'loading'
           if (e.code && e.code !== ERRORS.PAGE_TIMEOUT && !comingIn) throw e
           // It may just be too large to be read so.
@@ -153,7 +164,6 @@ export function createWait(browser, pages, { load, downloads }, where) {
       throw e
     })
     const took = waited()
-    if (going.wantsPage && !closed) await going.start(null, { anew: true })
 
     const [what, is, was, never] = words({ ref, text, gone, begun })
     const files = await downloads.named(begun ?? [])
@@ -178,7 +188,7 @@ export function createWait(browser, pages, { load, downloads }, where) {
       verified: !closed && !late && !partly && !files.downloads?.some((d) => d.state !== 'complete'),
       ...files,
       ...(showing.length && {
-        found: showing.map((item) => linesOf([{ ...item, d: 0 }])[0].slice(2, 202)),
+        found: showing.map((item) => shortly(linesOf([{ ...item, d: 0 }])[0].slice(2), text)),
       }),
       ...(note && { note }),
       ...(loaded && { loaded }),
