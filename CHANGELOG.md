@@ -9,6 +9,12 @@
 - Scroll with the new `scroll` tool: a page or an area of it by most of a
   screenful or to its end, or an element into view. With `snapshot: "diff"`
   what a feed loads there comes in the same reply, from background tabs too.
+- Click a point of an element with `at: [x, y]`, as on a canvas or a map.
+  Snapshots list canvases, every `<video>` and the areas of image maps with
+  refs, also with `interactive`.
+- Click a link that wraps or holds only floating content, and a checkbox that
+  its label covers or stands in for. These were refused. A click on a card or a
+  table row now goes beside the button or link in its middle, not on it.
 - Name the files that an action downloads, with their full paths and whether
   they are complete. So do `open_tab`, `navigate` and `evaluate`. For a file
   that takes longer, `wait` with `download: true` answers once it is saved.

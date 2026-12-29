@@ -81,15 +81,18 @@ after the change the answer comes. A click sent during a wait must go ahead.
 The scroll checks compare each result with the scroll events and positions that
 the page saw, in the selected tab, in the background and in a minimized window.
 They scroll areas in shadow trees and frames, from right to left and from the
-bottom up, and a feed that loads more at its end. The download checks compare
-each file that a result names with what is on disk by then: one from a link, a
-form, a frame, a new tab or a script, one that takes long, one that breaks off
-and an answer with nothing to show. The network suite compares rows with
-loopback requests, including redirects, streams, a WebSocket handshake and
-service worker traffic. It stops the test browser's extension process by PID to
-verify restart loss reporting. The API suite checks browser state, downloaded
-bytes and clipboard text. Run on the isolated test machine; local unit tests do
-not establish these Zen results.
+bottom up, and a feed that loads more at its end. The click position checks
+compare what each result says with the element and the point that got the
+events: links that wrap or have no box, cards and rows around a control,
+checkboxes under or without a box beside their labels, and points of a canvas.
+The download checks compare each file that a result names with what is on disk
+by then: one from a link, a form, a frame, a new tab or a script, one that
+takes long, one that breaks off and an answer with nothing to show. The network
+suite compares rows with loopback requests, including redirects, streams, a
+WebSocket handshake and service worker traffic. It stops the test browser's
+extension process by PID to verify restart loss reporting. The API suite checks
+browser state, downloaded bytes and clipboard text. Run on the isolated test
+machine; local unit tests do not establish these Zen results.
 
 Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
 Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,
@@ -98,15 +101,15 @@ display and session bus. Compare returned dialog ids and button labels with the
 browser, including a background confirm with 35 extra tabs. The suite checks
 the actual answer and closure, prompt readback, beforeunload, print,
 authentication, hung helpers, keyboard focus, spare keys and trusted clicks
-across frames, zoom levels, minimized windows and tabs opened a moment ago.
-Elements that their page moves or covers as the pointer comes over them must be
-clicked where they are by then, or not at all. It asks for the page with a
-click that opens a dialog, with a key and with a dialog's answer, also in a
-minimized window. Expect `DESKTOP PASSED`. The throwaway profile disables Zen's
-developer callout and Glance shortcut so the test controls stay visible and
-Shift+Click opens a window. The `xdotool` and Python fixtures share a log and
-can pause a window command or a key or text request to test focus changes and
-ordering.
+across frames, zoom levels, minimized windows, tabs opened a moment ago and the
+points of an element. Elements that their page moves or covers as the pointer
+comes over them must be clicked where they are by then, or not at all. It asks
+for the page with a click that opens a dialog, with a key and with a dialog's
+answer, also in a minimized window. Expect `DESKTOP PASSED`. The throwaway
+profile disables Zen's developer callout and Glance shortcut so the test
+controls stay visible and Shift+Click opens a window. The `xdotool` and Python
+fixtures share a log and can pause a window command or a key or text request to
+test focus changes and ordering.
 
 ### Real desktop qualification
 

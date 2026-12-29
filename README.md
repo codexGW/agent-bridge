@@ -79,7 +79,7 @@ add-on and MCP client entry separately.
 | `wait` | Waits until one of the texts in `text` shows on the page, or with `gone: true` until none does. Without `text`, until the page or the `ref` isn't as its last snapshot showed it. With `download: true`, until a file has been saved. Gives up after `seconds` (20 by default, 45 at most). |
 | `screenshot` | Returns an image and a note. Capture the visible area, set `fullPage` or give one element's `ref`. Choose JPEG (default) or PNG. |
 | `scroll` | Scrolls the page `to` a side (`up`, `down`, `left`, `right`) by most of a screenful or all the way (`top`, `bottom`). With a `ref`, the area around that element scrolls, and without `to` the element comes into view. `more` gives the pixels left on each side. |
-| `click` | Clicks with the left, middle or right button. Use `real: true` for trusted X11 events. Set `modifiers`, `count: 2` for a left double click or `force` to target a covered element directly. |
+| `click` | Clicks with the left, middle or right button. Set `at: [x, y]` for a point of the element, as on a canvas or a map. Use `real: true` for trusted X11 events. Set `modifiers`, `count: 2` for a left double click or `force` to target a covered element directly. |
 | `type` | Replaces text in a field or editor. Set `clear: false` to insert at the caret or `submit: true` to send Enter. |
 | `select_option` | Chooses a native option by value or label. Pass `options` for multiple selections. |
 | `set_checked` | Sets a checkbox, radio or switch with at most one click and checks its state. |

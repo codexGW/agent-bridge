@@ -89,6 +89,11 @@ get fresh refs. Compare the results with the actual page and browser UI.
   their frame. Covered for good, Half covered and Covers its frame must be
   refused with nothing pressed. The others must be clicked, wherever they are by
   then.
+- [ ] On `places.html`, real-click the link that wraps, Covered, Beside and
+  Styled. Each must be followed or ticked once, and Terms never. Take a
+  `screenshot` of the first canvas by `ref`, click a point of it with `at` and
+  compare that with the last entry of `window.got`. Its border is 3 pixels
+  wide.
 - [ ] Use real middle-click and Control+Click on Gesture link. Compare
   modifier flags, `auxclick` or `click` and `observed.newTabs` with what
   opened. Try Shift+Click. Zen Glance can use Shift+Click by default to

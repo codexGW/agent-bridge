@@ -1851,6 +1851,96 @@ try {
     )
     await m.call('close_tab', { tabId: json.tabId })
   }
+  // Where on an element a real click goes: places.html records what was under it.
+  {
+    const { page, json } = await m.call('open_tab', {
+      url: site.url('/pages/places.html'),
+      active: true,
+      snapshot: 'full',
+    })
+    const { tabId } = json
+    const evaluate = async (expression) => (await m.call('evaluate', { tabId, expression })).json?.value
+    async function realOn(role, name, more = {}) {
+      await evaluate(`got = []; history.replaceState(null, '', location.pathname); scrollTo(0, 0);
+        for (const x of document.querySelectorAll('input')) x.checked = false`)
+      const ref = new RegExp(`- ${role}${name ? ` "${name}"` : ''} \\[ref=(e\\d+)\\]`).exec(page)?.[1]
+      const answer = await m.call('click', { ref, real: true, ...more })
+      const then = await evaluate(
+        `({ hash: location.hash, checked: [...document.querySelectorAll('input:checked')].map((x) => x.id).join(), got })`,
+      )
+      const of = (type) => then.got.filter((e) => e[0] === type).map((e) => e.slice(1))
+      return { ...answer, ...then, of, show: `${answer.text}\n${JSON.stringify(then)}` }
+    }
+    const sentTo = (where, done) =>
+      new RegExp(
+        `^clicked e\\d+ with a real click: .* sent to its window ${where} \\(\\d+, \\d+ on the screen\\)`,
+      ).test(done)
+    for (const [name, hash, where] of [
+      ['a link that wraps', '#wrapped', 'at [\\d.]+, [\\d.]+ in it'],
+      ['Placed', '#placed', 'at its centre'],
+      ['No box', '#nobox', 'at its centre'],
+    ]) {
+      r = await realOn('link', name)
+      ok(
+        `a real click on a link goes to where it shows: ${name}`,
+        r.hash === hash && sentTo(where, r.json?.done),
+        r.show,
+      )
+    }
+    for (const [name, id] of [
+      ['Covered', 'covered'],
+      ['Beside', 'beside'],
+      ['Styled', 'styled'],
+    ]) {
+      r = await realOn('checkbox', name)
+      ok(
+        `a real click on a checkbox whose label covers it or shows for it goes to that, and ticks it once: ${name}`,
+        !r.isError &&
+          r.checked === id &&
+          r.hash === '' &&
+          sentTo('on its label', r.json.done) &&
+          r.json.received?.filter((type) => type === 'click').length === 1 &&
+          !r.json.clickedElsewhere,
+        r.show,
+      )
+    }
+    r = await realOn('checkbox', 'Styled', { count: 2 })
+    ok(
+      '...and a double click on it is one: it is ticked and unticked',
+      /^double-clicked/.test(r.json?.done) && r.checked === '' && r.of('dblclick').length === 1,
+      r.show,
+    )
+    const near = (a, b) => a?.length === 3 && a[0] === b[0] && [1, 2].every((i) => Math.abs(a[i] - b[i]) <= 1)
+    for (const [role, name, at, got] of [
+      ['canvas', '', [120, 45], ['canvas', 117, 42]], // its border is 3 px wide
+      ['canvas', 'Wide', [850, 40], ['wide', 850, 40]],
+      ['canvas', 'Tall', [10, 2900], ['tall', 10, 2900]],
+    ]) {
+      r = await realOn(role, name, { at })
+      ok(
+        `a real click goes to the point of a canvas that was asked for, which is scrolled to: ${got[0]}`,
+        r.of('click').length === 1 &&
+          near(r.of('click')[0], got) &&
+          sentTo(`at ${at.join(', ')} in it`, r.json.done),
+        r.show,
+      )
+    }
+    r = await realOn('image', 'Picture', { at: [150, 50] })
+    ok(
+      'a real click at a point of an image map goes to what is there',
+      r.hash === '#east' && r.of('click')[0]?.[0] === 'east',
+      r.show,
+    )
+    r = await realOn('canvas', '', { at: [400, 10] })
+    ok(
+      'a real click at a point outside of the element is refused, and nothing is sent',
+      r.isError &&
+        /400, 10 isn't in it: it is 306 by 156 CSS pixels\. Nothing was done/.test(r.text) &&
+        !r.got.length,
+      r.show,
+    )
+    await m.call('close_tab', { tabId })
+  }
   const quiet = await t.mcp(['--no-activate'])
   const rq = await realTab('no-activate')
   r = await quiet.call('click', { ref: rq.R('Copy'), real: true })

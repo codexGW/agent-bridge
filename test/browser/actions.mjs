@@ -699,15 +699,16 @@ export async function actions({ t, m, site, ok, snap }) {
   ok('click: with force, it gets the click', !r.isError && (await counts()).under === 1, r.text)
   // A label over its own checkbox passes a click on to it, but not one on a link in the label.
   for (const [name, id, what] of [
-    ['Accept terms', 'terms', 'a link of its label is refused'],
-    ['Accept rules', 'rules', 'a link of its label, in a drawing, is refused'],
     ['Get news', 'news', 'its label is checked'],
+    ['Accept terms', 'terms', 'a link of its label is checked by a click beside that'],
+    ['Accept rules', 'rules', 'a link of its label, in a drawing, is checked by a click beside that'],
+    ['Accept link', 'linked', 'a link that is all of its label is refused'],
   ]) {
-    const checked = id === 'news'
+    const checked = id !== 'linked'
     r = await cl(name, 'checkbox')
     ok(
       `click: a checkbox under ${what}`,
-      (checked ? !r.isError : /something else covers it \(a <(a|rect)>\)/.test(r.text)) &&
+      (checked ? / on its label, /.test(r.json?.done) : /something else covers it \(a <a>\)/.test(r.text)) &&
         (await inPage(c, `document.getElementById('${id}').checked`)) === checked &&
         (await inPage(c, 'location.hash')) !== '#terms',
       r.text,

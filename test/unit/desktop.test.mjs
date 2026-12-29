@@ -545,7 +545,7 @@ test('desktop turns recheck wanted after waiting, even after a rejected turn', a
   assert.equal(await oneKeyboard(() => 42), 42)
 })
 
-function recorderFixture() {
+function recorderFixture({ useMap, names = [] } = {}) {
   const world = {}
   runInNewContext(readFileSync(new URL('../../extension/receiver/watch.js', import.meta.url), 'utf8'), world)
   function target() {
@@ -570,6 +570,8 @@ function recorderFixture() {
   }
   const page = target(),
     el = target()
+  const maps = names.map((name) => Object.assign(target(), { name }))
+  Object.assign(el, { useMap, getRootNode: () => ({ querySelectorAll: () => maps }) })
   let timer
   const clock = {
     setTimeout(fn, ms) {
@@ -584,7 +586,7 @@ function recorderFixture() {
   }
   const recorder = world.__agentBridgeWatch.createRecorder(page, clock)
   recorder.arm(el, { x: 20, y: 30, tx: 2, ty: 3 })
-  return { el, page, recorder, timer: () => timer }
+  return { el, maps, page, recorder, timer: () => timer }
 }
 
 for (const trigger of ['pagehide', 'timeout'])
@@ -614,6 +616,29 @@ test('recorder ignores unrelated trusted events on the same element and waits fo
   assert.equal(result.menuCancelled, true)
   assert.equal(result.events.length, 2)
   assert.equal(result.events[0].ctrl, true)
+})
+
+test('the click that a label passes on to its control is not counted as another', () => {
+  const { el, recorder } = recorderFixture()
+  const press = () => {
+    for (const type of ['mousedown', 'mouseup', 'click', 'click']) el.fire(type)
+  }
+  press()
+  press()
+  el.fire('dblclick')
+  const types = recorder.seen().events.map((e) => e.type)
+  assert.equal(types.join(), 'mousedown,mouseup,click,mousedown,mouseup,click,dblclick')
+})
+
+test('what an area of an image map gets at the point counts for its image', () => {
+  const { maps, recorder } = recorderFixture({ useMap: '#here', names: ['here', 'elsewhere'] })
+  const [here, elsewhere] = maps
+  here.fire('pointerover')
+  here.fire('click', { clientX: 90 })
+  assert.equal(recorder.seen().events.map((e) => e.type).join(), 'pointerover')
+  assert.equal(elsewhere.listeners.size, 0)
+  recorder.disarm()
+  assert.equal(here.listeners.size, 0)
 })
 
 test('the recorder tells that the page has moved or changed its size since', () => {

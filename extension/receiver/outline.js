@@ -126,8 +126,9 @@
   // What these hold is their first value, or for browsers that can't play them.
   const CLOSED = new Set(['textarea', 'video', 'audio'])
   const isClosed = (el, tag = tagOf(el)) => CLOSED.has(tag) && spaceOf(el) === HTML
-  const isPlayer = (el, tag) =>
-    (tag === 'video' || tag === 'audio') && spaceOf(el) === HTML && has(el, 'controls')
+  // What shows more than the outline tells of, which a click can be aimed at a point of.
+  const PICTURES = new Set(['audio', 'canvas', 'video'])
+  const isPicture = (el, tag) => PICTURES.has(tag) && spaceOf(el) === HTML
   // Controls, whatever role the page gives them; <a href> too.
   const NATIVE = new Set(['button', 'input', 'select', 'summary', 'textarea'])
   // The attributes that say something of any element. Most have none of them, which one
@@ -229,9 +230,6 @@
       case 'object':
       case 'embed':
         return 'Iframe'
-      case 'video':
-      case 'audio':
-        return isPlayer(el, tag) ? tag : 'generic'
       case 'label':
         return 'LabelText'
       case 'p':
@@ -240,6 +238,10 @@
         return 'article'
       case 'hr':
         return 'separator'
+      case 'audio':
+      case 'canvas':
+      case 'video':
+        return isPicture(el, tag) ? tag : 'generic'
       default:
         return 'generic'
     }
@@ -334,7 +336,8 @@
     if (drawn(el, VISIBLE)) return false
     const cs = getComputedStyle(el)
     if (!cs) return false
-    if (cs.display === 'none') return true
+    // (An image map's areas never have a box.)
+    if (cs.display === 'none') return tagOf(el) !== 'area'
     if (cs.visibility === 'hidden' || cs.visibility === 'collapse') return 'visibility'
     return false
   }
@@ -732,7 +735,7 @@
         editable ||
         (!top &&
           (NATIVE.has(tag) ||
-            isPlayer(el, tag) ||
+            isPicture(el, tag) ||
             (tag === 'a' && has(el, 'href')) ||
             (!plain &&
               (has(el, 'onclick') ||
@@ -745,7 +748,7 @@
         let name = accName(el, role, plain)
         // Listed for what it does rather than for its role: its text says what
         // it is, unless that text is its value.
-        const field = tag === 'select' || tag === 'textarea'
+        const field = tag === 'select' || tag === 'textarea' || isPicture(el, tag)
         if (!name && acts && !control && (asInteractive || generic) && !field) name = textContentOf(el, 80)
         const id = fewRefs && (inControl || !(acts || control)) ? undefined : reg.localIdOf(el)
         const rec = {

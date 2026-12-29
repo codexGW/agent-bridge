@@ -31,6 +31,8 @@ pages you build or preview yourself.
 - A snapshot has the whole page. Use `scroll` for what loads only as it
   comes into view, such as more of a feed (`to: "bottom"` with
   `snapshot: "diff"`), or before a screenshot.
+- To click a spot on a canvas, map or picture, take a `screenshot` of its
+  `ref` and pass the spot to `click` as `at: [x, y]`.
 - A real click can switch tabs. A new minimized agents' window may need
   me to show it once for real clicks. Real keys and typing into a prompt
   can bring the window forward.

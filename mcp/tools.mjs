@@ -17,6 +17,15 @@ const url = { type: 'string', description: 'Full address including the scheme' }
 
 const ref = { type: 'string', description: "The element's ref, from a snapshot (it carries its tab)" }
 
+const at = {
+  type: 'array',
+  items: { type: 'number' },
+  minItems: 2,
+  maxItems: 2,
+  description:
+    'A point of the element, as on a canvas or a map: [x, y] in CSS pixels from its top left corner, as in a screenshot of it (default: its centre, or where a click gets to it)',
+}
+
 const snapshot = {
   type: 'string',
   enum: ['diff', 'interactive', 'full'],
@@ -174,6 +183,7 @@ export const TOOLS = [
     inputSchema: schema(
       {
         ref,
+        at,
         real: {
           type: 'boolean',
           default: false,

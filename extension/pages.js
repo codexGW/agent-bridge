@@ -901,11 +901,12 @@ export function createPages(browser, dialogs = defaultDialogs) {
     return r.ok ? r : { ...r, why: `in the page around its frame, ${r.why}` }
   }
 
-  // Where to click an element: the pixel of the screen, for the host, and where that is in
-  // each page on the way there.
-  async function screenPoint(a, ref) {
+  // Where to click an element (spot: at which point of it): the pixel of the screen, for the
+  // host, and where that is in each page on the way there. label: of the label that gets the
+  // click there, if one does.
+  async function screenPoint(a, ref, spot) {
     const nothing = 'Nothing was pressed or clicked.'
-    const hit = await a.read('hitCheck', { id: a.b.localId })
+    const hit = await a.read('hitCheck', { id: a.b.localId, at: spot })
     if (!hit.ok) throw failure(`${ref} wasn't clicked: ${hit.why ?? "it couldn't be checked"}. ${nothing}`)
     let { x, y, ratio } = hit // ratio: the screen's pixels to one of that page
     let [scaleX, scaleY] = [1, 1] // the frames' scale, from the element's document to the top one
@@ -934,7 +935,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
         within(at.clip.top, y, at.clip.bottom)
       if (!shown)
         throw failure(
-          `${ref} wasn't clicked: its centre is outside the visible part of the frame it is in. ${nothing}`,
+          `${ref} wasn't clicked: the point to click is outside the visible part of the frame it is in. ${nothing}`,
         )
       if (!at.ok) throw failure(`${ref} wasn't clicked: ${at.why}. ${nothing}`)
       documentId = owner.documentId
@@ -943,7 +944,9 @@ export function createPages(browser, dialogs = defaultDialogs) {
     }
     const s = await ask(await topReceiver(a.tabId, top), 'screen')
     if (!within(0, x, s.width) || !within(0, y, s.height))
-      throw failure(`${ref} wasn't clicked: its centre is outside the page's visible area. ${nothing}`)
+      throw failure(
+        `${ref} wasn't clicked: the point to click is outside the page's visible area. ${nothing}`,
+      )
     const pixel = { x: Math.round((s.x + x) * s.ratio), y: Math.round((s.y + y) * s.ratio) }
     // That can be half a pixel off, where something else may be.
     let at = { x: pixel.x / s.ratio - s.x, y: pixel.y / s.ratio - s.y }
@@ -956,14 +959,15 @@ export function createPages(browser, dialogs = defaultDialogs) {
     // more where a device pixel is more than one CSS pixel (zoomed out, or in a frame
     // scaled down).
     const near = (scale) => 1 / (s.ratio * scale) + 1
-    return { ...pixel, inDoc: { ...at, tx: near(scaleX), ty: near(scaleY) }, frames }
+    const { where, label } = hit
+    return { ...pixel, where, label, inDoc: { ...at, tx: near(scaleX), ty: near(scaleY) }, frames }
   }
 
   // Whether the pointer still gets to the element at the pixel that screenPoint gave: ok, or
-  // why not, or neither if a frame it is in has moved. came: where it came in the element's
-  // document. Only the browser knows that exactly: in a frame of another site it can be some
-  // pixels off.
-  async function stillThere(a, ref, { inDoc, frames }, came = inDoc) {
+  // why not, or neither if a frame it is in has moved, or a label came or went there. came:
+  // where it came in the element's document. Only the browser knows that exactly: in a frame
+  // of another site it can be some pixels off.
+  async function stillThere(a, ref, { inDoc, label, frames }, came = inDoc) {
     // From the tab's top document inwards, as a frame may have moved under that pixel.
     let at = frames.at(-1) ?? inDoc
     for (const { owner, inner } of frames.toReversed()) {
@@ -973,7 +977,9 @@ export function createPages(browser, dialogs = defaultDialogs) {
     }
     const [dx, dy] = [at.x - inDoc.x, at.y - inDoc.y]
     if (Math.hypot(dx, dy) >= 1) return {}
-    return a.read('hitCheck', { id: a.b.localId, at: { x: came.x + dx, y: came.y + dy } })
+    const point = { x: came.x + dx, y: came.y + dy }
+    const hit = await a.read('hitCheck', { id: a.b.localId, point })
+    return { why: hit.why, ok: hit.ok && hit.label === label }
   }
 
   // The receivers of the tab's top document and of the frames in it, one in the other,

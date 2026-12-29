@@ -50,17 +50,25 @@
     function disarm() {
       if (!active) return null
       clock.clearTimeout(active.timer)
-      for (const t of events) active.el.removeEventListener(t, active.fn, true)
+      for (const on of active.getting) for (const t of events) on.removeEventListener(t, active.fn, true)
       for (const [type, fn] of Object.entries(between)) target.removeEventListener(type, fn, true)
       target.removeEventListener('pagehide', disarm, true)
       const result = seen()
       active = null
       return result
     }
+    // What gets the events at a point of an element: it, or if it is an image with a map,
+    // an area of that.
+    const gettersAt = (el) => {
+      const maps = el.useMap ? [...el.getRootNode().querySelectorAll('map')] : []
+      return [el, ...maps.filter((map) => el.useMap === `#${map.name}`)]
+    }
     function arm(el, { x, y, tx, ty }) {
       disarm()
       function fn(e) {
         if (!e.isTrusted || !(Math.abs(e.clientX - x) <= tx && Math.abs(e.clientY - y) <= ty)) return
+        // What a label passes on to its control isn't another click.
+        if (e.type === 'click' && active.got.at(-1)?.type === 'click') return
         active.got.push({
           type: e.type,
           x: e.clientX,
@@ -74,8 +82,9 @@
         })
         if (e.type === 'contextmenu') active.menu = e
       }
-      active = { el, fn, got: [], menu: null, place: place(), timer: clock.setTimeout(disarm, 15000) }
-      for (const t of events) el.addEventListener(t, fn, true)
+      const timer = clock.setTimeout(disarm, 15000)
+      active = { getting: gettersAt(el), fn, got: [], menu: null, place: place(), timer }
+      for (const on of active.getting) for (const t of events) on.addEventListener(t, fn, true)
       for (const [type, fn] of Object.entries(between)) target.addEventListener(type, fn, true)
       target.addEventListener('pagehide', disarm, true)
       return true

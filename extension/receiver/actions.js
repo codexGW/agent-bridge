@@ -80,6 +80,7 @@
     }
     function invisible(el) {
       if (isHidden(el) === true) return true
+      if (getComputedStyle(el).display === 'contents') return !boxOf(el).width
       if (!el.getClientRects().length) return true
       if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ visibilityProperty: true }))
         return true
@@ -128,6 +129,8 @@
     // passes any other click on it on to its control.
     const OWN_CLICK =
       ':any-link, audio[controls], button, details, embed, iframe, img[usemap], input, label, select, textarea, video[controls]'
+    // What else does in anything that can be clicked, such as a row of a table.
+    const OWN_TOO = '[onclick], [role=button], [tabindex]:not([tabindex^="-"])'
     // The innermost element at a point of the visible area, in shadow trees too.
     function elementAt(x, y) {
       let hit = document.elementFromPoint(x, y)
@@ -138,24 +141,83 @@
       }
       return hit
     }
-    // What's at the element's centre, or at another point, in the composed tree: ok if
-    // it's the element (or inside it, or a label that passes the click on to it), with the
-    // point checked (CSS pixels in its document's visible area), where a real click goes.
-    function hitCheck(el, at) {
-      const r = el.getBoundingClientRect()
-      if (r.width < 1 || r.height < 1) return { ok: false, why: 'it has no visible size' }
-      if (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight)
-        return { ok: false, why: "it's outside the visible area" }
-      const x = at?.x ?? Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1)
-      const y = at?.y ?? Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)
-      const hit = elementAt(x, y)
-      if (!hit) return { ok: false, why: 'nothing is at its position' }
-      let own = false
-      for (let n = hit, i = 0; n && i < 10_000; n = parentOf(n), i++) {
-        if (n === el || (!own && n.localName === 'label' && n.control === el)) return { ok: true, x, y }
-        own ||= n.matches(OWN_CLICK)
+    // How a click on a node gets to the element: the node is it or in it (taken: what in it
+    // takes the click for itself), or in a label that passes the click on. Null if it doesn't.
+    function wayTo(el, node) {
+      let taken = null
+      for (let n = node, i = 0; el && n && i < 10_000; n = parentOf(n), i++) {
+        if (n === el) return { taken }
+        if (n.localName === 'label' && n.control === el && !taken?.matches(OWN_CLICK)) return { label: n }
+        if (n.matches(OWN_CLICK) || (!taken && n.matches(OWN_TOO))) taken = n
       }
-      return { ok: false, why: `something else covers it (a <${hit.localName}>)` }
+      return null
+    }
+    const contentsOf = (el) => {
+      const range = new Range()
+      range.selectNodeContents(el)
+      return range
+    }
+    // An element's box, or if that is empty, as around what floats, the one around what it holds.
+    function boxOf(el) {
+      const own = el.getBoundingClientRect()
+      return own.width >= 1 && own.height >= 1 ? own : contentsOf(el).getBoundingClientRect()
+    }
+    // All it shows in: that, and what it holds, text line by line. Then the same of its labels.
+    function* boxesOf(el) {
+      yield boxOf(el)
+      yield* contentsOf(el).getClientRects()
+      for (const label of el.labels ?? []) yield* boxesOf(label)
+    }
+    // The middle of a box, or a point of it (at, from its top left corner).
+    const pointOf = (r, at) =>
+      at ? { x: r.left + at[0], y: r.top + at[1] } : { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    // The point of the visible area next to another, which is that itself if it is there.
+    const nearest = ({ x, y }) => ({
+      x: Math.min(Math.max(x, 0), Math.max(0, innerWidth - 1)),
+      y: Math.min(Math.max(y, 0), Math.max(0, innerHeight - 1)),
+    })
+    const inIt = (...at) => `at ${at.map((v) => +v.toFixed(1)).join(', ')} in it`
+    // Whether a click gets to the element: at a point of the visible area (point), or of the
+    // element (at). Without either, at its centre, or if that is something else's, or on what
+    // takes the click for itself, at the first of its boxes where neither is so. { ok, x, y,
+    // where: in words, label: what passes it on } or { ok: false, why }.
+    const MOST_BOXES = 100
+    function hitCheck(el, { at, point } = {}) {
+      const box = boxOf(el)
+      const centre = pointOf(box)
+      function check({ x, y }) {
+        const hit = elementAt(x, y)
+        const way = wayTo(el, hit)
+        if (!hit) return { ok: false, why: 'nothing is at its position' }
+        if (!way) return { ok: false, why: `something else covers it (a <${hit.localName}>)` }
+        const { label, taken } = way
+        const middle = x === centre.x && y === centre.y
+        const where = label ? 'on its label' : middle ? 'at its centre' : inIt(x - box.left, y - box.top)
+        return {
+          ok: true,
+          x,
+          y,
+          label,
+          taken,
+          where: where + (taken ? `, on a <${taken.localName}> there` : ''),
+        }
+      }
+      if (point || at) return check(point ?? pointOf(box, at))
+      let best = null
+      let why = 'it has no visible size'
+      let left = MOST_BOXES
+      for (const r of boxesOf(el)) {
+        if (r.width < 1 || r.height < 1) continue
+        if (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) {
+          why = "it's outside the visible area"
+          continue
+        }
+        const found = check(nearest(pointOf(r)))
+        if (found.ok && !found.taken) return found
+        best ??= found
+        if (!--left) break
+      }
+      return best ?? { ok: false, why }
     }
     // The element that scrolls the document as a whole.
     const page = () => document.scrollingElement ?? document.documentElement
@@ -217,6 +279,16 @@
       }
       await Promise.all(hears)
       return { by: Math.round(by), told }
+    }
+    // Has what is around an element scroll until a point of it is in view. scrollIntoView does
+    // that for its middle, if it has a box of its own.
+    function bringIn(el, at) {
+      for (let n = parentOf(el), i = 0; n && i < 5000; n = parentOf(n), i++) {
+        const { x, y } = pointOf(boxOf(el), at)
+        const r = n === page() ? new DOMRect(0, 0, innerWidth, innerHeight) : n.getBoundingClientRect()
+        if (x < r.left || x >= r.right || y < r.top || y >= r.bottom)
+          n.scrollBy({ left: x - r.left - r.width / 2, top: y - r.top - r.height / 2, behavior: 'instant' })
+      }
     }
     let scrolled = null // what the last call scrolled
     // A control's state, without a password's text: { focused, value?,
@@ -298,7 +370,7 @@
     function preflight(
       el,
       action,
-      { text = '', clear = true, values = [], checked, count = 1, force = false } = {},
+      { text = '', clear = true, values = [], checked, count = 1, force = false, at } = {},
     ) {
       return budgeted(() => {
         notePassword(el)
@@ -324,6 +396,11 @@
           else if (info.disabled) info.refuse = "it's disabled"
           else if (info.inert) info.refuse = "it's inert (the page has made it unusable for now)"
           else if (info.hidden && !force) info.refuse = "it's hidden (force: true clicks it anyway)"
+          else if (at) {
+            const { width, height } = boxOf(el)
+            if (!(at[0] >= 0 && at[0] < width && at[1] >= 0 && at[1] < height))
+              info.refuse = `${at.join(', ')} isn't in it: it is ${Math.round(width)} by ${Math.round(height)} CSS pixels`
+          }
         } else if (action === 'type') {
           const k = typeKind(el)
           info.kind = k.kind
@@ -516,9 +593,13 @@
         ch.port2.postMessage(0)
       })
     const RAW_STEPS = {
-      // Into view. drawn: given if the page is to have heard of it by the end.
-      scroll: (el, { drawn }) => {
-        const scroll = () => el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+      // Into view, with a point of it (at) if one is asked for. drawn: given if the page is to
+      // have heard of it by the end.
+      scroll: (el, { at, drawn }) => {
+        const scroll = () => {
+          el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+          if (at || (!el.getClientRects().length && boxOf(el).width)) bringIn(el, at)
+        }
         return drawn === undefined ? (scroll(), {}) : scrolling(el, scroll, drawn)
       },
       focus: (el) => (el.focus({ preventScroll: true }), { focused: deepActive() === el }),
@@ -604,14 +685,14 @@
           else options[0].selected = true
           return { applied: true }
         }),
-      // A click as a mouse makes one, at the element's centre: pointer and
+      // A click as a mouse makes one, at the element's centre, another point of it
+      // (at) or where hitCheck finds that one gets to it, else refused: pointer and
       // mouse events over, down and up, the focus a press gives, then the
       // click (whose activation behaviour, such as following a link or
       // toggling a checkbox, the browser runs as for HTMLElement.click). Pages
       // that act on mousedown/mouseup or pointer events (toolbars that act on
       // a press and release, menus that open on press) see them. Events go to
-      // the element at that point when it's inside the element (as a real
-      // click's would), otherwise to the element itself. With force, every
+      // what is at that point, as a real click's would. With force, every
       // event goes to the element itself, whatever covers it or wherever it
       // is. isTrusted is false, as for every synthetic event.
       //
@@ -626,20 +707,19 @@
       // element (el) may have left the page, and is then null.
       pointerClick: async (
         el,
-        { force = false, button = 'left', modifiers = [], second = false, point = null } = {},
+        { force = false, at: spot, button = 'left', modifiers = [], second = false, point = null } = {},
       ) => {
         const doc = el?.ownerDocument ?? document
         const win = doc.defaultView
-        let x, y
-        if (second) {
-          // With force every event goes to the element itself, so it must still be there.
-          if (force && !el) return { elementGone: true }
-          ;({ x, y } = point)
-        } else {
-          const r = el.getBoundingClientRect()
-          x = Math.min(Math.max(r.left + r.width / 2, 0), Math.max(0, win.innerWidth - 1))
-          y = Math.min(Math.max(r.top + r.height / 2, 0), Math.max(0, win.innerHeight - 1))
-        }
+        // With force every event goes to the element itself, so it must still be there.
+        if (second && force && !el) return { elementGone: true }
+        const found = second
+          ? point
+          : force
+            ? { ...nearest(pointOf(boxOf(el), spot)), where: spot ? inIt(...spot) : 'at its centre' }
+            : hitCheck(el, { at: spot })
+        if (found.why) return { refused: found.why }
+        const { x, y, where } = found
         const BUTTON = { left: 0, middle: 1, right: 2 }
         const PRESSED = { left: 1, middle: 4, right: 2 } // its bit in buttons
         const held = new Set(Array.isArray(modifiers) ? modifiers : [])
@@ -651,14 +731,10 @@
         }
         const detail = second ? 2 : 1
         const inside = (a, b) => {
-          for (let n = b, i = 0; a && n && i < 10_000; n = parentOf(n), i++) if (n === a) return true
+          for (let n = b, i = 0; n && i < 10_000; n = parentOf(n), i++) if (n === a) return true
           return false
         }
-        let target = null
-        if (!second) {
-          const hit = elementAt(x, y)
-          target = !force && hit && inside(el, hit) ? hit : el
-        }
+        const target = force ? el : elementAt(x, y)
         const sx = x + (win.mozInnerScreenX ?? 0)
         const sy = y + (win.mozInnerScreenY ?? 0)
         const at = {
@@ -776,9 +852,9 @@
         // The press. A cancelled pointerdown suppresses mousedown and mouseup,
         // not the click.
         const pressAt = atPoint()
-        // Whether that is in the element asked for, judged now: the events'
+        // Whether that gets to the element asked for, judged now: the events'
         // handlers may take it out of the page.
-        const pressOnEl = !!pressAt && inside(el, pressAt)
+        const pressOnEl = !!wayTo(el, pressAt)
         const pressChain = chainOf(pressAt)
         const pd = await dispatchWatching(pressChain, () =>
           pressAt
@@ -871,9 +947,9 @@
         }
         const base = {
           sent,
-          ...(second ? {} : { target: target === el ? 'element' : 'inside' }),
           pressCancelled: !pointerDown || !mouseDown,
           point: { x, y },
+          where,
           ...(contextMenu ? { contextMenu } : {}),
         }
         if (!clickTarget || !clickTarget.isConnected || mouseBlocked(clickTarget))
@@ -885,9 +961,9 @@
         // (pointerType mouse), and its dblclick a MouseEvent.
         // Nothing follows the click, so the step answers at once (a click that
         // navigates or opens a tab may stop this page's timers).
-        // Whether it goes to the element asked for is judged before it is
+        // Whether it gets to the element asked for is judged before it is
         // sent: its handlers may redraw what was clicked.
-        const clickOnEl = inside(el, clickTarget)
+        const clickOnEl = !!wayTo(el, clickTarget)
         fire(
           clickTarget,
           button === 'left' ? 'click' : 'auxclick',
@@ -1213,13 +1289,18 @@
       }
       move(focusAnnounced, focusNow())
     }
+    // A hit check for the background: its label by its id.
+    function plain({ label, ...found }) {
+      delete found.taken
+      return label ? { ...found, label: reg.localIdOf(label) } : found
+    }
     // Option ids (from a select's check) back to the options; null for any gone.
     const optionsFor = (list) => (Array.isArray(list) ? list.slice(0, 100).map((i) => reg.elementOf(i)) : [])
 
     return {
       // For actions: checks, which change nothing.
       readState: ({ id }) => withElement(id, (el) => readState(el)),
-      preflight: ({ id, action, text, clear, values, checked, count, force }) =>
+      preflight: ({ id, action, text, clear, values, checked, count, force, at }) =>
         withElement(id, (el) => {
           const info = preflight(el, action, {
             text: String(text ?? ''),
@@ -1228,6 +1309,7 @@
             checked,
             count: Number.isSafeInteger(count) ? count : 1,
             force: force === true,
+            at,
           })
           // Elements go back as ids, never as elements: the file input an
           // upload goes on, the select an option belongs to, the options chosen.
@@ -1245,7 +1327,8 @@
           }
           return info
         }),
-      hitCheck: ({ id, at }) => withElement(id, (el) => ({ ...hitCheck(el, at), ratio: devicePixelRatio })),
+      hitCheck: ({ id, ...of }) =>
+        withElement(id, (el) => ({ ...plain(hitCheck(el, of)), ratio: devicePixelRatio })),
       // Scrolls an area by most of what it shows, or all the way: the first one that scrolls
       // that way of an element (id) and those around it. Without one, that is the page, or if
       // that doesn't scroll, what is in the middle of it. A frame there is only told, unless
@@ -1274,8 +1357,8 @@
       frameAt: ({ id, x, y, here, ratio }) =>
         withElement(id, (el) => {
           const box = rectOf(el, true, ratio)
-          const at = here ? { x, y } : { x: box.left + x * box.scaleX, y: box.top + y * box.scaleY }
-          return { ...box, ...at, ...hitCheck(el, at) }
+          const point = here ? { x, y } : { x: box.left + x * box.scaleX, y: box.top + y * box.scaleY }
+          return { ...box, ...point, ...plain(hitCheck(el, { point })) }
         }),
       fileState: ({ id }) => withElement(id, (el) => fileState(el)),
       selectedAre: ({ id, optionIds, expect }) =>

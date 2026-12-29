@@ -11,6 +11,7 @@ import { browserApi } from './browser-api.mjs'
 import { reading } from './reading.mjs'
 import { scrolls } from './scrolls.mjs'
 import { downloads } from './downloads.mjs'
+import { places } from './places.mjs'
 import { waits } from './waits.mjs'
 import { startSite } from '../fixtures/server.mjs'
 
@@ -333,6 +334,7 @@ try {
   await waits(ctx)
   await scrolls(ctx)
   await downloads(ctx)
+  await places(ctx)
   await gestures(ctx)
   await network(ctx)
   await browserApi(ctx)

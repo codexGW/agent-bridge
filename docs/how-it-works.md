@@ -189,9 +189,9 @@ work units. Inaccessible frames and gaps are reported. What a `<video>` or
 text it can still name an element that points to it.
 
 With `interactive: true` the walk lists headings and what can be acted on. That
-covers interactive roles and, whatever their role, `a[href]`, `button`,
-`input`, `select`, `summary` and `textarea` elements, a `<video>` or `<audio>`
-with controls, editable content, elements with an `onclick` attribute and,
+covers interactive roles and, whatever their role, `a[href]`, `area[href]`,
+`audio`, `button`, `canvas`, `input`, `select`, `summary`, `textarea` and
+`video` elements, editable content, elements with an `onclick` attribute and,
 unless disabled, elements with a `tabindex` of 0 or more. Rows and cells count
 with a negative `tabindex` too, since a grid gives that to all but one. A
 page's body counts only if it is editable. What a row holds usually shares one
@@ -225,9 +225,7 @@ Browser chrome, native menus and desktop dialogs lie outside this image.
 Page actions check the element and its document before sending steps. Synthetic
 input works in background tabs. A page may ignore untrusted events. `force`
 directs synthetic clicks to an element even if covered. It cannot be combined
-with `real`. A label over its own checkbox or field passes a click on, so it
-doesn't count as covering it. A link or button in that label does, as it keeps
-the click.
+with `real`.
 
 - `done` describes the steps taken, including interruptions.
 - `verified` reports a state readback where available. For example,
@@ -252,6 +250,26 @@ the click.
   with this warning can still leave a dialog open.
 - `mayHaveReached` gives the id of another selected tab that could have
   received input during a switch. Check both tabs before retrying.
+
+### Where a click goes
+
+A click goes to the centre of the element's box. If something else is there, or
+a control of its own such as the button in a card, it goes to the middle of the
+first part of the element where neither is so. That can be a line of a link
+that wraps, the text of a card or a picture that floats out of its link. A
+label passes a click on to its checkbox or field, unless it hits a link or
+control in the label. So a checkbox that its label covers, or stands in for, is
+clicked there. `done` tells the place. An element without one is refused.
+
+With `at: [x, y]` the click goes to that point, in CSS pixels from the top left
+corner of the element's box. That is how to click on a canvas or a map. A
+`screenshot` of the `ref` has the same measures unless its note gives a scale.
+What is around the element scrolls until the point is in view. A point that is
+outside of the element or covered is refused.
+
+The areas of an image map are listed as links, but have no box to click in. A
+click by `ref` needs `force`. A real click on their image with `at` gets to the
+area there.
 
 ### When a page is done
 

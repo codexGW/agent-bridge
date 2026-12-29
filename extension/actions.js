@@ -41,6 +41,13 @@ export function gestureOf({ button, modifiers, count }) {
   }
 }
 
+// A point of an element: [x, y] from the top left corner of its box, or undefined.
+export function pointGiven(at) {
+  if (at === undefined) return undefined
+  if (Array.isArray(at) && at.length === 2 && at.every(Number.isFinite)) return at
+  throw invalid('at must be [x, y], in CSS pixels. Nothing was done.')
+}
+
 // Exactly what an editable area should read after typing: with clear, the
 // text itself; without, the earlier text with the typed text put in one
 // place, over whatever was selected there (nothing, at a caret). That is,
@@ -210,6 +217,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     const sofar = () =>
       ran.length ? `after its ${ran.join(', ')} step${ran.length > 1 ? 's' : ''}` : 'before any step ran'
     const a = {
+      ref,
       b,
       rec,
       recs,
@@ -394,7 +402,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     const observed = await observedOf(going)
     const hit = await stateThen(a, going, () => a.read('hitCheck', { id: a.b.localId }))
     const unseen = hit
-      ? `Its middle can't be seen now: ${hit.why}.`
+      ? `It can't be seen now: ${hit.why}.`
       : "Whether it can be seen now isn't known: its page went away or didn't answer."
     return {
       told,
@@ -469,16 +477,24 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
 
   // The click sequence and what followed it; a page that went away as the
   // click ran (it navigated or closed) still gets its observations.
-  async function clickAndWatch(a, going, force, gesture = {}, windows = false) {
+  async function clickAndWatch(a, going, args, windows = false) {
     going.start(a.recs, { windows })
-    const pc = await clickStep(a, { force, ...gesture })
+    const pc = await clickStep(a, args)
     return { pc, observed: await observedOf(going, { windows }) }
   }
-  const clickStep = (a, args) =>
-    a.step('pointerClick', args).catch((e) => {
+  async function clickStep(a, args) {
+    const pc = await a.step('pointerClick', args).catch((e) => {
       if (!e.pageGone) throw e
       return { gone: true }
     })
+    if (pc.refused) throw notClicked(a, pc.refused, FORCE)
+    return pc
+  }
+  const FORCE = 'click with force: true clicks it anyway, with the events sent to the element itself'
+  const notClicked = (a, why, then) =>
+    failure(`${a.ref} wasn't clicked: ${why}. It was scrolled into view first; ${then}.`)
+  // A page that went away didn't say where they were.
+  const eventsAt = ({ where }) => `synthetic pointer and mouse events${where ? ` ${where}` : ''}`
 
   // What a synthetic right click's contextmenu came to.
   const CONTEXT_MENU = {
@@ -504,39 +520,37 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
   }
 
   async function click(
-    { ref, force = false, real = false, activate = true, button, modifiers, count },
+    { ref, at, force = false, real = false, activate = true, button, modifiers, count },
     { going, wanted, signal } = {},
   ) {
+    at = pointGiven(at)
     const g = gestureOf({ button, modifiers, count })
     if (real === true && force === true)
       throw invalid(
         "real and force can't go together: a real click can't be sent to a covered element. Nothing was done.",
       )
-    const a = await begin('click', ref, 'click', { force: force === true }, signal)
-    await a.step('scroll')
-    if (!force) {
-      const hit = await a.read('hitCheck', { id: a.b.localId })
-      if (!hit.ok)
-        throw failure(
-          `${ref} wasn't clicked: ${hit.why ?? "it couldn't be checked"}. It was scrolled into view first; ${real ? 'nothing was sent' : 'force: true clicks it anyway, with the events sent to the element itself'}.`,
-        )
-    }
-    if (real === true)
+    const a = await begin('click', ref, 'click', { force: force === true, at }, signal)
+    await a.step('scroll', { at })
+    if (real === true) {
+      const hit = await a.read('hitCheck', { id: a.b.localId, at })
+      if (!hit.ok) throw notClicked(a, hit.why, 'nothing was sent')
       return realClick(a, ref, {
+        at,
         activate: activate !== false,
         going,
         wanted,
         signal,
         gesture: g.given ? g : null,
       })
-    if (g.count === 2) return doubleClick(a, ref, going, force === true, g)
-    const events = { button: g.button, modifiers: g.modifiers }
-    const { pc, observed } = await clickAndWatch(a, going, force === true, events, g.given)
+    }
+    const events = { at, force: force === true, button: g.button, modifiers: g.modifiers }
+    if (g.count === 2) return doubleClick(a, ref, going, events, g)
+    const { pc, observed } = await clickAndWatch(a, going, events, g.given)
     const after =
       g.button === 'right' && g.modifiers.includes('Shift') ? 'then an auxclick' : AFTER_PRESS[g.button]
     return {
       tabId: a.tabId,
-      done: `${g.button === 'left' ? 'clicked' : `${g.button}-clicked`} ${ref}${heldOf(g)}: synthetic pointer and mouse events at its centre, ${after}${force ? ', all sent to the element itself (force)' : ''}${pc.gone ? '; the page went away before it said how they went' : ''}`,
+      done: `${g.button === 'left' ? 'clicked' : `${g.button}-clicked`} ${ref}${heldOf(g)}: ${eventsAt(pc)}, ${after}${force ? ', all sent to the element itself (force)' : ''}${pc.gone ? '; the page went away before it said how they went' : ''}`,
       verified: false,
       note: CLICK_NOTE,
       ...clickFacts(pc),
@@ -612,8 +626,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
   // page), the second at the same point with detail 2 and the dblclick. The
   // second goes to whatever is at the point by then, as a mouse's would.
   const DOUBLE_GAP_MS = 50
-  async function doubleClick(a, ref, going, force, g) {
-    const events = { force, button: g.button, modifiers: g.modifiers }
+  async function doubleClick(a, ref, going, events, g) {
     const guard = await secondClickGuard(a, ref)
     let first
     let second = null
@@ -634,7 +647,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       guard.stop()
     }
     const observed = await observedOf(going, { windows: true })
-    const how = `synthetic pointer and mouse events at its centre${force ? ', all sent to the element itself (force)' : ''}`
+    const how = `${eventsAt(first)}${events.force ? ', all sent to the element itself (force)' : ''}`
     // Where each click went, by the facts each sequence reports.
     const onRef = (pc) => !pc.gone && !pc.clickSkipped && !pc.clickedElsewhere
     const went = (pc, which) => {
@@ -871,12 +884,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         ...(await where(a.tabId)),
       }
     await a.step('scroll')
-    const hit = await a.read('hitCheck', { id: a.b.localId })
-    if (!hit.ok)
-      throw failure(
-        `${ref} wasn't clicked: ${hit.why ?? "it couldn't be checked"}. It was scrolled into view first; click with force: true clicks it anyway.`,
-      )
-    const { pc, observed } = await clickAndWatch(a, going, false)
+    const { pc, observed } = await clickAndWatch(a, going)
     const read = () => a.read('readState', { id: a.b.localId })
     const after = pc.gone ? null : await stateThen(a, going, read)
     // The three states the check before the click and the snapshot see:
@@ -905,7 +913,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         : `${left}; it isn't clicked again. Take a snapshot to see it.`
     return {
       tabId: a.tabId,
-      done: `clicked ${ref} to make it ${state} (synthetic pointer and mouse events, then a click)`,
+      done: `clicked ${ref} to make it ${state} (${eventsAt(pc)}, then a click)`,
       verified,
       ...(verified ? {} : { note }),
       ...clickFacts(pc),
@@ -1242,7 +1250,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
   const realClick = (a, ref, ctx) =>
     oneKeyboard((release) => realClickNow(a, ref, { ...ctx, release }), ctx.wanted)
 
-  async function realClickNow(a, ref, { activate, going, wanted, signal, release, gesture: g = null }) {
+  async function realClickNow(a, ref, { at, activate, going, wanted, signal, release, gesture: g = null }) {
     const tabId = a.tabId
     const front = await toFront(tabId, activate, 'nothing was clicked', { keyboard: false })
     // The element's record so far ({ events, menuCancelled }); null once it
@@ -1277,13 +1285,15 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       if (r.menuCancelled !== null) menuCancelled = r.menuCancelled
       return r
     }
-    let at // the point, for the host
+    let pixel // the point, for the host
+    // A label over the element gets the pointer, and passes the click on to it.
     const aim = async () => {
-      point = await screenPoint(a, ref)
-      await a.read('realArm', { id: a.b.localId, ...point.inDoc })
+      point = await screenPoint(a, ref, at)
+      await a.read('realArm', { id: point.label ?? a.b.localId, ...point.inDoc })
       armed = true
-      at = { x: point.x, y: point.y }
-      if (Math.hypot(at.x - pressed.x, at.y - pressed.y) < 10) await sleep(pressed.at + APART_MS - Date.now())
+      pixel = { x: point.x, y: point.y }
+      if (Math.hypot(point.x - pressed.x, point.y - pressed.y) < 10)
+        await sleep(pressed.at + APART_MS - Date.now())
     }
     try {
       // A page never shown before learns with its first frames where it is: the browser may
@@ -1301,7 +1311,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         if (Date.now() - sentAt >= HOVER_AGAIN_MS) {
           signal?.throwIfAborted()
           hovering = true
-          await host('pointer', { mark: front.mark, action: 'hover', ...at })
+          await host('pointer', { mark: front.mark, action: 'hover', ...pixel })
           sentAt = Date.now()
         }
         const s = await seen()
@@ -1348,7 +1358,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       wanted?.()
       pressing = true
       const t0 = performance.now()
-      await host('pointer', { mark: front.mark, ...press, ...at }).catch((e) => {
+      await host('pointer', { mark: front.mark, ...press, ...pixel }).catch((e) => {
         // An older host or helper refuses pressButton as an action it
         // doesn't know, before anything is sent.
         if (g && e.code === ERRORS.BAD_REQUEST && e.message === 'bad pointer action') {
@@ -1385,7 +1395,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
           stopped = `${ms} ms had passed since the first was sent, and the second goes only within ${SECOND_WITHIN_MS} ms`
         if (!stopped) {
           gap = ms
-          await host('pointer', { mark: front.mark, ...press, ...at }).then(
+          await host('pointer', { mark: front.mark, ...press, ...pixel }).then(
             () => (pairs = 2),
             (e) => (unsure = e.message),
           )
@@ -1439,7 +1449,8 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     // gesture's, the record as it came.
     const received = g ? events.map((e) => e.type) : PRESS.filter((t) => events.some((e) => e.type === t))
     const observed = await observedOf(going, { windows: !!g, release })
-    const place = `at its point (${point.x}, ${point.y} on the screen)`
+    const place = `${point.where} (${point.x}, ${point.y} on the screen)`
+    const it = point.label ? 'its label' : 'the element'
     // The page went away (navigated or closed) before it said whether the
     // element got the rest: what it was seen to get is all that is known.
     const left =
@@ -1471,22 +1482,22 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         ? 'its page stopped answering (it may be busy, or waiting on a dialog)'
         : 'its page went away (the tab navigated or closed)'
     if (double)
-      done = doubleDone(ref, g, place, events, { pairs, gap, stopped, unsure, away: gone ? away : null })
+      done = doubleDone(ref, g, place, it, events, { pairs, gap, stopped, unsure, away: gone ? away : null })
     else {
-      const sent = `${g && g.button !== 'left' ? `a real ${g.button}-button` : 'a real'} press and release (X11 events) were sent to ${ref}'s window ${place}${g ? heldOf(g) : ''}, once the element was seen to get the pointer's hover there`
+      const sent = `${g && g.button !== 'left' ? `a real ${g.button}-button` : 'a real'} press and release (X11 events) were sent to ${ref}'s window ${place}${g ? heldOf(g) : ''}, once ${it} was seen to get the pointer's hover there`
       done = left
-        ? `${sent}; by then the element had got ${received.length ? received.join(', ') : "none of the press's events"}, and then ${away} before it could be asked for the rest`
+        ? `${sent}; by then ${it} had got ${received.length ? received.join(', ') : "none of the press's events"}, and then ${away} before it could be asked for the rest`
         : !received.includes('pointerdown')
-          ? `${sent}, but the element got no press${received.length ? ` (only ${received.join(', ')})` : ''}: something else may have got the click`
+          ? `${sent}, but ${it} got no press${received.length ? ` (only ${received.join(', ')})` : ''}: something else may have got the click`
           : g && !received.includes(last)
             ? // Its press, but not what makes it a click: no gesture is named.
-              `${sent}; the element got ${received.join(', ')} but no ${last}`
+              `${sent}; ${it} got ${received.join(', ')} but no ${last}`
             : g
-              ? `${g.button === 'left' ? 'clicked' : `${g.button}-clicked`} ${ref}${heldOf(g)} with a real click: X11 button ${X_BUTTON[g.button]} press and release events, sent to its window ${place} once the element was seen to get the pointer's hover there; the pointer itself wasn't moved`
-              : `clicked ${ref} with a real click: X11 button press and release events, sent to its window ${place} once the element was seen to get the pointer's hover there; the pointer itself wasn't moved`
+              ? `${g.button === 'left' ? 'clicked' : `${g.button}-clicked`} ${ref}${heldOf(g)} with a real click: X11 button ${X_BUTTON[g.button]} press and release events, sent to its window ${place} once ${it} was seen to get the pointer's hover there; the pointer itself wasn't moved`
+              : `clicked ${ref} with a real click: X11 button press and release events, sent to its window ${place} once ${it} was seen to get the pointer's hover there; the pointer itself wasn't moved`
       if (!left && received.includes('pointerdown') && !received.includes(last))
         notes.push(
-          `The element got ${received.join(', ')} but no ${last} (the page may have removed or moved it on the press, or the ${last} went to what holds both the press and the release).`,
+          `${it[0].toUpperCase()}${it.slice(1)} got ${received.join(', ')} but no ${last} (the page may have removed or moved it on the press, or the ${last} went to what holds both the press and the release).`,
         )
     }
     if (g && pairs) {
@@ -1521,20 +1532,20 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
 
   // A real double click's done: "double click" only if the element's record
   // shows a trusted dblclick with detail 2; otherwise what it got.
-  function doubleDone(ref, g, place, events, { pairs, gap, stopped, unsure, away }) {
+  function doubleDone(ref, g, place, it, events, { pairs, gap, stopped, unsure, away }) {
     const clicks = events.filter((e) => e.type === 'click').length
     const dbl = events.some((e) => e.type === 'dblclick' && e.detail === 2)
     const asked = `requested a double click on ${ref}${heldOf(g)}`
     const got = `${ref}'s record shows ${clicks === 0 ? 'no click' : clicks === 1 ? 'one click' : `${clicks} clicks`}${pairs === 2 ? (dbl ? ' and a dblclick' : ' and no dblclick') : ''}${away ? ` (${away} before it could be asked for the rest)` : ''}`
     if (unsure)
-      return `${asked}; sent the first of the two press and release pairs (X11 events) to its window ${place}, once the element was seen to get the pointer's hover there. The request for the second failed (${unsure}), so whether that pair reached the window isn't known, and nothing was sent again. ${got}`
+      return `${asked}; sent the first of the two press and release pairs (X11 events) to its window ${place}, once ${it} was seen to get the pointer's hover there. The request for the second failed (${unsure}), so whether that pair reached the window isn't known, and nothing was sent again. ${got}`
     // Two clicks and the dblclick on the ref: a dblclick alone can be the
     // first press counted with a click that came just before it.
     if (pairs === 2 && dbl && clicks >= 2)
-      return `double-clicked ${ref}${heldOf(g)} with a real double click: two X11 button press and release pairs, sent to its window ${place}, the first once the element was seen to get the pointer's hover there and the second ${gap} ms after the first; ${got}; the pointer itself wasn't moved`
+      return `double-clicked ${ref}${heldOf(g)} with a real double click: two X11 button press and release pairs, sent to its window ${place}, the first once ${it} was seen to get the pointer's hover there and the second ${gap} ms after the first; ${got}; the pointer itself wasn't moved`
     if (pairs === 2)
-      return `${asked}; sent both press and release pairs (X11 events) to its window ${place}, the first once the element was seen to get the pointer's hover there and the second ${gap} ms after the first, to the same point and whatever was there by then. ${got}: no double click was observed on it`
-    return `${asked}; sent one of the two press and release pairs (X11 events) to its window ${place}, once the element was seen to get the pointer's hover there. ${got}. The second pair wasn't sent: ${stopped}`
+      return `${asked}; sent both press and release pairs (X11 events) to its window ${place}, the first once ${it} was seen to get the pointer's hover there and the second ${gap} ms after the first, to the same point and whatever was there by then. ${got}: no double click was observed on it`
+    return `${asked}; sent one of the two press and release pairs (X11 events) to its window ${place}, once ${it} was seen to get the pointer's hover there. ${got}. The second pair wasn't sent: ${stopped}`
   }
 
   // A real right click's contextMenu: what the page did with contextmenu,
@@ -1564,6 +1575,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       scroll,
       press_key: pressKey,
       click,
+      click_at: click,
       type,
       select_option: selectOption,
       set_checked: setChecked,
