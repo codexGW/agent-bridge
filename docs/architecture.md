@@ -125,7 +125,7 @@ and describe non-JSON values with `$type`.
 ## Desktop operations
 
 The background binds the native port to `desktop.js`. Layer 1 serializes keys,
-prompt typing and real clicks. It rechecks the connection, deadline and
+typing, real clicks and hovers. It rechecks the connection, deadline and
 cancellation when each turn arrives. A temporary random title prefix and
 browser PID identify the X window. Tab selection events catch switches even
 when the original tab is selected again. Layer 3 maps the element through
@@ -135,7 +135,7 @@ element since and compares modifier flags. The receiver disarms on request, on
 pagehide or after 15 seconds. Browser menu events are tracked separately.
 
 The host uses `xdotool` to find the marked window once per action, activate it
-when needed and check focus before and after each key or prompt text request.
+when needed and check focus before and after each key or text request.
 `host/desktop/x11.py` sends pointer and keyboard events to that window with
 `XSendEvent` and `event_mask=0`. This delivers events to the window owner even
 when Zen selects input exclusively through XInput2. The helper uses the X

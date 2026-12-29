@@ -18,6 +18,10 @@
 - Open menus and tips that show under the pointer with the new `hover` tool. It
   tells the page's scripts, in background tabs too. With `real: true` the
   page's styles follow as well.
+- Type into code editors such as Monaco and CodeMirror, and into what a page
+  draws itself, with `real: true` on `type`. It sends real keys, checks what
+  the field holds and takes about 0.05 seconds for a short text. With a `tabId`
+  instead of a `ref` they go where the page has the keyboard focus.
 - Tell the page what the pointer leaves and comes to with every click, as a
   mouse does. A menu that opened for it now closes after a click elsewhere, and
   stays open for a click in it. The page is no longer scrolled for something
@@ -27,6 +31,8 @@
   that takes longer, `wait` with `download: true` answers once it is saved.
 - Report `navigated: false` for a link that turns out to be a download or has
   nothing to show, instead of `true`. `noPage` then says why the tab stayed.
+- Type `promptText` without a pause after every key. If the helper stops while
+  it sends keys, the error says that they may have been sent.
 
 ## 1.2.0
 

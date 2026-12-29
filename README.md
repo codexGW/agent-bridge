@@ -81,7 +81,7 @@ add-on and MCP client entry separately.
 | `scroll` | Scrolls the page `to` a side (`up`, `down`, `left`, `right`) by most of a screenful or all the way (`top`, `bottom`). With a `ref`, the area around that element scrolls, and without `to` the element comes into view. `more` gives the pixels left on each side. |
 | `click` | Clicks with the left, middle or right button. Set `at: [x, y]` for a point of the element, as on a canvas or a map. Use `real: true` for trusted X11 events. Set `modifiers`, `count: 2` for a left double click or `force` to target a covered element directly. |
 | `hover` | Puts the pointer over an element, or with `at` over a point of it, and leaves it there. The page's scripts open their menus and tips for it. What the page's styles show for the pointer needs `real: true`. |
-| `type` | Replaces text in a field or editor. Set `clear: false` to insert at the caret or `submit: true` to send Enter. |
+| `type` | Replaces text in a field or editor. Set `clear: false` to insert at the caret or `submit: true` to send Enter. Use `real: true` for a code editor or another that ignores synthetic input. With a `tabId` instead of a `ref`, those real keys go where the page has the keyboard focus. |
 | `select_option` | Chooses a native option by value or label. Pass `options` for multiple selections. |
 | `set_checked` | Sets a checkbox, radio or switch with at most one click and checks its state. |
 | `upload_file` | Sets files from absolute paths on the host. Target a file input, its label or a button with one nearby input. |
@@ -179,8 +179,20 @@ preview. Check what opened before switching tabs. A real `hover` goes the same
 way without the press. The page counts the pointer as over the element until
 the next real click or hover in the window, or until you move the mouse there.
 
-Keys and prompt typing can raise windows. The bridge can press F6 up to eight
-times to move keyboard focus into the page. Start the MCP server with
+`type` with `real: true` sends real keys, for a code editor such as Monaco or
+CodeMirror or a page that draws its text itself. It takes about 0.05 seconds
+for a short text and
+[checks what the field holds](docs/how-it-works.md#typing-a-text). A line break
+goes as Shift+Enter, since Enter alone sends the message in most chats. In a
+terminal use `clear: false`, which leaves out Control+A.
+
+An editor does with typed keys what it would for a user, such as indenting a
+new line or closing a bracket. To put in code as it is, paste it: pass it to
+`navigator.clipboard.writeText` with `browser_api`, then use `press_key` with
+`Control+V`. This replaces what is on your clipboard.
+
+Real keys and prompt typing can raise windows. The bridge can press F6 up to
+eight times to move keyboard focus into the page. Start the MCP server with
 `--no-activate` to refuse input that would need to select a tab or raise a
 window. Explicit `open_tab` with `active: true` still selects the tab.
 

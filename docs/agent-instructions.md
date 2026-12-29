@@ -36,9 +36,16 @@ pages you build or preview yourself.
 - For a menu or tip that shows under the pointer, use `hover` with
   `snapshot: "diff"`, then `click` what shows. If nothing does, try
   `real: true`.
+- If `type` has no effect or goes wrong, as in code editors and in what is
+  drawn on a canvas, use `real: true`. Where there is no field to type in,
+  `click` the place with `real: true`, then `type` with `tabId` instead of
+  `ref`. An editor may indent what is typed or close brackets in it. To put
+  in code as it is, paste it: `browser_api` with
+  `navigator.clipboard.writeText`, then `press_key` with `Control+V`. That
+  replaces what is on my clipboard.
 - A real click can switch tabs. A new minimized agents' window may need
-  me to show it once for real clicks. Real keys and typing into a prompt
-  can bring the window forward.
+  me to show it once for real clicks. Real keys, real typing and typing
+  into a prompt can bring the window forward.
 - For a blocking `dialog`, check the message and button labels, then call
   `handle_dialog` with `tabId` and `accept`. For an accepted prompt, supply
   `promptText` to replace the text. If you see `dialogs` or `WHICH_DIALOG`,

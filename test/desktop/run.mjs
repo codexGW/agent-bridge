@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import { setup, sleep, until } from '../harness.mjs'
 import { startSite } from '../fixtures/server.mjs'
 import { realGestures } from './real-gestures.mjs'
+import { realTyping } from './real-typing.mjs'
 
 let failed = 0
 const ok = (label, cond, detail = '') => {
@@ -2076,6 +2077,9 @@ try {
 
   // ---------- real clicks with a button, modifiers or a count (real-gestures.mjs) ----------
   await realGestures({ t, m, site, ok, one, inPage, allUrls, openDialogs, refOf, code, sleep, until })
+
+  // ---------- typing with real keys (real-typing.mjs) ----------
+  await realTyping({ t, m, site, ok, one, inPage, openDialogs, refOf, code, select, sleep, until })
 
   // ---------- the agents' window ----------
   // Another program holds the keyboard throughout; xev counts the keys and

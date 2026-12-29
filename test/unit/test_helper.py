@@ -129,12 +129,12 @@ class HelperTests(unittest.TestCase):
 
             lib.XDisplayKeycodes.side_effect = keycodes
             lib.XGetKeyboardMapping.side_effect = mapping
-            lib.XStringToKeysym.side_effect = [1001, 1002]
+            lib.XStringToKeysym.side_effect = [1001, 1002, 1003]
             lib.XChangeKeyboardMapping.side_effect = change
             x11.reclaim(file)
-            codes = x11.bind(lib, 1, ["U03E9", "U03EA"])
-            self.assertEqual(codes, [21, 20])
-            self.assertEqual(json.loads(file.read_text()), {"21": 1001, "20": 1002})
+            codes, left = x11.bind(lib, 1, ["U03E9", "U03EA", "U03EB"])
+            self.assertEqual((codes, left), ([21, 20], []))
+            self.assertEqual(json.loads(file.read_text()), {"21": 1001, "20": 1003})
             x11.BOUND.clear()  # new process after SIGKILL
             layout[20] = 99
             with mock.patch.object(x11, "xlib", return_value=lib):
@@ -185,7 +185,7 @@ class KeyboardTests(unittest.TestCase):
 
     def test_modifier_order_state_and_meta_fallback(self):
         result = x11.handle({"id": 5, "op": "key", "wid": 42, "sym": "ctrl+alt+super+a"})
-        self.assertEqual(result, {"ok": True})
+        self.assertEqual(result, {"ok": True, "released": 4})
         self.assertEqual(self.events, [
             (2, 23, 0), (2, 24, 4), (2, 25, 12), (2, 21, 76),
             (3, 21, 76), (3, 25, 76), (3, 24, 12), (3, 23, 4),
@@ -197,14 +197,12 @@ class KeyboardTests(unittest.TestCase):
         for sym, code in [("shift+Tab", 27), ("shift+A", 21), ("A", 21)]:
             with self.subTest(sym=sym):
                 self.events.clear()
-                self.assertEqual(x11.handle({"op": "key", "wid": 42, "sym": sym}), {"ok": True})
+                self.assertEqual(x11.handle({"op": "key", "wid": 42, "sym": sym}), {"ok": True, "released": 2})
                 self.assertEqual(self.events, [(2, 22, 0), (2, code, 1), (3, code, 1), (3, 22, 1)])
 
     def test_type_shift_and_unicode(self):
-        with mock.patch.object(x11.time, "sleep") as sleep:
-            result = x11.handle({"op": "type", "wid": 42, "text": "A🦄a"})
-        self.assertEqual(result, {"ok": True})
-        self.assertEqual(sleep.call_args_list, [mock.call(0.002)] * 2)
+        result = x11.handle({"op": "type", "wid": 42, "text": "A🦄a"})
+        self.assertEqual(result, {"ok": True, "released": 4})
         self.assertEqual(self.events, [
             (2, 22, 0), (2, 21, 1), (3, 21, 1), (3, 22, 1),
             (2, 26, 0), (3, 26, 0), (2, 21, 0), (3, 21, 0),
@@ -220,7 +218,6 @@ class KeyboardTests(unittest.TestCase):
             (11, 0, 0, 0),        # keycode 23: Shift_L
             (0, 0, 0, 0),         # keycode 24: spare
             (0, 0, 0, 0),         # keycode 25: spare
-            (0, 0, 0, 0),         # keycode 26: spare
         ]
         symbols = {
             b"q": 113, b"Q": 81, b"U0040": 64,
@@ -234,27 +231,59 @@ class KeyboardTests(unittest.TestCase):
             self.assertEqual(result["code"], "NOT_SENT")
         self.assertEqual(self.events, [])
 
-        def change(_display, code, _width, values, _n):
-            self.rows[code - 20] = (values[0], 0, 0, 0)
+        def change(_display, code, width, values, _n):
+            self.rows[code - 20] = (*values, 0, 0, 0)[:4]
+            self.assertEqual(width, len(values))
 
         self.lib.XChangeKeyboardMapping.side_effect = change
         with tempfile.TemporaryDirectory() as root, mock.patch.object(x11, "BOUND", {}), mock.patch.object(x11, "journal", Path(root) / "keys.json"):
             bound = x11.handle({"op": "bind", "keysyms": ["q", "Q", "U0040", "U20AC", "U0436"]})
-            self.assertEqual(bound, {"ok": True, "codes": [26, 25, 24], "bound": ["U0040", "U20AC", "U0436"]})
-            with mock.patch.object(x11.time, "sleep"):
-                typed = x11.handle({"op": "type", "wid": 42, "text": "@€ж"})
-            self.assertEqual(typed, {"ok": True})
-            self.assertEqual(self.events, [(2, 26, 0), (3, 26, 0), (2, 25, 0), (3, 25, 0), (2, 24, 0), (3, 24, 0)])
+            self.assertEqual(bound, {"ok": True, "codes": [25, 24], "left": []})
+            typed = x11.handle({"op": "type", "wid": 42, "text": "@€ж"})
+            self.assertEqual(typed, {"ok": True, "released": 4})
+            # Two on each spare key, the second with Shift.
+            self.assertEqual(self.events, [
+                (2, 25, 0), (3, 25, 0),
+                (2, 23, 0), (2, 25, 1), (3, 25, 1), (3, 23, 1),
+                (2, 24, 0), (3, 24, 0),
+            ])
 
-    def test_bind_fails_atomically_when_spare_keycodes_run_out(self):
+    def test_bind_with_too_few_spare_keycodes_fails_whole_or_binds_what_comes_first(self):
         self.rows = [(97, 65), (0, 0)]
-        symbols = {b"U0040": 64, b"U20AC": 8364}
+        symbols = {b"a": 97, b"U0061": 97, b"U0040": 64, b"U20AC": 8364, b"U0436": 1078}
         self.lib.XStringToKeysym.side_effect = lambda name: symbols.get(name, 0)
+
+        def change(_display, code, _width, values, _n):
+            self.rows[code - 20] = (*values, 0)[:2]
+
+        def mapping(_display, start, n, width):
+            width._obj.value = 2
+            return [ks for row in self.rows[start - 20:start - 20 + n] for ks in row]
+
+        self.lib.XGetKeyboardMapping.side_effect = mapping
+        self.lib.XChangeKeyboardMapping.side_effect = change
         with tempfile.TemporaryDirectory() as root, mock.patch.object(x11, "BOUND", {}), mock.patch.object(x11, "journal", Path(root) / "keys.json"):
-            result = x11.handle({"op": "bind", "keysyms": ["U0040", "U20AC"]})
+            bind = lambda names, **more: x11.handle({"op": "bind", "keysyms": names, **more})
+            result = bind(["U0040", "U20AC", "U0436"])
             self.assertEqual(result["code"], "NOT_SENT")
             self.lib.XChangeKeyboardMapping.assert_not_called()
             self.assertEqual(x11.BOUND, {})
+            result = bind(["a", "U0040", "U0061", "U20AC", "U0436"], part=True)
+            self.assertEqual(result, {"ok": True, "codes": [21], "left": ["U0436"]})
+            self.assertEqual((self.rows[1], x11.BOUND), ((64, 8364), {21: 64}))
+            # What is there already stays as it is...
+            changes = self.lib.XChangeKeyboardMapping.call_count
+            self.assertEqual(bind(["U20AC", "a"], part=True), {"ok": True, "codes": [], "left": []})
+            self.assertEqual(self.lib.XChangeKeyboardMapping.call_count, changes)
+            # ...and otherwise makes way, but only for the next part of a text.
+            self.assertEqual(bind(["U0436"])["code"], "NOT_SENT")
+            self.assertEqual(self.rows[1], (64, 8364))
+            self.assertEqual(bind(["U0436"], part=True), {"ok": True, "codes": [21], "left": []})
+            self.assertEqual((self.rows[1], x11.BOUND), ((1078, 0), {21: 1078}))
+            # A key that another program has put something on is no spare one.
+            x11.BOUND.clear()
+            self.assertEqual(bind(["U0040"], part=True)["code"], "NOT_SENT")
+            self.assertEqual(self.rows[1], (1078, 0))
 
     def test_unbind_clears_case_expanded_uppercase_letter_bindings(self):
         # XKB expands a single-symbol uppercase Latin/Latin-1 bind (e.g. É or Q)
@@ -275,20 +304,49 @@ class KeyboardTests(unittest.TestCase):
         self.lib.XGetKeyboardMapping.side_effect = mapping
         self.lib.XChangeKeyboardMapping.side_effect = change
         with tempfile.TemporaryDirectory() as root, mock.patch.object(x11, "BOUND", {}), mock.patch.object(x11, "journal", Path(root) / "keys.json"):
-            bound = x11.handle({"op": "bind", "keysyms": ["U00C9", "U0051"]})
-            self.assertEqual(bound, {"ok": True, "codes": [22, 21], "bound": ["U00C9", "U0051"]})
+            bound = [x11.handle({"op": "bind", "keysyms": [name]}) for name in ("U00C9", "U0051")]
+            self.assertEqual(bound, [{"ok": True, "codes": [code], "left": []} for code in (22, 21)])
             self.assertEqual(self.rows[1:], [(0x71, 0x51), (0xE9, 0xC9)])
-            with mock.patch.object(x11.time, "sleep"):
-                typed = x11.handle({"op": "type", "wid": 42, "text": "ÉQ"})
-            self.assertEqual(typed, {"ok": True})
+            typed = x11.handle({"op": "type", "wid": 42, "text": "ÉQ"})
+            self.assertEqual(typed, {"ok": True, "released": 4})
             self.assertEqual(self.events, [
                 (2, 20, 0), (2, 22, 1), (3, 22, 1), (3, 20, 1),
                 (2, 20, 0), (2, 21, 1), (3, 21, 1), (3, 20, 1),
             ])
-            unbound = x11.handle({"op": "unbind", "codes": bound["codes"]})
+            unbound = x11.handle({"op": "unbind", "codes": [22, 21]})
             self.assertEqual(unbound["ok"], True)
             self.assertEqual(self.rows[1:], [(0, 0), (0, 0)])
             self.assertEqual(x11.BOUND, {})
+
+    def test_a_failure_tells_how_many_keys_went_before(self):
+        send = self.lib.XSendEvent.side_effect
+        refused = "the X server didn't take the key event"
+        for events, error in [(0, refused), (1, refused), (2, f"{refused}, after 1 of 3 keys"), (5, f"{refused}, after 2 of 3 keys")]:
+            with self.subTest(events=events):
+                self.events.clear()
+                self.lib.XSendEvent.side_effect = lambda *args: len(self.events) < events and send(*args)
+                result = x11.handle({"op": "type", "wid": 42, "text": "aaa"})
+                self.assertEqual(result, {"ok": False, "code": "NOT_SENT", "error": error})
+                self.assertEqual(len(self.events), events)
+
+    def test_a_line_break_goes_as_shift_enter_and_select_goes_first(self):
+        self.rows += [(19, 0), (20, 0)]  # keycodes 28: Return, 29: BackSpace
+        symbols = self.lib.XStringToKeysym.side_effect
+        self.lib.XStringToKeysym.side_effect = lambda name: {b"Return": 19, b"BackSpace": 20}.get(name) or symbols(name)
+        select = [(2, 23, 0), (2, 21, 4), (3, 21, 4), (3, 23, 4)]
+        enter = [(2, 22, 0), (2, 28, 1), (3, 28, 1), (3, 22, 1)]
+        a = [(2, 21, 0), (3, 21, 0)]
+        for req, events in [
+            ({"text": "a\na"}, a + enter + a),
+            ({"text": "a", "select": True}, select + a),
+            ({"text": "", "select": True}, select + [(2, 29, 0), (3, 29, 0)]),
+            ({"text": "a", "select": False}, a),
+        ]:
+            with self.subTest(req=req):
+                self.events.clear()
+                result = x11.handle({"op": "type", "wid": 42, **req})
+                self.assertEqual(self.events, events)
+                self.assertEqual(result, {"ok": True, "released": len(events) // 2})
 
     def test_unmapped_keysym_stops_before_typing(self):
         result = x11.handle({"op": "type", "wid": 42, "text": "aé"})
@@ -302,7 +360,8 @@ class KeyboardTests(unittest.TestCase):
         invalid = [dict(req, wid=wid) for req in (key, text) for wid in (None, True, -1, 0, "42", 1.5)]
         invalid += [dict(key, text="a"), dict(text, sym="a")]
         invalid += [dict(key, sym=s) for s in (None, 1, "", "ctrl+", "+a", "ctrl+ctrl+a", "mod+a", "a\0b")]
-        invalid += [dict(text, text=s) for s in (None, 1, "", "a\nb", "\x1f", "\x7f", "a" * 501)]
+        invalid += [dict(text, text=s) for s in (None, 1, "", "a\tb", "a\rb", "\x1f", "\x7f", "a" * 501)]
+        invalid += [dict(text, select=s) for s in (None, 1, "yes")] + [dict(key, select=True)]
         for req in invalid:
             with self.subTest(req=req):
                 self.assertEqual(x11.handle(req)["code"], "BAD_REQUEST")

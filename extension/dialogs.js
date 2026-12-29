@@ -1,5 +1,5 @@
 import { ERRORS } from './protocol.js'
-import { host, moved, oneKeyboard, stripMarks, toFront, unmark } from './desktop.js'
+import { host, moved, oneKeyboard, stripMarks, toFront, unanswered, unmark } from './desktop.js'
 const failure = (message, code = ERRORS.INVALID_REQUEST) => Object.assign(Error(message), { code })
 // ---------- the open dialogs ----------
 // When the dialogs can't be listed (no Python bindings, no accessibility
@@ -310,10 +310,7 @@ export async function handleDialog(
       : await answer()
   } catch (e) {
     // The helper or host wait can end during the closure check, after pressing the button.
-    if (
-      answering &&
-      (e.code === 'HELPER_TIMEOUT' || e.code === 'HELPER_STOPPED' || e.code === ERRORS.TIMEOUT)
-    ) {
+    if (answering && unanswered(e)) {
       const what =
         e.code === ERRORS.TIMEOUT
           ? 'the host timed out'
@@ -390,7 +387,10 @@ async function typeIntoPrompt(tabId, d, text, activate, answer, signal) {
       if (text) await send('typeText', { text }, 'the text')
       else await send('sendKey', { key: 'Backspace' }, 'Backspace (clearing the field)')
     } catch (e) {
-      const detail = e.typed ? e.message : `${e.message}. Nothing more was typed, and nothing was pressed.`
+      const maybe = unanswered(e) ? ': it may have been typed all the same' : ''
+      const detail = e.typed
+        ? e.message
+        : `${e.message}${maybe}. Nothing more was typed, and nothing was pressed.`
       throw stop(`Control+A was already sent to select the field's text; ${detail}`, e.code)
     }
     signal?.throwIfAborted()

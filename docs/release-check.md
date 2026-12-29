@@ -115,6 +115,11 @@ get fresh refs. Compare the results with the actual page and browser UI.
   with `Control+A` and then `É`. Check selection, window focus, the
   resulting text and `window.keys`. Type into Query and press Enter.
   Confirm the receipt page and query string.
+- [ ] On `typing.html`, use `type` with `real: true` on Notes with two lines
+  that have letters your keyboard lacks, on Digit 1 with six digits, on Editor,
+  and on Chat with two lines and `submit: true`. Compare the fields,
+  `window.sent` and `window.keys`. `click` Paper with `real: true` and type
+  with the `tabId`. If you use an input method such as IBus, leave it on.
 - [ ] Start a second MCP server with `node mcp/server.mjs --no-activate`.
   Target a nonselected tab with a real click and a real key. Expect
   `NOT_IN_FRONT` and no tab switch. Check that a selected tab in an

@@ -92,7 +92,11 @@ export async function actions({ t, m, site, ok, snap }) {
   r = await m.call('type', { ref: R('textbox', 'Shout'), text: 'quiet' })
   ok(
     'type: a page that rewrites the value: not verified, with what the field holds',
-    !r.isError && r.json.verified === false && r.json.value === 'QUIET' && (await value('shout')) === 'QUIET',
+    !r.isError &&
+      r.json.verified === false &&
+      r.json.value === 'QUIET' &&
+      /use real: true/.test(r.json.note) &&
+      (await value('shout')) === 'QUIET',
     r.text,
   )
   r = await m.call('type', { ref: R('generic', 'Editable note'), text: 'Hello note' })
@@ -1026,7 +1030,10 @@ export async function actions({ t, m, site, ok, snap }) {
   r = await m.call('type', { ref: R('generic', 'Rewriting editor'), text: '', clear: false }, { ms: 15_000 })
   ok(
     'editors: typing nothing over a selection in an editor that rewrites itself finishes, not verified, with what it holds',
-    r.json?.verified === false && r.json.value === 'AC!' && (await edText('rewrite')) === 'AC!',
+    r.json?.verified === false &&
+      r.json.value === 'AC!' &&
+      /use real: true/.test(r.json.note) &&
+      (await edText('rewrite')) === 'AC!',
     r.text,
   )
   r = await m.call('list_tabs', {}, { ms: 15_000 })

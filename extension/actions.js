@@ -7,6 +7,7 @@ import {
   sleep,
   switchCount,
   toFront,
+  unanswered,
   unmark,
   unshownNote,
   until,
@@ -232,8 +233,11 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         } catch (e) {
           if (e.gone)
             throw ran.length
-              ? failure(
-                  `the page went away during the ${tool}, ${sofar()} (it navigated, reloaded or closed); the steps that ran may have had their effect. Take a new snapshot.`,
+              ? Object.assign(
+                  failure(
+                    `the page went away during the ${tool}, ${sofar()} (it navigated, reloaded or closed); the steps that ran may have had their effect. Take a new snapshot.`,
+                  ),
+                  { pageGone: true },
                 )
               : stale(ref, 'its page went away')
           if (e.found)
@@ -797,6 +801,14 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     return note ? { note } : {}
   }
 
+  // Whether an editable area reads back exactly what typing a text should have made of it.
+  const readable = (s) => s.editable === true && !s.textCut && typeof s.text === 'string'
+  const editedRight = (prior, before, after, text, clear) =>
+    readable(after) &&
+    (clear !== false || readable(prior)) &&
+    editableMatches(prior.text ?? '', after.text, text, clear) &&
+    replacedExactly(before, after.stored, text)
+
   async function type({ ref, text, clear = true, submit = false }, { going, signal } = {}) {
     text = String(text ?? '')
     const a = await begin('type', ref, 'type', { text, clear }, signal)
@@ -819,20 +831,12 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       const ins = await a.step('insertText', { text })
       if (ins.refused) throw a.turnedDown(ins.refused, 'nothing was typed')
       after = await typed()
-      // Verified only if the command ran and the whole text read back is
-      // exactly what it should be.
-      const readable = (s) => s.editable === true && !s.textCut && typeof s.text === 'string'
-      verified =
-        ins.applied === true &&
-        readable(after) &&
-        (clear !== false || readable(prior)) &&
-        editableMatches(prior?.text ?? '', after.text, text, clear) &&
-        replacedExactly(ins.before, after.stored, text)
+      verified = ins.applied === true && editedRight(prior, ins.before, after, text, clear)
       extra = {
         ...readNote(
           verified,
           after,
-          'The editor changed or turned down the text (its own input handling); take a snapshot to see what it holds.',
+          'The editor changed or turned down the text (its own input handling). Take a snapshot to see what it holds. If that is wrong, use real: true.',
         ),
         ...(!verified && readable(after) ? { value: after.text.slice(0, 200) } : {}),
       }
@@ -867,7 +871,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       extra = readNote(
         verified,
         after,
-        'The page changed the value after it was set (its own input handling).',
+        'The page changed the value after it was set (its own input handling). If that is wrong, use real: true.',
       )
       if (verified && a.pre.normalized && !password)
         extra.note = `the field keeps it in its own form: ${JSON.stringify(after.value)}${extra.note ? `. ${extra.note}` : ''}`
@@ -1132,33 +1136,60 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     return { tabId, done: `ran the code in ${place}`, value: JSON.parse(json), ...tail }
   }
 
+  // ---------- real keys ----------
   const MAX_F6 = 8
-  const pressKey = (params, ctx = {}) =>
-    oneKeyboard((release) => pressKeyNow(params, { ...ctx, release }), ctx.wanted)
-
-  async function pressKeyNow({ tabId, key, activate = true }, { going, wanted, signal, release }) {
-    if (typeof key !== 'string' || !key)
-      throw invalid(
-        'key must be a key name (Enter, Tab, Escape, ArrowDown...), one character, or a combination such as Control+A',
-      )
-    // A menu of the browser's own open in the key's window as the call
+  // Has a tab's page take real keys: brings the tab and its window to the front, and the keyboard
+  // focus into the page. Then use sends them there with send, which does so only while the tab
+  // is its window's selected one and the page has the focus. what: what is to be sent first, as
+  // messages name it.
+  async function atKeyboard(tabId, what, { activate, wanted, signal }, use) {
+    // A menu of the browser's own open in the tab's window as the call
     // begins (bringing the window forward may close it), or shown in it
-    // before the key is sent, may take the key: then the result doesn't say
+    // before a key is sent, may take the key: then the result doesn't say
     // what had the keyboard focus.
     const menuWindow = (await browser.tabs.get(tabId).catch(() => null))?.windowId
     const menuAtStart = menuWindow !== undefined && menuState().menuOpen?.windowId === menuWindow
     const shownBefore = menuState().menusShown
-    let menuSeen
-    const { sym } = await host('keyCheck', { key })
     // An unloaded tab is loaded first, in the background.
     const reloaded = await loadIfUnloaded(tabId, load, signal)
     signal?.throwIfAborted()
-    const front = await toFront(tabId, activate, `${key} wasn't sent`)
+    const front = await toFront(tabId, activate, `${what} wasn't sent`)
     const hasFocus = async () => (await askPage(tabId, 'hasFocus')) === true
     let gave = null
     let f6 = false
-    let after
-    let lost
+    const menuOpen = () => menuState().menuOpen?.windowId === front.windowId
+    const k = { hasFocus, menuOpen, send, menuSeen: false }
+    async function send(op, args, of) {
+      what = of
+      // Right before: still the selected tab, the page still focused.
+      const m = await moved(front)
+      if (m)
+        throw failure(
+          `${m.why} just before ${what} was sent, so it wasn't${f6 ? ' (F6 was)' : ''}.`,
+          ERRORS.TAB_CHANGED,
+        )
+      if (!(await hasFocus()))
+        throw failure(
+          `the page in tab ${tabId} lost the keyboard focus just before ${what} was sent, so it wasn't${f6 ? ' (F6 was)' : ''}.`,
+          ERRORS.FOCUS_ELSEWHERE,
+        )
+      k.menuSeen = menuAtStart || (menuState().shownInWindow.get(front.windowId) ?? 0) > shownBefore
+      wanted?.()
+      const sent = await host(op, { mark: front.mark, ...args }).catch((e) => {
+        if (unanswered(e)) e.message += `: ${what} may have been sent all the same`
+        throw e
+      })
+      const after = await moved(front)
+      // It went to the window, but the tab it shows, or the window that has
+      // the keyboard, changed meanwhile.
+      const strayed = [
+        after &&
+          `${after.why} while it was being sent${after.selected ? `: tab ${after.selected} was selected then, and ${op === 'sendKey' ? 'the key' : 'some of it'} may have reached it instead` : ''}`,
+        sent.focused === false &&
+          `the browser's window lost the desktop's keyboard focus while it was being sent (${op === 'sendKey' ? 'the key' : 'it'} was sent to the browser's window all the same)`,
+      ].filter(Boolean)
+      return { ...sent, strayed: strayed.join('; and '), mayHaveReached: after?.selected }
+    }
     try {
       // The page must have the keyboard focus: a key in the address bar (or
       // another of the browser's controls) would act on the wrong thing. F6
@@ -1174,7 +1205,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
           const m = await moved(front)
           if (m)
             throw failure(
-              `${m.why} while the page was being given the keyboard focus, so ${key} wasn't sent${f6 ? ' (F6 was)' : ''}.`,
+              `${m.why} while the page was being given the keyboard focus, so ${what} wasn't sent${f6 ? ' (F6 was)' : ''}.`,
               ERRORS.TAB_CHANGED,
             )
           signal?.throwIfAborted()
@@ -1182,77 +1213,73 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
           f6 = true
           if (r6.focused === false)
             throw failure(
-              `the browser's window lost the desktop's keyboard focus while F6 was being sent; F6 was sent to the browser's window all the same, and where the focus went in it isn't known. So ${key} wasn't sent.`,
+              `the browser's window lost the desktop's keyboard focus while F6 was being sent; F6 was sent to the browser's window all the same, and where the focus went in it isn't known. So ${what} wasn't sent.`,
               ERRORS.KEYBOARD_ELSEWHERE,
             )
           const m2 = await moved(front)
           if (m2)
             throw failure(
-              `${m2.why} while F6 was being sent${m2.selected ? `: tab ${m2.selected} was selected then, and may have got it` : ''}. So ${key} wasn't sent.`,
+              `${m2.why} while F6 was being sent${m2.selected ? `: tab ${m2.selected} was selected then, and may have got it` : ''}. So ${what} wasn't sent.`,
               ERRORS.TAB_CHANGED,
             )
           focus = await until(hasFocus, 500)
         }
         if (!focus)
           throw failure(
-            `the page in tab ${tabId} doesn't have the keyboard focus (the browser's address bar or another of its controls has it), and F6, pressed ${MAX_F6} times, didn't move it there, so ${key} wasn't sent.`,
+            `the page in tab ${tabId} doesn't have the keyboard focus (the browser's address bar or another of its controls has it), and F6, pressed ${MAX_F6} times, didn't move it there, so ${what} wasn't sent.`,
             ERRORS.FOCUS_ELSEWHERE,
           )
         const back =
           Number.isSafeInteger(had) && (await askPage(tabId, 'refocus', { id: had }, signal)) === true
         gave = `the browser's own controls (such as the address bar) had the keyboard focus, so F6 was pressed first to move it into the page${back ? ', and the element the page had focused was given it back' : ''}`
       }
-      await going.start(await focusedReceivers(tabId))
-      // Right before the key: still the selected tab, the page still focused.
-      const m = await moved(front)
-      if (m)
-        throw failure(
-          `${m.why} just before ${key} was sent, so it wasn't${f6 ? ' (F6 was)' : ''}.`,
-          ERRORS.TAB_CHANGED,
-        )
-      if (!(await hasFocus()))
-        throw failure(
-          `the page in tab ${tabId} lost the keyboard focus just before ${key} was sent, so it wasn't${f6 ? ' (F6 was)' : ''}.`,
-          ERRORS.FOCUS_ELSEWHERE,
-        )
-      menuSeen = menuAtStart || (menuState().shownInWindow.get(front.windowId) ?? 0) > shownBefore
-      wanted?.()
-      const sent = await host('sendKey', { mark: front.mark, key })
-      after = await moved(front)
-      lost = sent.focused === false
+      k.common = {
+        ...(reloaded ? { loaded: reloaded } : {}),
+        ...(front.brought.length ? { broughtForward: front.brought.join('; ') } : {}),
+        ...(gave ? { focus: gave } : {}),
+      }
+      await use(k)
+      return k
     } catch (e) {
       if (e.found)
-        e.done = `nothing: ${key} wasn't sent${f6 ? ' (F6 was, to move the focus into the page)' : ''}`
+        e.done = `nothing: ${what} wasn't sent${f6 ? ' (F6 was, to move the focus into the page)' : ''}`
       if (e.code === ERRORS.NO_ACCESS)
-        e.message += ` So whether the page has the keyboard focus can't be checked, and ${key} wasn't sent.`
+        e.message += ` So whether the page has the keyboard focus can't be checked, and ${what} wasn't sent.`
       if (e.code === ERRORS.KEYBOARD_ELSEWHERE && !/wasn't sent/.test(e.message))
-        e.message = `${e.message.replace(/, so nothing was sent$/, '')}, so ${key} wasn't sent${f6 ? ' (F6 was)' : ''}.`
+        e.message = `${e.message.replace(/, so nothing was sent$/, '')}, so ${what} wasn't sent${f6 ? ' (F6 was)' : ''}.`
       throw e
     } finally {
       await unmark(front)
     }
-    const common = {
-      ...(reloaded ? { loaded: reloaded } : {}),
-      ...(front.brought.length ? { broughtForward: front.brought.join('; ') } : {}),
-      ...(gave ? { focus: gave } : {}),
-    }
-    if (after || lost) {
-      // The key went to the window, but the tab it shows, or the window
-      // that has the keyboard, changed meanwhile.
-      const what = [
-        after &&
-          `${after.why} while it was being sent${after.selected ? `: tab ${after.selected} was selected then, and the key may have reached it instead` : ''}`,
-        lost &&
-          "the browser's window lost the desktop's keyboard focus while it was being sent (the key was sent to the browser's window all the same)",
-      ].filter(Boolean)
+  }
+
+  const pressKey = (params, ctx = {}) =>
+    oneKeyboard((release) => pressKeyNow(params, { ...ctx, release }), ctx.wanted)
+
+  async function pressKeyNow({ tabId, key, activate = true }, { going, wanted, signal, release }) {
+    if (typeof key !== 'string' || !key)
+      throw invalid(
+        'key must be a key name (Enter, Tab, Escape, ArrowDown...), one character, or a combination such as Control+A',
+      )
+    const { sym } = await host('keyCheck', { key })
+    let sent
+    const { hasFocus, menuSeen, common } = await atKeyboard(
+      tabId,
+      key,
+      { activate, wanted, signal },
+      async ({ send }) => {
+        await going.start(await focusedReceivers(tabId))
+        sent = await send('sendKey', { key }, key)
+      },
+    )
+    if (sent.strayed)
       return {
         tabId,
-        done: `${key} (${sym}) was sent to tab ${tabId}'s window, but ${what.join('; and ')}. Whether tab ${tabId} got it isn't known.`,
-        ...(after?.selected ? { mayHaveReached: after.selected } : {}),
+        done: `${key} (${sym}) was sent to tab ${tabId}'s window, but ${sent.strayed}. Whether tab ${tabId} got it isn't known.`,
+        ...(sent.mayHaveReached ? { mayHaveReached: sent.mayHaveReached } : {}),
         ...common,
         ...(await where(tabId)),
       }
-    }
     let stillFocused
     const observed = await observedOf(going, {
       release: async () => ((stillFocused = await hasFocus().catch(() => null)), release()),
@@ -1269,6 +1296,175 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     }
   }
 
+  // ---------- type with real keys ----------
+  // For what takes no synthetic input: an editor that goes by the keys, or a page that draws its
+  // text itself. Without a ref, the text goes to whatever has the keyboard focus in the page.
+  const PART = 500 // how many characters go at once, at most: then the focus is looked at again
+  const SHOWN_MS = 30 // how long the page may take to show them once it has had their keys
+  const STUCK_MS = 2000 // how long it may take over one key
+  const LEFT_MS = 3000 // what is left of a call's time when no more is sent
+  async function typeReal(
+    { tabId, ref, text, clear = true, submit = false, activate = true },
+    { going, wanted, signal, deadline } = {},
+  ) {
+    text = String(text ?? '').replace(/\r\n?/g, '\n')
+    const chars = [...text]
+    if (chars.some((c) => (c < ' ' && c !== '\n') || c === '\x7f'))
+      throw invalid(
+        "text can't hold control characters other than line breaks: press_key sends Tab and the like. Nothing was done.",
+      )
+    const a = ref == null ? null : await begin('type', ref, 'type', { text, clear, real: true }, signal)
+    const field = a !== null && a.pre.kind !== 'unsupported'
+    const over = field && clear !== false
+    if (!text && !over)
+      throw invalid('there is no text to type, and nothing that it would clear. Nothing was done.')
+    await host('keyCheck', { key: 'Enter' })
+    const count = `${chars.length} character${chars.length === 1 ? '' : 's'}`
+    let recs = a?.recs
+    let first // how what takes the keys was before them
+    let last // and how it is now
+    let typed = 0
+    let due // how many keys it has had in all once it has had those sent so far
+    let sent
+    let entered // what became of Enter
+    const look = () =>
+      (a ? a.read('typed', { id: a.b.localId }) : ask(recs.at(-1), 'typed')).catch((e) => {
+        if (e.left) return { why: 'its element left the page', left: true }
+        if (e.pageGone || e.gone) return { why: 'its page went away' }
+        throw e
+      })
+    const astray = () => last.why ?? (last.reached ? null : 'the keyboard focus moved on')
+    const right = (s) =>
+      a?.pre.kind === 'text'
+        ? s.matchesSet === true
+        : field && editedRight(first, first.before, s, text, clear)
+    // Until the page has had the keys sent so far, and shows the whole text if that can be told.
+    // (Those that follow the focus into another frame aren't counted.)
+    const arrived = () =>
+      going.within(async () => {
+        const whole = field && typed === chars.length
+        let progress
+        let since
+        for (;;) {
+          last = await look()
+          const had = last.keys >= due
+          if (last.why || (had && (!whole || !last.reached || right(last)))) return
+          const now = `${last.keys} ${last.valueLength ?? last.stored?.length}`
+          if (now !== progress) ((progress = now), (since = Date.now()))
+          if (Date.now() - since >= (had || !last.reached ? SHOWN_MS : STUCK_MS)) return
+          await sleep(5)
+        }
+      })
+    async function use({ send, menuOpen }) {
+      recs ??= await focusedReceivers(tabId)
+      going.start(recs)
+      last = first = a ? await a.step('focus', { keys: { text, clear } }) : await look()
+      // (A frame may hear only a moment later that it has the keyboard focus.)
+      if (!last.reached) await until(async () => (last = await look()).reached || last.why, 500)
+      if (astray())
+        throw failure(
+          `${ref ?? 'the page'} didn't take the keyboard focus${last.why ? ` (${last.why})` : ''}, so the text wasn't sent.${a ? ' If a click gives it that, click it with real: true, then type with real: true and tabId instead of ref.' : ''}`,
+          ERRORS.FOCUS_ELSEWHERE,
+        )
+      if (menuOpen())
+        throw failure(
+          `a menu of the browser's own is open in tab ${tabId}'s window, and would take the keys: ${closeMenuHint(activate)}. So the text wasn't sent.`,
+          ERRORS.FOCUS_ELSEWHERE,
+        )
+      due = last.keys
+      do {
+        const rest = typed ? 'the rest of the text' : 'the text'
+        if (typed && (astray() || Date.now() > deadline - LEFT_MS))
+          throw failure(
+            `${astray() ?? "the call's time was up"} before ${rest} was sent, so it wasn't.`,
+            astray() ? ERRORS.FOCUS_ELSEWHERE : ERRORS.EXPIRED,
+          )
+        const part = chars.slice(typed, typed + PART).join('')
+        sent = await send('typePart', { text: part, select: over && !typed }, rest)
+        typed += sent.typed
+        due += sent.released
+        if (sent.strayed) return
+        await arrived()
+      } while (typed < chars.length)
+      if (!submit) return
+      if (astray()) return void (entered = `no: ${astray()}, so Enter wasn't sent`)
+      going.start(recs)
+      entered = await send('sendKey', { key: 'Enter' }, 'Enter').then(
+        (r) =>
+          r.strayed
+            ? `not known: Enter was sent, but ${r.strayed}`
+            : 'Enter was sent, as a real key: observed says what was seen of it',
+        (e) => {
+          if (e.found) throw e
+          return `no: ${e.message}`
+        },
+      )
+    }
+    return oneKeyboard(async (release) => {
+      const some = () => (typed === chars.length ? count : `${typed} of ${count}`)
+      const { hasFocus, common } = await atKeyboard(
+        tabId,
+        'the text',
+        { activate, wanted, signal },
+        use,
+      ).catch((e) => {
+        if (sent && e.found)
+          e.done = `sent ${some()} as real keys, and then ${waitingOn(e)}: it may have got some of them`
+        else if (sent)
+          e.message = `${e.message.replace(/\.?$/, '.')} Before that, ${some()} had been sent as real keys.`
+        throw e
+      })
+      if (sent.strayed)
+        return {
+          tabId,
+          done: `${some()} went to tab ${tabId}'s window as real keys, but ${sent.strayed}. Whether tab ${tabId} got them all isn't known.`,
+          ...(sent.mayHaveReached ? { mayHaveReached: sent.mayHaveReached } : {}),
+          ...common,
+          ...(await where(tabId)),
+        }
+      let stillFocused
+      let observed
+      if (submit || going.wantsPage || !right(last)) {
+        observed = await observedOf(going, {
+          release: async () => ((stillFocused = await hasFocus().catch(() => null)), release()),
+        })
+        // Enter may well have the page empty the field: what counts is how it was before that.
+        if (a && !submit) last = (await stateThen(a, going, look)) ?? last
+      }
+      const verified = right(last)
+      const notes = verified
+        ? []
+        : [
+            last.left
+              ? LEFT
+              : last.why
+                ? 'Its page went away as it was typed into.'
+                : astray()
+                  ? 'The keyboard focus has moved on since, so what came later may have gone elsewhere. Check the page.'
+                  : field
+                    ? "It doesn't hold exactly that now: the page may have changed or turned down the text (its own input handling)."
+                    : "What became of the text can't be confirmed from here: check the page before relying on it.",
+            stillFocused === false && 'The page no longer has the keyboard focus.',
+          ].filter(Boolean)
+      const value = verified || !field ? undefined : (last.value ?? last.text)
+      const how = over
+        ? ', replacing what it held'
+        : field
+          ? ', at the caret'
+          : a && clear !== false && '; it is no text field, so nothing was cleared first'
+      return {
+        tabId,
+        done: `typed ${count} with real keys ${a ? `into ${ref}` : 'where the page has the keyboard focus'}${how || ''}`,
+        verified,
+        ...common,
+        ...(notes.length ? { note: notes.join(' ') } : {}),
+        ...(typeof value === 'string' ? { value: value.slice(0, 200) } : {}),
+        ...(submit ? { submitted: entered } : {}),
+        ...(observed ? { observed } : {}),
+        ...(await where(tabId)),
+      }
+    }, wanted)
+  }
   // ---------- a real click ----------
   // X11 pointer events, built by host/desktop/x11.py and sent to the browser's window
   // (the one the mark names) with XSendEvent: the page gets them as from the
@@ -1675,6 +1871,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       click_at: click,
       hover,
       type,
+      type_real: typeReal,
       select_option: selectOption,
       set_checked: setChecked,
       upload_file: uploadFile,

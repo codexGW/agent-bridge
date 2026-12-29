@@ -299,7 +299,7 @@
     let scrolled = null // what the last call scrolled
     // A control's state, without a password's text: { focused, value?,
     // valueLength, selection, checked, ariaChecked, selected, matchesSet }.
-    const lastSet = new WeakMap() // element -> the value the last setValue step put there
+    const lastSet = new WeakMap() // element -> the value that typing into it last was to give it
     const MAX_EDITABLE_TEXT = 20_000
     // Fields seen as passwords at any check or step boundary: once seen, their
     // text is never read out again (a page may switch a field's type back and
@@ -351,6 +351,28 @@
         return out
       })
     }
+    // What typing into an editable area now replaces: its stored text, and the selection's place
+    // in it (where nothing is selected, the caret's). null if that can't be told.
+    function replacing(el) {
+      const doc = el.ownerDocument
+      const sel = doc.getSelection()
+      const stored = String(el.textContent ?? '')
+      if (sel?.rangeCount !== 1 || stored.length > MAX_EDITABLE_TEXT) return null
+      const r = sel.getRangeAt(0)
+      const head = doc.createRange()
+      head.selectNodeContents(el)
+      head.setEnd(r.startContainer, r.startOffset)
+      const start = head.toString().length
+      return { stored, start, end: start + r.toString().length }
+    }
+    // How it is while real keys are sent to an element, or without one, to the page: how many
+    // keys were released there so far, and whether those to come go there.
+    function typed(el) {
+      let at = document.hasFocus() ? deepActive() : null
+      while (el && at && at !== el) at = parentOf(at)
+      const keys = performance.eventCounts?.get('keyup') ?? Infinity // (which waits for none)
+      return { keys, reached: !!at, ...(el && readState(el)) }
+    }
     // The files a file input holds: names and sizes.
     function fileState(el) {
       if (!(el.localName === 'input' && el.type === 'file')) return { file: false }
@@ -376,7 +398,7 @@
     function preflight(
       el,
       action,
-      { text = '', clear = true, values = [], checked, count = 1, force = false, at } = {},
+      { text = '', clear = true, real = false, values = [], checked, count = 1, force = false, at } = {},
     ) {
       return budgeted(() => {
         notePassword(el)
@@ -406,34 +428,37 @@
           const k = typeKind(el)
           info.kind = k.kind
           info.type = k.type
-          if (k.kind === 'editable') {
-            // A content-editable area or a custom editor built on one: typed
-            // into with the browser's own editing command, so the editor gets
-            // the beforeinput/input it expects.
-            if (info.inert) info.refuse = 'the editable area is inert'
-            else if (info.hidden) info.refuse = 'the editable area is hidden'
-          } else if (k.kind === 'unsupported') info.refuse = k.why
-          else if (info.disabled) info.refuse = 'the field is disabled'
-          else if (el.readOnly) info.refuse = 'the field is read-only'
-          else if (info.inert) info.refuse = 'the field is inert'
-          else if (info.hidden) info.refuse = 'the field is hidden'
-          else {
-            let sel = null
-            try {
-              sel = typeof el.selectionStart === 'number' ? [el.selectionStart, el.selectionEnd] : null
-            } catch {
-              /* No caret on this field. */
-            }
-            if (clear === false && !sel)
-              info.refuse =
-                "this field has no caret position, so text can't be inserted into it (use clear: true to replace its value)"
-            else {
-              const next = clear === false ? el.value.slice(0, sel[0]) + text + el.value.slice(sel[1]) : text
-              const v = validateDetached(el, k.kind, next)
-              if (!v.ok) info.refuse = v.why
-              else info.normalized = v.normalized !== next
-              info.selection = sel
-            }
+          // A content-editable area or a custom editor built on one: typed into with the
+          // browser's own editing command, so the editor gets the beforeinput/input it expects.
+          const area = k.kind === 'editable'
+          const it = area ? 'the editable area' : k.kind === 'unsupported' ? 'it' : 'the field'
+          let sel = null
+          try {
+            sel = typeof el.selectionStart === 'number' ? [el.selectionStart, el.selectionEnd] : null
+          } catch {
+            /* No caret on this field. */
+          }
+          // Real keys go to anything that takes the focus.
+          if (k.kind === 'unsupported' && !(real && el.localName !== 'input')) info.refuse = k.why
+          else if (!area && info.disabled) info.refuse = `${it} is disabled`
+          else if (!area && el.readOnly) info.refuse = `${it} is read-only`
+          else if (info.inert) info.refuse = `${it} is inert`
+          else if (info.hidden) info.refuse = `${it} is hidden`
+          else if (k.kind === 'value' && real)
+            info.refuse = `real keys don't give an input of type ${k.type} its value format (leave real out)`
+          else if (area || k.kind === 'unsupported') return info
+          else if (clear === false && !sel)
+            info.refuse =
+              "this field has no caret position, so text can't be inserted into it (use clear: true to replace its value)"
+          else if (real) {
+            if (el.localName === 'input' && text.includes('\n'))
+              info.refuse = 'the text has a line break, and the field takes one line'
+          } else {
+            const next = clear === false ? el.value.slice(0, sel[0]) + text + el.value.slice(sel[1]) : text
+            const v = validateDetached(el, k.kind, next)
+            if (!v.ok) info.refuse = v.why
+            else info.normalized = v.normalized !== next
+            info.selection = sel
           }
         } else if (action === 'select') {
           const sel =
@@ -668,7 +693,20 @@
         scroll()
         return { scrolled: true, why: hitCheck(el, { at }).why }
       },
-      focus: (el) => (el.focus({ preventScroll: true }), { focused: deepActive() === el }),
+      // keys: a text that real keys are to put over what it holds (clear) or at its caret.
+      // Gives how it is before that, and of an editable area, what they replace.
+      focus: (el, { keys }) => {
+        el.focus({ preventScroll: true })
+        if (!keys) return { focused: deepActive() === el }
+        const { text, clear } = keys
+        const { kind } = typeKind(el)
+        if (kind === 'editable') RAW_STEPS.selectContents(el, { clear })
+        else if (kind === 'text') {
+          const [from, to] = clear === false ? [el.selectionStart, el.selectionEnd] : [0, el.value.length]
+          lastSet.set(el, el.value.slice(0, from) + text + el.value.slice(to))
+        }
+        return { ...typed(el), before: kind === 'editable' ? replacing(el) : null }
+      },
       beforeinput: (el, { data }) => ({
         cancelled: !el.dispatchEvent(
           new InputEvent('beforeinput', {
@@ -1094,18 +1132,8 @@
         // (Nothing to type at a caret is nothing to do: "delete" there would
         // remove the character before it.)
         // What the text will replace, recorded first so the result can be
-        // checked against exactly that: the area's stored text and the
-        // selection's place in it (where nothing is selected, the caret's).
-        let before = null
-        const stored = String(el.textContent ?? '')
-        if (sel.rangeCount === 1 && stored.length <= MAX_EDITABLE_TEXT) {
-          const r = sel.getRangeAt(0)
-          const head = doc.createRange()
-          head.selectNodeContents(el)
-          head.setEnd(r.startContainer, r.startOffset)
-          const start = head.toString().length
-          before = { stored, start, end: start + r.toString().length }
-        }
+        // checked against exactly that.
+        const before = replacing(el)
         if (!text && sel.isCollapsed) return { applied: true, before }
         const applied = text ? doc.execCommand('insertText', false, text) : doc.execCommand('delete', false)
         return { applied, before }
@@ -1341,11 +1369,17 @@
     return {
       // For actions: checks, which change nothing.
       readState: ({ id }) => withElement(id, (el) => readState(el)),
-      preflight: ({ id, action, text, clear, values, checked, count, force, at }) =>
+      // Once the page has no dialog to wait on, which holds its timers up.
+      typed: async ({ id }) => {
+        await new Promise((done) => clock.setTimeout(done, 0))
+        return id === undefined ? typed() : withElement(id, typed)
+      },
+      preflight: ({ id, action, text, clear, real, values, checked, count, force, at }) =>
         withElement(id, (el) => {
           const info = preflight(el, action, {
             text: String(text ?? ''),
             clear: clear !== false,
+            real: real === true,
             values: Array.isArray(values) ? values.slice(0, 101) : [],
             checked,
             count: Number.isSafeInteger(count) ? count : 1,

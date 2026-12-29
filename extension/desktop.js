@@ -18,6 +18,8 @@ export async function host(op, args = {}) {
   if (!r?.ok) throw failure(r?.error ?? 'the native host gave no answer', r?.code ?? ERRORS.HOST_ERROR)
   return r
 }
+// Whether that failed without word of what became of it: it may have been done all the same.
+export const unanswered = (e) => [ERRORS.TIMEOUT, 'HELPER_TIMEOUT', 'HELPER_STOPPED'].includes(e.code)
 
 export async function unshownNote(tabId, windowId, isAgentsWindow) {
   const w = await browser.windows.get(windowId).catch(() => null)

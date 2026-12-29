@@ -111,6 +111,8 @@ const page = {
   refocus: true,
   scroll: { which: 'page', by: 540, told: true },
   room: { up: 540, down: 900, left: 0, right: 70 },
+  focus: { keys: 0, reached: true },
+  typed: { keys: 9, reached: true, matchesSet: true },
   // The element gets the pointer once its hover has been sent again, some way (off) from
   // where it was aimed at.
   off: 0,
@@ -127,6 +129,7 @@ const asked = {
     return `key ${key}`
   },
   pointer: ({ action }) => action,
+  typePart: ({ text }) => `keys ${text}`,
   readFile: ({ offset }) => `chunk ${offset}`,
 }
 const replies = new Map()
@@ -139,9 +142,9 @@ const port = api({
     const result =
       msg.op === 'readFile'
         ? { name: 'a.txt', size: 2, mtimeMs: 0, data: 'YQ==', eof: msg.offset === 1 }
-        : { ok: true, focused: true, closed: true, button: 'OK', dialogs: open }
-    await answer(asked[msg.op]?.(msg) ?? msg.op, result, msg)
-    port.onMessage.fire({ type: 'answer', id: msg.id, result })
+        : { ok: true, focused: true, closed: true, button: 'OK', dialogs: open, typed: 1, released: 1 }
+    const given = await answer(asked[msg.op]?.(msg) ?? msg.op, result, msg)
+    port.onMessage.fire({ type: 'answer', id: msg.id, result: given })
   },
 })
 let calls = 0
@@ -257,7 +260,7 @@ await look()
 const harmless = new Set([
   ...['unloaded tab', 'windows', 'dialogs', 'frames', 'capture', 'warmup', 'viewport', 'preflight'],
   ...['hitCheck', 'frameAt', 'screen', 'readState', 'selectedAre', 'fileState', 'pulse', 'room'],
-  ...['keyCheck', 'hasFocus', 'focusedId', 'focusedFrame', 'fieldFocused'],
+  ...['keyCheck', 'hasFocus', 'focusedId', 'focusedFrame', 'fieldFocused', 'typed'],
   ...['realArm', 'realSeen', 'realDisarm', 'unhover'],
 ])
 const isStep = (name) => !harmless.has(name)
@@ -284,6 +287,24 @@ const steps = {
     'pressEnter',
   ],
   'type, in an editor': [{ ref, text: 'a' }, 'focus', 'selectContents', 'insertText'],
+  type_real: [
+    { ref, text: 'a', submit: true },
+    'keyWindow',
+    'key F6',
+    'refocus',
+    'focus',
+    'keys a',
+    'key Enter',
+  ],
+  'type_real, where the focus is': [
+    { tabId: 20, text: 'ab' },
+    'reload',
+    'keyWindow',
+    'key F6',
+    'refocus',
+    'keys ab',
+    'keys b',
+  ],
   select_option: [{ ref, option: 'one' }, 'focus', 'setSelected', 'input', 'change'],
   set_checked: [{ ref, checked: true }, 'scroll', 'pointerClick'],
   upload_file: [{ ref, paths: ['/a.txt'] }, 'chunk 0', 'chunk 1', 'setFiles', 'input', 'change'],
@@ -339,6 +360,7 @@ test('a call cancelled behind another in its tab or at the keyboard never starts
     [['snapshot', { tabId: 10 }], 'snapshot', 'close_tab', { tabId: 10 }, 'close'],
     [['click', { ref, real: true }], 'press', 'press_key', { tabId: 20, key: 'a' }, 'keyCheck'],
     [['press_key', { tabId: 20, key: 'a' }], 'key a', 'hover', { ref, real: true }, 'hover'],
+    [['type_real', { ref, text: 'a' }], 'keys a', 'press_key', { tabId: 20, key: 'b' }, 'key b'],
   ])
     for (const cancelled of [false, true]) {
       did = []
@@ -384,6 +406,7 @@ test('a call whose turn at the keyboard comes after its deadline sends nothing',
     ['press_key', { tabId: 20, key: 'b' }, 'key b'],
     ['click', { ref, real: true }, 'press'],
     ['hover', { ref, real: true }, 'hover'],
+    ['type_real', { ref, text: 'b' }, 'keys b'],
   ]) {
     let behind
     did = []
@@ -396,6 +419,7 @@ test('a call whose turn at the keyboard comes after its deadline sends nothing',
     during = null
     assert.equal((await settled(behind)).error?.code, 'EXPIRED', method)
     assert.ok(!did.includes(step), method)
+    assert.equal(did.filter((name) => name === 'keyWindow').length, 1, method) // for the first
   }
 })
 
@@ -2002,6 +2026,7 @@ test('the keyboard is free for the next call once a key, real click or hover has
     ['press_key', { tabId: 10, key: 'a' }, 'key a'],
     ['click', { ref, real: true }, 'press'],
     ['hover', { ref, real: true }, 'hover'],
+    ['type_real', { ref, text: 'a' }, 'keys a'],
   ]) {
     const at = {}
     let second
@@ -3286,6 +3311,528 @@ test('a page read for a cancelled call, or too late for its call, does not count
       if (cancelled) await listed(what)
       else assert.equal(at, most, what)
     }
+})
+
+// ---------- typing with real keys ----------
+// A field that gets the keys as the host sends them, takes characters at a time: one every
+// `each` ms. becomes: what the page makes of its text. more: what else is seen of it.
+function keyedField({ kind = 'text', held = 'old', takes = 1000, each = 0, becomes = (s) => s, more } = {}) {
+  const it = { sent: [], keys: 7, held, waiting: 0, more: { reached: true, ...more } }
+  let wanted
+  const typed = () => ({
+    ...{ keys: it.keys, value: it.held, valueLength: it.held.length, matchesSet: it.held === wanted },
+    ...it.more,
+  })
+  page.preflight = { kind }
+  page.hasFocus = true
+  during = async (name, args) => {
+    if (name === 'focus') wanted = args.keys.clear === false ? it.held + args.keys.text : args.keys.text
+    if (name === 'typed') it.of = args.documentId
+    if (name === 'focus' || name === 'typed') return typed()
+    if (name === 'preflight') it.asked = args
+    if (!name.startsWith('keys ')) return it.also?.(name, args)
+    const { text, select } = args
+    const part = [...text].slice(0, takes)
+    it.sent.push([text.length, select, it.waiting])
+    it.waiting += part.length
+    if (select) it.held = ''
+    const comes = async () => {
+      for (const c of part) {
+        if (each) await new Promise((done) => setTimeout(done, each))
+        it.waiting--
+        it.keys++
+        it.held = becomes(it.held + c)
+        it.got?.(it.held)
+      }
+    }
+    each ? void comes() : await comes()
+    return (
+      it.reply?.(it.sent.length) || { ok: true, focused: true, typed: part.length, released: part.length }
+    )
+  }
+  return it
+}
+const typeKeys = async (params, ms) => {
+  did = []
+  const start = Date.now()
+  const { result, error } = await settled(send('type_real', params, ms))
+  during = null
+  return { result, error, took: Date.now() - start }
+}
+
+test('a text goes as real keys part by part, each once the page has had the last', async () => {
+  web = newPage()
+  await look()
+  const it = keyedField({ each: 2 })
+  const { result, took } = await typeKeys({ ref, text: 'abcdé'.repeat(220) })
+  // (How long each part was, whether over all there is, and how many keys were still to come.)
+  assert.deepEqual(it.sent, [
+    [500, true, 0],
+    [500, false, 0],
+    [100, false, 0],
+  ])
+  assert.deepEqual(result, {
+    tabId: 10,
+    done: `typed 1100 characters with real keys into ${ref}, replacing what it held`,
+    verified: true,
+    url: tabs[0].url,
+    title: 'Tab 10',
+    user: result.user,
+  })
+  assert.ok(took >= 2200 && took <= 12_000, `${took} ms`)
+})
+
+test('of a text, what the host had no keys for goes next', async () => {
+  const it = keyedField({ takes: 3 })
+  const { result, took } = await typeKeys({ ref, text: 'abc\r\nef🦄', clear: false })
+  assert.deepEqual(it.sent, [
+    [8, false, 0],
+    [5, false, 0],
+    [2, false, 0],
+  ])
+  assert.equal(it.held, 'oldabc\nef🦄')
+  assert.equal(took, 10) // and none for a look at each part
+  assert.equal(result.done, `typed 7 characters with real keys into ${ref}, at the caret`)
+  assert.equal(result.verified, true)
+})
+
+test('what became of a text typed with real keys is told as it was seen', async () => {
+  const into = `typed 3 characters with real keys into ${ref}`
+  const over = `${into}, replacing what it held`
+  const changed = /^It doesn't hold exactly that now: the page may have changed or turned down the text/
+  const moved = /^The keyboard focus has moved on since/
+  const unknown = /^What became of the text can't be confirmed from here/
+  const area = (text) => ({ editable: true, text, stored: text, value: undefined })
+  // Once it has got that much, more is seen of it.
+  const at = (got, more) => (it) =>
+    (it.got = (held) => held.endsWith(got) && Object.assign(it.more, more(it)))
+  for (const [what, ms, how, seen, says, params] of [
+    ['as it was sent', 10, {}, null, { done: over, verified: true }],
+    [
+      'one character',
+      10,
+      {},
+      null,
+      { done: `typed 1 character with real keys into ${ref}, replacing what it held`, verified: true },
+      { text: 'a' },
+    ],
+    [
+      'none, which empties it',
+      10,
+      {},
+      null,
+      { done: `typed 0 characters with real keys into ${ref}, replacing what it held`, verified: true },
+      { text: '' },
+    ],
+    [
+      'a moment after its keys',
+      30,
+      {},
+      (it) => {
+        it.more.matchesSet = false
+        it.got = (now) => now === 'abc' && later(20, () => delete it.more.matchesSet)
+      },
+      { done: over, verified: true },
+    ],
+    // Until then a script may still be at work on it.
+    [
+      'before all of its keys are over',
+      50,
+      {},
+      (it) => {
+        it.more.keys = 0
+        later(40, () => delete it.more.keys)
+      },
+      { done: over, verified: true },
+    ],
+    ['changed', 190, { becomes: (s) => s.toUpperCase() }, null, { done: over, value: 'ABC', note: changed }],
+    [
+      'changed, a password',
+      190,
+      { becomes: () => 'x', more: { value: undefined } },
+      null,
+      { done: over, note: changed },
+    ],
+    [
+      'the focus hands on, in the page',
+      160,
+      { becomes: (s) => s.slice(0, 1) },
+      at('a', () => ({ reached: false })),
+      { done: over, value: 'a', note: moved },
+    ],
+    [
+      'the focus goes to another frame, where the last key is released',
+      40,
+      {},
+      at('abc', (it) => ({ reached: false, keys: it.keys - 1 })),
+      { done: over, verified: true },
+    ],
+    [
+      'the focus goes to another frame, and the text with it',
+      190,
+      { becomes: (s) => s.slice(0, 1) },
+      at('a', () => ({ reached: false, keys: 7 })),
+      { done: over, value: 'a', note: moved },
+    ],
+    [
+      'the focus leaves the page',
+      160,
+      { becomes: (s) => s.slice(0, 1) },
+      (it) => (it.got = () => ((it.more.reached = false), (page.hasFocus = false))),
+      {
+        done: over,
+        value: 'a',
+        note: /gone elsewhere\. Check the page\. The page no longer has the keyboard focus\.$/,
+      },
+    ],
+    [
+      'an editable area',
+      10,
+      { kind: 'editable', more: { before: { stored: 'old', start: 0, end: 3 } } },
+      (it) => ((it.got = (now) => Object.assign(it.more, area(now))), Object.assign(it.more, area('old'))),
+      { done: over, verified: true },
+    ],
+    [
+      'an editable area, at the caret',
+      10,
+      { kind: 'editable', more: { before: { stored: 'old', start: 3, end: 3 } } },
+      (it) => ((it.got = (now) => Object.assign(it.more, area(now))), Object.assign(it.more, area('old'))),
+      { done: `${into}, at the caret`, verified: true },
+      { clear: false },
+    ],
+    [
+      'an editable area, changed',
+      190,
+      { kind: 'editable', more: { ...area('ABC'), before: { stored: 'old', start: 0, end: 3 } } },
+      null,
+      { done: over, value: 'ABC', note: changed },
+    ],
+    [
+      'no text field',
+      160,
+      { kind: 'unsupported' },
+      null,
+      { done: `${into}; it is no text field, so nothing was cleared first`, note: unknown },
+    ],
+    [
+      'no text field, nothing to be cleared',
+      160,
+      { kind: 'unsupported' },
+      null,
+      { done: into, note: unknown },
+      { clear: false },
+    ],
+    [
+      'no element',
+      160,
+      {},
+      null,
+      { done: 'typed 3 characters with real keys where the page has the keyboard focus', note: unknown },
+      { ref: undefined, tabId: 10 },
+    ],
+    [
+      'gone',
+      160,
+      {},
+      at('ab', () => ({ stale: true })),
+      { done: over, note: /^Its element has left the page since/ },
+    ],
+    ...[{}, { ref: undefined, tabId: 10 }].map((params) => [
+      'gone with its page',
+      10,
+      {},
+      at('ab', () => void ((documents[10] = 'doc11'), arrive('doc11'), parse())),
+      {
+        done: params.tabId ? 'typed 3 characters with real keys where the page has the keyboard focus' : over,
+        note: /^Its page went away as it was typed into\.$/,
+        navigated: true,
+      },
+      params,
+    ]),
+  ]) {
+    web = newPage()
+    const it = keyedField(how)
+    seen?.(it)
+    const { result, took } = await typeKeys({ ref, text: 'abc', ...params })
+    const { verified = false, navigated = false, note = /^$/, ...more } = says
+    assert.equal(result.verified, verified, what)
+    assert.match(result.note ?? '', note, what)
+    assert.deepEqual([result.done, result.value], [more.done, more.value], what)
+    assert.equal(it.asked?.real, params?.tabId ? undefined : true, what)
+    // Only what needs a look at the page takes the time for one.
+    assert.equal(result.observed?.navigated, verified ? undefined : navigated, what)
+    assert.equal(took, ms, what)
+    if (navigated) await anew()
+  }
+})
+
+test('a page is waited for as long as it goes on taking keys', async () => {
+  const waited = async (...how) => {
+    web = newPage()
+    keyedField(...how)
+    const { result, took } = await typeKeys({ ref, text: 'abcde' })
+    assert.equal(result.verified, false)
+    return took
+  }
+  // With 2 seconds for each. What a page draws itself shows only by its keys that it goes on.
+  const drawn = { value: undefined, valueLength: undefined }
+  const steady = await waited({ kind: 'unsupported', each: 1500, more: drawn })
+  assert.ok(steady >= 7500 && steady <= 7900, `${steady} ms`)
+  const stuck = await waited({ each: 2500 })
+  assert.ok(stuck >= 2000 && stuck <= 2400, `${stuck} ms`)
+})
+
+test('a text goes by the frame that has the focus, and what the page makes of it by the end', async () => {
+  web = newPage()
+  const it = keyedField()
+  it.also = (name, { documentId } = {}) => (name === 'focusedFrame' && documentId === 'doc10' ? 1 : undefined)
+  await typeKeys({ tabId: 10, text: 'abc' })
+  assert.equal(it.of, 'frame10')
+  // With its page asked for, it is read back once that is done.
+  web = newPage()
+  const field = keyedField()
+  field.got = (held) => held === 'abc' && web.timer(() => (show('After'), (field.held = 'ABC')), 200)
+  const { result } = await typeKeys({ ref, text: 'abc', snapshot: 'full' })
+  assert.deepEqual([shows(result), result.verified, result.value], ['After', false, 'ABC'])
+})
+
+test('the rest of a text is not sent once that is no use, and the error says what was', async () => {
+  const before = ' Before that, 500 of 1200 characters had been sent as real keys.'
+  for (const [what, how, seen, code, message, ms] of [
+    [
+      'the focus moves on',
+      {},
+      () => ({ reached: false }),
+      'FOCUS_ELSEWHERE',
+      `the keyboard focus moved on before the rest of the text was sent, so it wasn't.${before}`,
+    ],
+    [
+      'the element goes',
+      {},
+      () => ({ stale: true }),
+      'FOCUS_ELSEWHERE',
+      `its element left the page before the rest of the text was sent, so it wasn't.${before}`,
+    ],
+    [
+      'the time is up',
+      {},
+      (it) => (later(1100, () => delete it.more.keys), { keys: 0 }),
+      'EXPIRED',
+      `the call's time was up before the rest of the text was sent, so it wasn't.${before}`,
+      4000,
+    ],
+    [
+      'the host fails',
+      {},
+      (it) =>
+        void (it.reply = (n) => n > 1 && { ok: false, code: 'NOT_SENT', error: 'the X server refused it' }),
+      'NOT_SENT',
+      `the X server refused it.${before}`,
+    ],
+  ]) {
+    web = newPage()
+    const it = keyedField(how)
+    it.got = (held) => held.length === 500 && Object.assign(it.more, seen(it))
+    const { error } = await typeKeys({ ref, text: 'a'.repeat(1200) }, ms)
+    assert.deepEqual([error?.code, error?.message], [code, message], what)
+    assert.equal(it.sent.length, what === 'the host fails' ? 2 : 1, what)
+  }
+  // Nor is any of it if its tab gives way to another meanwhile, or its window loses the keyboard.
+  const { query } = browser.tabs
+  for (const [what, reply, says, reached] of [
+    [
+      'another tab',
+      () => {
+        browser.tabs.onActivated.fire({ tabId: 11, windowId: 1 })
+        browser.tabs.query = async () => [{ ...tabs[0], id: 11 }]
+      },
+      "another tab of tab 10's window was selected while it was being sent: tab 11 was selected then, and some of it may have reached it instead",
+      11,
+    ],
+    [
+      'another window',
+      () => ({ ok: true, focused: false, typed: 500, released: 500 }),
+      "the browser's window lost the desktop's keyboard focus while it was being sent (it was sent to the browser's window all the same)",
+    ],
+  ]) {
+    const it = keyedField()
+    it.reply = reply
+    const { result } = await typeKeys({ ref, text: 'a'.repeat(1200), submit: true })
+    browser.tabs.query = query
+    assert.equal(
+      result.done,
+      `500 of 1200 characters went to tab 10's window as real keys, but ${says}. Whether tab 10 got them all isn't known.`,
+      what,
+    )
+    assert.deepEqual([result.mayHaveReached, 'verified' in result, it.sent.length], [reached, false, 1], what)
+  }
+})
+
+test('no key of a text is sent where it has no place to go', async () => {
+  const none = async (says, params, how, change) => {
+    const it = keyedField(how)
+    change?.(it)
+    const { error } = await typeKeys({ ref, text: 'abc', ...params })
+    assert.match(error?.message ?? '', says)
+    assert.deepEqual(it.sent, [])
+  }
+  // Neither the tab nor the host is touched for these.
+  for (const [says, params, how] of [
+    [/^text can't hold control characters .* Nothing was done\.$/, { text: 'a\tb' }],
+    [/^text can't hold control characters .* Nothing was done\.$/, { text: 'a\x7f' }],
+    [
+      /^there is no text to type, and nothing that it would clear\. Nothing was done\.$/,
+      { text: '', clear: false },
+    ],
+    [/^there is no text to type, /, { text: '' }, { kind: 'unsupported' }],
+    [/^there is no text to type, /, { text: '', ref: undefined, tabId: 10 }],
+  ]) {
+    await none(says, params, how)
+    assert.ok(!did.includes('keyWindow') && !did.includes('keyCheck'), `${did}`)
+  }
+  await none(
+    RegExp(
+      `^${ref} didn't take the keyboard focus, so the text wasn't sent\\. If a click gives it that, click it`,
+    ),
+    {},
+    { more: { reached: false } },
+  )
+  await none(
+    /^the page didn't take the keyboard focus, so the text wasn't sent\.$/,
+    { ref: undefined, tabId: 10 },
+    { more: { reached: false } },
+  )
+  // The host is asked whether it can send keys at all, before a tab is brought forward for them,
+  // which with --no-activate none is.
+  const none10 = (name) => name === 'keyCheck' && { ok: false, code: 'NO_KEYS', error: 'no display' }
+  await none(/^no display$/, {}, {}, (it) => (it.also = none10))
+  assert.ok(!did.includes('keyWindow'), `${did}`)
+  tabs[0].active = false
+  await none(/--no-activate, so it doesn't bring tabs or windows forward.* So the text wasn't sent\.$/, {
+    activate: false,
+  })
+  tabs[0].active = true
+  // A frame hears of the focus a moment later.
+  const it = keyedField({ more: { reached: false } })
+  later(200, () => (it.more.reached = true))
+  assert.equal((await typeKeys({ ref, text: 'abc' })).result.verified, true)
+  const menu = { id: 10, windowId: 1 }
+  await none(
+    /^a menu of the browser's own is open in tab 10's window, and would take the keys: .*Escape closes it.* So the text wasn't sent\.$/,
+    {},
+    {},
+    () => browser.menus.onShown.fire({}, menu),
+  )
+  browser.menus.onHidden.fire()
+})
+
+test('Enter follows a text only where that went, and what became of it is told', async () => {
+  for (const [what, seen, says, params] of [
+    ['as it should', () => {}, /^Enter was sent, as a real key: observed says what was seen of it$/],
+    [
+      'the page empties the field for it',
+      (it) => (it.also = (name) => void (name === 'key Enter' && (it.held = ''))),
+      /^Enter was sent, as a real key/,
+    ],
+    [
+      'the focus has moved on',
+      (it) => (it.got = (held) => held === 'abc' && (it.more.reached = false)),
+      /^no: the keyboard focus moved on, so Enter wasn't sent$/,
+    ],
+    [
+      'another window has the keyboard',
+      (it) =>
+        (it.also = (name) =>
+          name === 'key Enter' && { ok: false, code: 'KEYBOARD_ELSEWHERE', error: 'another window has it' }),
+      /^no: another window has it$/,
+    ],
+    [
+      'another window takes the keyboard',
+      (it) => (it.also = (name) => name === 'key Enter' && { ok: true, focused: false }),
+      /^not known: Enter was sent, but the browser's window lost the desktop's keyboard focus/,
+    ],
+  ]) {
+    web = newPage()
+    const it = keyedField()
+    seen(it)
+    const { result } = await typeKeys({ ref, text: 'abc', submit: true, ...params })
+    assert.match(result.submitted, says, what)
+    assert.deepEqual([result.verified, result.note], [true, undefined], what)
+    assert.ok(result.observed, what)
+    assert.equal(did.includes('key Enter'), !/^no: the keyboard/.test(result.submitted), what)
+  }
+})
+
+test('what a text typed with real keys sets off is not told as what Enter did', async () => {
+  for (const what of ['text', 'key Enter']) {
+    web = newPage()
+    const it = keyedField()
+    const sets = () => (show(what), navigation('onHistoryStateUpdated'))
+    it.got = (held) => what === 'text' && held === 'abc' && sets()
+    it.also = (name) => void (name === what && sets())
+    const { result } = await typeKeys({ ref, text: 'abc', submit: true, snapshot: 'full' })
+    const { domChanged, addressChanged = false } = result.observed
+    assert.deepEqual([domChanged, addressChanged], Array(2).fill(what === 'key Enter'), what)
+    assert.equal(shows(result), what)
+  }
+})
+
+test('a dialog that a text opens is told, with how much of the text was sent', async () => {
+  web = newPage()
+  const it = keyedField()
+  it.got = (held) => {
+    if (held !== 'abc') return
+    open = [dialog('confirm')]
+    // The page answers no more: it waits for the dialog.
+    during = (name) => name === 'typed' && new Promise(() => {})
+  }
+  const { result, took } = await typeKeys({ ref, text: 'abc' })
+  open = []
+  assert.equal(result.dialog.kind, 'confirm')
+  assert.equal(
+    result.done,
+    'sent 3 characters as real keys, and then the page opened a dialog, which it is waiting on: it may have got some of them',
+  )
+  assert.ok(took <= 200, `${took} ms`)
+})
+
+test('keys that nobody says were sent may have been', async () => {
+  const lost = { ok: false, code: 'HELPER_STOPPED', error: 'the x11 helper stopped' }
+  page.preflight = field
+  page.hasFocus = true
+  for (const [method, params, step, says] of [
+    [
+      'press_key',
+      { tabId: 10, key: 'a' },
+      'key a',
+      'the x11 helper stopped: a may have been sent all the same',
+    ],
+    [
+      'type_real',
+      { ref, text: 'ab' },
+      'keys ab',
+      'the x11 helper stopped: the text may have been sent all the same',
+    ],
+    [
+      'type_real',
+      { ref, text: 'ab' },
+      'keys b',
+      'the x11 helper stopped: the rest of the text may have been sent all the same. Before that, 1 of 2 characters had been sent as real keys.',
+    ],
+    [
+      'handle_dialog',
+      { tabId: 10, accept: true, promptText: 'a' },
+      'typeText',
+      "Control+A was already sent to select the field's text; the x11 helper stopped: it may have been typed all the same. Nothing more was typed, and nothing was pressed.",
+    ],
+  ]) {
+    open = method === 'handle_dialog' ? [dialog('prompt')] : []
+    during = (name) => name === step && lost
+    const { error } = await settled(send(method, params))
+    assert.deepEqual([error?.code, error?.message], ['HELPER_STOPPED', says])
+  }
+  during = null
+  open = []
 })
 
 test('turning the bridge off stops a running call too', async () => {

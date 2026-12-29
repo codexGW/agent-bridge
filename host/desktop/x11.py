@@ -1,11 +1,11 @@
 """X11 operations for one desktop helper. No accessibility dependencies."""
 from contextlib import contextmanager
+from functools import cache
 import json
 import os
 from pathlib import Path
 import re
 import sys
-import time
 
 
 class Failure(Exception):
@@ -95,40 +95,40 @@ def find_in_levels(mapping, ks):
     return None
 
 
-def bind_keys(x, dpy, names):
-    """Keep keysyms absent from levels 0-1 on spare keycodes until the browser reads them."""
+def bind(x, dpy, names, part=False):
+    """Keep keysyms absent from levels 0-1 on spare keycodes until the browser reads them:
+    two on each, as every key that changes has it read the whole map again (some 20 ms).
+    part: if there are too few spare keycodes, the last ones make way, as the browser has read
+    them, and if that isn't enough, those that come first get them. Returns the keycodes used
+    and the names left out."""
     import ctypes as c
 
-    mapping = keyboard_map(x, dpy)
-    free = [kc for kc, row in mapping.items() if not any(row)]
-    missing = []
-    seen = set()
-    for name in names:
-        key_name = str(name)
-        ks = x.XStringToKeysym(key_name.encode())
-        if not ks or ks in seen or find_in_levels(mapping, ks):
-            continue
-        seen.add(ks)
-        missing.append((key_name, ks))
-    if len(missing) > len(free):
+    keysyms = {str(name): x.XStringToKeysym(str(name).encode()) for name in names}
+
+    def absent():
+        mapping = keyboard_map(x, dpy)
+        missing = [ks for ks in dict.fromkeys(keysyms.values()) if ks and not find_in_levels(mapping, ks)]
+        return missing, [kc for kc, row in mapping.items() if not any(row)]
+
+    missing, free = absent()
+    if part and BOUND and len(missing) > 2 * len(free):
+        unbind(x, dpy, list(BOUND))
+        missing, free = absent()
+    room = 2 * len(free)
+    if len(missing) > room and not (part and room):
         raise Failure("NOT_SENT", "not enough spare keycodes on the X11 keyboard map")
     used = []
-    bound_names = []
-    for key_name, ks in missing:
+    for i in range(0, min(len(missing), room), 2):
+        pair = missing[i:i + 2]
         kc = free.pop()
         # Record intent before X can see it, even if killed during XSync.
-        BOUND[kc] = ks
+        BOUND[kc] = pair[0]
         save_bindings()
-        x.XChangeKeyboardMapping(dpy, kc, 1, (c.c_ulong * 1)(ks), 1)
+        x.XChangeKeyboardMapping(dpy, kc, len(pair), (c.c_ulong * len(pair))(*pair), 1)
         used.append(kc)
-        bound_names.append(key_name)
     if used:
         x.XSync(dpy, 0)
-    return used, bound_names
-
-
-def bind(x, dpy, names):
-    return bind_keys(x, dpy, names)[0]
+    return used, [name for name, ks in keysyms.items() if ks in missing[room:]]
 
 
 def unbind(x, dpy, codes):
@@ -154,7 +154,7 @@ def unbind(x, dpy, codes):
     save_bindings()
 
 
-BOUND = {}  # keycode -> keysym
+BOUND = {}  # keycode -> the first keysym put on it
 journal = None
 
 
@@ -286,24 +286,28 @@ MODIFIERS = {"shift": ("Shift_L", 1), "ctrl": ("Control_L", 4), "alt": ("Alt_L",
 
 
 def check_keys(req):
-    """Validate the whole request before opening the display."""
+    """Validate the whole request before opening the display.
+    Returns the strokes it asks for, each its modifiers and a keysym name."""
     wid = req.get("wid")
-    field = "sym" if req["op"] == "key" else "text"
-    value = req.get(field)
-    if type(wid) is not int or wid <= 0 or req.keys() - {"op", "id", "wid", field}:
+    field, more = ("sym", set()) if req["op"] == "key" else ("text", {"select"})
+    value, select = req.get(field), req.get("select", False)
+    if type(wid) is not int or wid <= 0 or type(select) is not bool or req.keys() - {"op", "id", "wid", field} - more:
         raise Failure("BAD_REQUEST", "bad keyboard request")
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or not (value or select):
         raise Failure("BAD_REQUEST", f"expected a non-empty {field} string")
     if field == "text":
-        if len(value) > 500 or any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in value):
+        if len(value) > 500 or any(ord(ch) < 0x20 and ch != "\n" or ord(ch) == 0x7f for ch in value):
             raise Failure("BAD_REQUEST", "expected at most 500 characters without control characters")
-        return [], [f"U{ord(ch):04X}" for ch in value]
+        # select: over all that is there, or with no text, instead of it. A line
+        # break goes as Shift+Enter: Enter alone sends what is typed in a chat.
+        strokes = [([], f"U{ord(ch):04X}") if ch != "\n" else (["shift"], "Return") for ch in value]
+        return [(["ctrl"], "a"), *(strokes or [([], "BackSpace")])] if select else strokes
     *mods, name = value.split("+")
     if not re.fullmatch(r"[A-Za-z0-9_]+", name):
         raise Failure("BAD_REQUEST", "bad keysym name")
     if len(set(mods)) != len(mods) or any(mod not in MODIFIERS for mod in mods):
         raise Failure("BAD_REQUEST", "unknown or repeated key modifier")
-    return mods, [name]
+    return [(mods, name)]
 
 
 def resolve_key(x, dpy, mapping, name):
@@ -344,27 +348,28 @@ def tap(x, dpy, wid, kc, held):
         key.state &= ~bit
 
 
-def send_keys(x, dpy, wid, mods, names):
+def send_keys(x, dpy, wid, strokes):
+    """Returns how many keys were released, modifiers included."""
     with input_errors(x, dpy):
         mapping = keyboard_map(x, dpy)
+
+        @cache
+        def key(name):
+            return resolve_key(x, dpy, mapping, name)
+
         # Resolve the entire sequence first so an unmapped character can't
-        # leave a partially typed prompt or a modifier held down.
-        keys = {name: resolve_key(x, dpy, mapping, name) for name in dict.fromkeys(names)}
-
-        def modifier(mod):
-            sym, bit = MODIFIERS[mod]
-            return resolve_key(x, dpy, mapping, sym)[0], bit
-
-        held = [modifier(mod) for mod in mods]
-        shifted = held
-        if "shift" not in mods and any(shift for _, shift in keys.values()):
-            shifted = held + [modifier("shift")]
-
-        for i, name in enumerate(names):
-            if i:
-                time.sleep(0.002)
-            kc, shift = keys[name]
-            tap(x, dpy, wid, kc, shifted if shift else held)
+        # leave a partially typed text or a modifier held down.
+        taps = []
+        for mods, name in strokes:
+            kc, shift = key(name)
+            held = [MODIFIERS[mod] for mod in (mods if "shift" in mods or not shift else [*mods, "shift"])]
+            taps.append((kc, [(key(sym)[0], bit) for sym, bit in held]))
+        for i, (kc, held) in enumerate(taps):
+            try:
+                tap(x, dpy, wid, kc, held)
+            except Failure as e:
+                raise Failure(e.code, f"{e}, after {i} of {len(taps)} keys") if i else e
+    return sum(1 + len(held) for _, held in taps)
 
 
 def pointer_over(x, dpy, wid):
@@ -493,14 +498,14 @@ def handle(req):
         if op == "resync":
             return {"ok": True, "grab": on_display(grab_probe)}
         if op == "bind":
-            codes, bound_names = on_display(lambda x, d: bind_keys(x, d, req.get("keysyms") or []))
-            return {"ok": True, "codes": codes, "bound": bound_names}
+            part = req.get("part") is True
+            codes, left = on_display(lambda x, d: bind(x, d, req.get("keysyms") or [], part))
+            return {"ok": True, "codes": codes, "left": left}
         if op == "unbind":
             return {"ok": True, "codes": on_display(lambda x, d: unbind(x, d, req.get("codes") or []))}
         if op in ("key", "type"):
-            mods, names = check_keys(req)
-            on_display(lambda x, d: send_keys(x, d, req["wid"], mods, names))
-            return {"ok": True}
+            strokes = check_keys(req)
+            return {"ok": True, "released": on_display(lambda x, d: send_keys(x, d, req["wid"], strokes))}
         if op == "pointer":
             check_pointer(req)
             return {"ok": True, **on_display(lambda x, d: pointer(x, d, req))}

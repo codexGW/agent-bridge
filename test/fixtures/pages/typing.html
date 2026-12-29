@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Typing</title>
+<style>
+  body { font: 16px/24px sans-serif; margin: 20px; width: 700px }
+  [contenteditable], #paper { border: 1px solid #888; min-height: 24px; white-space: pre-wrap }
+  #hidden { position: absolute; width: 1px; height: 1em; opacity: 0 }
+  iframe { width: 340px; height: 60px }
+</style></head>
+<body>
+<form action="/receipt"><label>Name <input id="name" name="name" value="old name"></label> <button>Go</button></form>
+<label>Notes <textarea id="notes" rows="4">old notes</textarea></label>
+<label>Secret <input id="secret" type="password"></label>
+<label>Amount <input id="amount" type="number"></label>
+<label>Day <input id="day" type="date"></label>
+<label>Capitals <input id="capitals"></label>
+<label>Slow <input id="slow"></label>
+<label>Locked <input id="locked" readonly value="locked"></label> <input type="button" value="Press">
+<label>Reacts <input id="reacts"></label>
+<div id="rich" contenteditable role="textbox" aria-label="Rich"><b>old</b> text</div>
+<!-- Enter sends what it holds. -->
+<div id="chat" contenteditable role="textbox" aria-label="Chat"></div>
+<!-- It hands the focus to the field in its shadow root. -->
+<div id="boxed" role="group" aria-label="Boxed"></div>
+<!-- Each box takes a digit and hands the focus on to the next one. -->
+<div id="code" role="group" aria-label="Code"></div>
+<!-- It goes by the keys, and draws its text itself. -->
+<div id="paper" tabindex="0" role="application" aria-label="Paper"></div>
+<!-- As many editors do it: a field that is emptied at once, beside what the editor shows. -->
+<pre id="shown">old code</pre><textarea id="hidden" aria-label="Editor"></textarea>
+<div role="button">Takes no focus</div>
+<iframe title="Same" src="{{SAME}}/pages/frame-form.html"></iframe> <iframe title="Cross" src="{{CROSS}}/pages/frame-form.html"></iframe>
+<script>
+  const $ = (id) => document.getElementById(id)
+  // Every key the page sees: which, on what, from the user or not, what is held.
+  window.keys = []
+  addEventListener('keydown', (e) => keys.push([e.key, e.target.id ?? '', e.isTrusted, e.shiftKey, e.ctrlKey]), true)
+  $('capitals').oninput = (e) => (e.target.value = e.target.value.toUpperCase())
+  // Work for each key, in ms.
+  window.work = 30
+  $('slow').onkeydown = () => { for (const end = performance.now() + work; performance.now() < end; ); }
+  $('boxed').attachShadow({ mode: 'open', delegatesFocus: true }).innerHTML = '<input value="held">'
+  // What a character typed here sets off.
+  $('reacts').oninput = ({ data, target }) => {
+    if (data === '?') confirm('Go on?')
+    if (data === '!') location = '/receipt?left'
+    if (data === '~') target.replaceWith(document.createElement('input'))
+    if (data === '>') $('notes').focus()
+  }
+  window.sent = []
+  $('chat').onkeydown = (e) => {
+    if (e.key !== 'Enter' || e.shiftKey) return
+    e.preventDefault()
+    sent.push($('chat').innerText)
+    $('chat').textContent = ''
+  }
+  for (let i = 1; i <= 6; i++) {
+    const box = document.createElement('input')
+    Object.assign(box, { size: 1, maxLength: 1, ariaLabel: `Digit ${i}` })
+    box.oninput = () => box.value && box.nextElementSibling?.focus()
+    $('code').append(box)
+  }
+  // An editor's text, with all of it selected or the caret at the end.
+  function editor(show, text = '') {
+    let all = false
+    return (key, e) => {
+      if (e.ctrlKey) all ||= key === 'a'
+      else if ([...key].length === 1 || key === 'Enter' || key === 'Backspace') {
+        if (key === 'Backspace') text = all ? '' : text.slice(0, -1)
+        else text = (all ? '' : text) + (key === 'Enter' ? '\n' : key)
+        all = false
+      }
+      show(text)
+    }
+  }
+  const onPaper = editor((text) => ($('paper').textContent = text))
+  $('paper').onkeydown = (e) => {
+    if (e.isTrusted) (e.preventDefault(), onPaper(e.key, e))
+    for (const end = performance.now() + 10; performance.now() < end; );
+    window.drawnAt = Date.now()
+  }
+  const inEditor = editor((text) => ($('shown').textContent = text), 'old code')
+  $('hidden').onkeydown = (e) => {
+    if (e.isTrusted && (e.ctrlKey || e.key.length > 1)) (e.preventDefault(), inEditor(e.key, e))
+  }
+  $('hidden').oninput = (e) => {
+    if (e.isTrusted) for (const c of e.target.value) inEditor(c, {})
+    e.target.value = ''
+  }
+</script>
+</body></html>

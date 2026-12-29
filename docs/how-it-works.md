@@ -462,10 +462,10 @@ replacement. A blocked accessibility call cannot stall X11 cleanup.
 
 ## Targeting input on X11
 
-Real clicks, keys and prompt typing share a turn queue. The extension marks the
-window title temporarily with a random prefix. The host uses `xdotool` with the
-browser PID and mark to find the X window, once for each action. The extension
-tracks tab switches, including a switch away and back during input.
+Real clicks, hovers, keys and typing share a turn queue. The extension marks
+the window title temporarily with a random prefix. The host uses `xdotool` with
+the browser PID and mark to find the X window, once for each action. The
+extension tracks tab switches, including a switch away and back during input.
 
 The helper sends both pointer and keyboard events with `XSendEvent` and
 a zero event mask. This targets the window owner even with XInput2-only
@@ -479,19 +479,47 @@ the key, including Escape. With `--no-activate`, desktop input that needs
 implicit tab selection or window activation is refused. Explicit
 `open_tab` with `active: true` still selects a tab.
 
-The X11 helper searches keyboard level 0 first and level 1 second,
-adding Shift for level 1. Symbols found only in higher columns may need
-AltGr or another group. It binds missing symbols to spare keycodes and
-resolves the sequence before typing. Modifier events surround each key
-and carry the state immediately before each transition.
+The X11 helper searches keyboard level 0 first and level 1 second, adding Shift
+for level 1. Symbols found only in higher columns may need AltGr or another
+group. It binds missing symbols to spare keycodes and resolves the sequence
+before typing. Modifier events surround each key and carry the state
+immediately before each transition. The browser reads the whole map again for
+every keycode that changes, which takes about 20 ms. So two symbols share a
+keycode, and those bound for one text stay there for the next.
 
-Before changing the map it journals each keycode and keysym per display.
-The host schedules unbinding after two seconds of inactivity. Orderly
-exit also releases bindings. On restart the helper reclaims matching
-entries and leaves repurposed keys alone. XKB can expand an uppercase
-binding to a lowercase and uppercase pair, so cleanup checks both levels.
-A malformed journal produces a stderr diagnostic and is discarded without
-guessing which bindings to clear.
+Before changing the map it journals each keycode and its first keysym per
+display. The host schedules unbinding after two seconds of inactivity. Orderly
+exit also releases bindings. On restart the helper reclaims matching entries
+and leaves repurposed keys alone. XKB can expand an uppercase binding to a
+lowercase and uppercase pair, so cleanup checks both levels. A malformed
+journal produces a stderr diagnostic and is discarded without guessing which
+bindings to clear.
+
+### Typing a text
+
+`type` with `real: true` puts the focus on the element, presses Control+A to
+select what it holds and sends a key for each character. With `clear: false`,
+or where there is no text field, it leaves out Control+A. Without a `ref` the
+keys go to what has the focus in the page, such as an editor that a real click
+was sent to. A text can have line breaks, which go as Shift+Enter, but no Tab
+or other control characters. Those are for `press_key`.
+
+Code editors need this. Monaco and CodeMirror keep the text themselves and take
+input only at their own caret, so without `real: true` new text may end up
+beside the old. They also indent and close brackets in what is typed.
+
+Up to 500 characters go at once, or fewer if they need more spare keycodes than
+there are. The rest follows once the page has had their keys and if the focus
+is still there. So a text that moves the focus, or a tab switch by the user,
+can lead no more than one such part astray, and the result says so. Firefox
+itself counts the keys a page gets (`performance.eventCounts`), so nothing in
+the page is hooked for that.
+
+`verified` says that the field held exactly the text after all of its keys. If
+not, `value` is what it held. What a page draws itself can't be read back. Then
+`verified` is false, and a `screenshot` shows the text. `observed` is left out
+if the text is there as sent and neither `submit` nor `snapshot` is asked for,
+since that takes another 150 ms.
 
 ## Real clicks and gestures
 

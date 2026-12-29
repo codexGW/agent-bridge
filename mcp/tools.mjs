@@ -1,7 +1,7 @@
 export const INSTRUCTIONS = `These are the user's real Zen tabs. Use list_tabs to find tab and window ids.
 Open tabs in the background unless asked to show them. Check loaded, the final URL and the user's current tab before continuing.
 Use snapshot for text and element refs, including frames. Use interactive or ref to narrow it, diff to compare, and screenshot for pixels. A ref carries its tab. Take a new snapshot after STALE_REF.
-Input is synthetic by default. Real clicks may select a tab. press_key and typing into a prompt may also raise its window. Check verified and observed, and look at the page before relying on an effect or repeating an action. An action, open_tab and navigate included, can return the page in the same reply: pass snapshot: "diff" for what changed, or "interactive" or "full". If a dialog blocks the page, use handle_dialog. For uncertain matches, choose a listed id explicitly.
+Input is synthetic by default. Real clicks may select a tab. press_key, real typing and typing into a prompt may also raise its window. Check verified and observed, and look at the page before relying on an effect or repeating an action. An action, open_tab and navigate included, can return the page in the same reply: pass snapshot: "diff" for what changed, or "interactive" or "full". If a dialog blocks the page, use handle_dialog. For uncertain matches, choose a listed id explicitly.
 For what takes longer than an action waits for, use wait, which answers as soon as it is there, not repeated snapshots.
 Use evaluate for page JavaScript, network_requests for recent traffic, and browser_api for Firefox APIs.`
 
@@ -237,10 +237,15 @@ export const TOOLS = [
   {
     name: 'type',
     description:
-      'Type text into a text field or textarea, a date, time, colour or range input (in its value format, such as 2026-11-02, 14:30 or #ff0000), or a content-editable area or an editor built on one.',
+      'Type text into a text field or textarea, a date, time, colour or range input (in its value format, such as 2026-11-02, 14:30 or #ff0000), or a content-editable area or an editor built on one. Where that has no effect or goes wrong, as in a code editor, real: true types it with real keys.',
     inputSchema: schema(
       {
-        ref,
+        ref: { ...ref, description: `${ref.description}. Needed unless real is true` },
+        tabId: {
+          ...tabId,
+          description:
+            'With real: true and no ref: the tab to type in, where its page has the keyboard focus, as after a real click. Nothing is cleared',
+        },
         text: { type: 'string', description: 'The text to type' },
         clear: {
           type: 'boolean',
@@ -249,11 +254,17 @@ export const TOOLS = [
         submit: {
           type: 'boolean',
           description:
-            "Press Enter afterwards (synthetic key events), submitting the field's form as Enter does (default false)",
+            "Press Enter afterwards, submitting the field's form as Enter does (default false). Synthetic key events, unless real is true",
+        },
+        real: {
+          type: 'boolean',
+          default: false,
+          description:
+            'Press trusted X11 keys, bringing the tab and its window to the front, for a code editor such as Monaco or CodeMirror, or what a page draws itself. The editor may add its own indents and closing brackets. A line break is typed as Shift+Enter',
         },
         snapshot,
       },
-      ['ref', 'text'],
+      ['text'],
     ),
   },
   {

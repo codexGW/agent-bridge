@@ -120,17 +120,22 @@ async function callTool({ name, arguments: args = {} }, signal) {
       if (args.real && args.force) throw Error("real and force can't go together. Nothing was done.")
     }
     validate(tool.inputSchema, args)
+    if (name === 'type' && args.ref === undefined && !(args.real && args.tabId !== undefined))
+      throw Error('missing required argument "ref" (or with real: true, "tabId")')
     if (
       values['no-activate'] &&
-      (name === 'press_key' || name === 'handle_dialog' || (['click', 'hover'].includes(name) && args.real))
+      (['press_key', 'handle_dialog'].includes(name) ||
+        (['click', 'hover', 'type'].includes(name) && args.real))
     )
       args.activate = false
   } catch (error) {
     return text(`${ERRORS.INVALID_REQUEST}: Invalid arguments for ${name}: ${error.message}`, true)
   }
   try {
-    // An older add-on, which would click the centre, doesn't know click_at.
-    const result = await relay(name === 'click' && args.at ? 'click_at' : name, args, signal)
+    // An older add-on, which would click the centre or type without keys, doesn't know these.
+    const method =
+      name === 'click' && args.at ? 'click_at' : name === 'type' && args.real ? 'type_real' : name
+    const result = await relay(method, args, signal)
     if (typeof result?.data === 'string' && typeof result.mimeType === 'string')
       return {
         content: [
