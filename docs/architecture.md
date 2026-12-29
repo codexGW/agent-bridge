@@ -25,10 +25,10 @@ The numbers describe dependency order. `background.js` is the entry point.
 | Layer | Flat modules under `extension/` | Responsibility |
 | --- | --- | --- |
 | 0 | `protocol.js`, `refs.js` | Wire constants and element references |
-| 1 | `desktop.js`, `dialogs.js`, `network.js` | Desktop requests, dialog state and request history |
+| 1 | `desktop.js`, `dialogs.js`, `downloads.js`, `network.js` | Desktop requests, dialog state, downloads and request history |
 | 2 | `tabs.js` | Tab and window selection |
 | 3 | `pages.js` | Frame access, snapshots and screenshots |
-| 4 | `actions.js`, `settle.js`, `wait.js` | Page interaction, its observed outcomes, when a page is done and waits for a text or change |
+| 4 | `actions.js`, `settle.js`, `wait.js` | Page interaction, its observed outcomes, when a page is done and waits for a text, a change or a file |
 | 5 | `api.js` | Browser APIs |
 | 6 | `background.js` | Add-on lifecycle, connection and dispatch |
 
@@ -108,6 +108,10 @@ block.
 as last shown. The receivers report the next DOM change after each read, so it
 reads again only then, or once a second for what changes without one. The call
 takes its turn in the tab's queue without holding it.
+
+`downloads.js` keeps when each of the last 1,000 downloads began and whether it
+has ended. Results name those that began since their call, and a wait goes by
+those since the last call that acted on the tab.
 
 `network_requests` and `browser_api` bypass the page queues and dialog checks.
 While enabled, passive `webRequest` listeners retain up to 500 rows and about 4

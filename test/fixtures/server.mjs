@@ -168,6 +168,24 @@ export async function startSite() {
         res.on('close', () => clearTimeout(timer))
         return
       }
+      case '/file': {
+        // One to save, whose headers come after head ms. Its second half comes body ms later,
+        // or with cut, never.
+        const wait = (name) => Number(searchParams.get(name) ?? 0)
+        const half = 'x'.repeat(500)
+        let timer = setTimeout(() => {
+          const how = searchParams.has('inline') ? 'inline' : 'attachment'
+          res.writeHead(200, {
+            'content-type': 'text/csv',
+            'content-length': '1000',
+            'content-disposition': `${how}; filename="${searchParams.get('name')}"`,
+          })
+          res.write(half)
+          timer = setTimeout(() => (searchParams.has('cut') ? res.destroy() : res.end(half)), wait('body'))
+        }, wait('head'))
+        res.on('close', () => clearTimeout(timer))
+        return
+      }
       case '/redirect':
         res.writeHead(302, { location: searchParams.get('to') })
         return res.end()

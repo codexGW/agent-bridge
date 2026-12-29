@@ -1,10 +1,15 @@
 import { ERRORS } from './protocol.js'
+import { createDownloads } from './downloads.js'
 
 const windowTypes = ['normal', 'popup']
 const agentsKey = 'agentsWindow'
 const priorWindowKey = 'windowBeforeMinimize'
 const LOAD_TIMEOUT_MS = 20_000
 const invalid = (message) => Object.assign(Error(message), { code: ERRORS.INVALID_REQUEST })
+
+// Why an address may give no page, and no download that is known of.
+export const NOTHING =
+  'the server may have sent nothing to show, or Firefox may be asking what to do with a file'
 
 export async function isAgentsWindow(windowId, api = browser) {
   return (await api.sessions.getWindowValue(windowId, agentsKey).catch(() => undefined)) === true
@@ -98,6 +103,7 @@ export function errorPage(url) {
 
 export function createTabCommands(browser, { waitForDialog = (_id, task) => task } = {}) {
   const { currentTabId, currentTab } = createFocusTracker(browser)
+  const downloads = createDownloads(browser)
   // Serialize discovery and creation only. Page loads may proceed in parallel.
   let creating = Promise.resolve()
 
@@ -123,14 +129,16 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
   // Each tab's top document as its commit gave it (address, id and when), when that
   // was parsed, and Firefox's error if it is an error page, which only this records.
   const documents = new Map()
-  const leaving = new Map() // when each tab last began to leave for another page
+  // When each tab last began to leave for another page, for which address, and whether a load
+  // has ended in it since.
+  const leaving = new Map()
   // The document an event is about, unless another has come since.
   const latest = (d) => {
     const doc = d.frameId === 0 && documents.get(d.tabId)
     return doc?.id === d.documentId ? doc : null
   }
   browser.webNavigation.onBeforeNavigate.addListener(
-    (d) => d.frameId === 0 && leaving.set(d.tabId, d.timeStamp),
+    (d) => d.frameId === 0 && leaving.set(d.tabId, { at: d.timeStamp, url: d.url, over: false }),
   )
   browser.webNavigation.onCommitted.addListener(
     (d) => d.frameId === 0 && documents.set(d.tabId, { url: d.url, id: d.documentId, since: d.timeStamp }),
@@ -143,7 +151,10 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
   // script did to the address since); a download completes with the
   // document's id but its own address.
   const isLatest = (d) => latest(d)?.url === d.url
+  const ended = (d) => d.frameId === 0 && leaving.has(d.tabId) && (leaving.get(d.tabId).over = true)
+  browser.webNavigation.onErrorOccurred.addListener(ended)
   browser.webNavigation.onCompleted.addListener((d) => {
+    ended(d)
     // One from the back/forward cache isn't parsed again.
     if (isLatest(d)) documents.get(d.tabId).parsed ??= d.timeStamp
   })
@@ -152,8 +163,18 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
   // that), and when that page was parsed, if it has been.
   const pageOf = (tabId) => {
     const doc = documents.get(tabId)
-    const left = leaving.get(tabId) ?? -Infinity
+    const left = leaving.get(tabId)?.at ?? -Infinity
     return doc?.since >= left ? { left: doc.since, parsed: doc.parsed } : { left }
+  }
+  // What came of it if a tab left since then. navigated: it shows another page, or is on its way
+  // to one. noPage: the address that gave none, as for a download, so it stays where it was.
+  // A load may also end as Firefox moves it to another process: the tab goes on loading then.
+  async function went(tabId, since) {
+    const { at, url, over } = leaving.get(tabId) ?? {}
+    if (documents.get(tabId)?.since >= since) return { navigated: true }
+    if (!(at >= since)) return { navigated: false }
+    const stays = over && (await browser.tabs.get(tabId)).status !== 'loading'
+    return stays ? { navigated: false, noPage: url } : { navigated: true }
   }
   // Whether a tab's page may get frames. In a minimized window it gets none, or hardly any.
   // Elsewhere one that isn't selected does once it is warmed up, as here, for some seconds.
@@ -166,10 +187,6 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
   const errorOf = (tabId) => documents.get(tabId)?.error
   const shown = (tabId) => (errorOf(tabId) ? { loaded: false, error: errorOf(tabId) } : { loaded: true })
 
-  const NO_PAGE = {
-    loaded: false,
-    note: 'Firefox showed no new page for this address: it may have started a download, or the server sent nothing to show.',
-  }
   // How long a tab must be quiet before it is looked at, after a load stops (Firefox
   // restarts one it moves to another process within milliseconds) or its page was
   // parsed (a script may send the tab on at once).
@@ -187,6 +204,7 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
   // the document that is there is the one meant.
   function load(gate, start, { soon = false, stays = false } = {}) {
     return new Promise((resolve, reject) => {
+      const began = Date.now()
       let tabId = null
       let over = false
       let open = !gate || stays // this call's navigation has begun
@@ -214,11 +232,8 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
         const loading = (await browser.tabs.get(tabId).catch(() => null))?.status === 'loading'
         if (over || at !== seen) return
         if (loading && !parsed) return wait()
-        finish(
-          done || parsed
-            ? { ...shown(tabId), ...(loading && { loading }) }
-            : { ...NO_PAGE, ...(errorOf(tabId) ? { error: errorOf(tabId) } : {}) },
-        )
+        if (done || parsed) return finish({ ...shown(tabId), ...(loading && { loading }) })
+        finish({ ...shown(tabId), loaded: false }, { noPage: true })
       }
       const wait = (ms = SETTLE_MS) => {
         clearTimeout(quiet)
@@ -296,11 +311,14 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
         for (const [name, fn] of Object.entries(events)) browser.webNavigation[name].removeListener(fn)
         browser.tabs.onRemoved.removeListener(onRemoved)
       }
-      async function finish(outcome) {
+      async function finish(outcome, { noPage = false } = {}) {
         if (over) return
         cleanup()
         try {
-          resolve(await describe(await browser.tabs.get(tabId), outcome))
+          const files = await downloads.named(downloads.since(began))
+          const why = files.downloads ? ', but began a download' : `: ${NOTHING}`
+          const note = noPage && { note: `Firefox showed no new page for this address${why}.` }
+          resolve(await describe(await browser.tabs.get(tabId), { ...outcome, ...note, ...files }))
         } catch (e) {
           reject(e)
         }
@@ -340,6 +358,8 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
     userOn,
     load,
     pageOf,
+    went,
+    downloads,
     drawn,
     shown,
     // The current tab first, then the most recently used: at most limit of

@@ -81,12 +81,15 @@ after the change the answer comes. A click sent during a wait must go ahead.
 The scroll checks compare each result with the scroll events and positions that
 the page saw, in the selected tab, in the background and in a minimized window.
 They scroll areas in shadow trees and frames, from right to left and from the
-bottom up, and a feed that loads more at its end. The network suite compares
-rows with loopback requests, including redirects, streams, a WebSocket
-handshake and service worker traffic. It stops the test browser's extension
-process by PID to verify restart loss reporting. The API suite checks browser
-state, downloaded bytes and clipboard text. Run on the isolated test machine;
-local unit tests do not establish these Zen results.
+bottom up, and a feed that loads more at its end. The download checks compare
+each file that a result names with what is on disk by then: one from a link, a
+form, a frame, a new tab or a script, one that takes long, one that breaks off
+and an answer with nothing to show. The network suite compares rows with
+loopback requests, including redirects, streams, a WebSocket handshake and
+service worker traffic. It stops the test browser's extension process by PID to
+verify restart loss reporting. The API suite checks browser state, downloaded
+bytes and clipboard text. Run on the isolated test machine; local unit tests do
+not establish these Zen results.
 
 Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
 Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,
@@ -118,9 +121,9 @@ can handle activation and minimized windows differently.
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
 Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.3.0.xpi`.
-Expect 19 entries in total, including `manifest.json`, two icons and the
-background, tabs, protocol, refs, desktop, dialogs, pages, actions, settle,
-wait, network and API modules. Under `receiver/` expect `outline.js`,
+Expect 20 entries in total, including `manifest.json`, two icons and the
+background, tabs, protocol, refs, desktop, dialogs, downloads, pages, actions,
+settle, wait, network and API modules. Under `receiver/` expect `outline.js`,
 `actions.js`, `watch.js` and `entry.js`. Keep machine-specific logs outside
 Git.
 
@@ -141,4 +144,4 @@ browser processes, settings and profile files untouched.
 | 2 | Page reading | Frame outlines, references and screenshot fixtures |
 | 3 | Actions, network and browser APIs | Page events, receipts, request logs and browser state |
 | 4 | Desktop | Isolated X11 input and AT-SPI dialog tests |
-| 5 | Integration and release | 19-file XPI, automated suites and [all 18 tools on Cinnamon/Muffin](release-check.md) |
+| 5 | Integration and release | 20-file XPI, automated suites and [all 18 tools on Cinnamon/Muffin](release-check.md) |

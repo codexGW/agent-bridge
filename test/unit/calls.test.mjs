@@ -63,6 +63,7 @@ let did = []
 let during = null
 let open = []
 let mute = false // the page can't be asked any more
+let files = [] // the browser's list of downloads
 let aimed // the point of its page that a real click is to reach
 async function answer(name, value, args) {
   did.push(name)
@@ -239,6 +240,7 @@ const browser = (globalThis.browser = {
   },
   webRequest: api(),
   menus: api(),
+  downloads: api({ search: async ({ id }) => files.filter((file) => file.id === id) }),
 })
 // Firefox provides these.
 Uint8Array.fromBase64 ??= (data) => new Uint8Array(Buffer.from(data, 'base64'))
@@ -398,7 +400,7 @@ const ask = (at, answered, more) => {
   later(answered, () => traffic('onCompleted', 'xmlhttprequest', { statusCode: 200, ...more }))
 }
 // The tab goes to another page, whose DOM is parsed, and then all of it loaded.
-const leave = () => ((tabs[0].status = 'loading'), navigation('onBeforeNavigate'))
+const leave = (to = url) => ((tabs[0].status = 'loading'), navigation('onBeforeNavigate', { url: to }))
 const arrive = (documentId) => {
   documents[10] = documentId
   web = newPage()
@@ -408,6 +410,23 @@ const arrive = (documentId) => {
 const root = { role: 'RootWebArea', d: 0, id: null, name: 'New' }
 const parse = () => navigation('onDOMContentLoaded')
 const load = () => ((tabs[0].status = 'complete'), navigation('onCompleted'))
+// A download begins, and ends or goes on.
+const begins = (id, more) => {
+  const file = { id, url: `${url}${id}.csv`, filename: `/saved/${id}.csv`, state: 'in_progress' }
+  files.push({ ...file, bytesReceived: 5, totalBytes: 99, fileSize: -1, error: null, ...more })
+  browser.downloads.onCreated.fire(files.at(-1))
+}
+const ends = (id, current = 'complete', more) => {
+  Object.assign(
+    files.find((file) => file.id === id),
+    { state: current, fileSize: 99, ...more },
+  )
+  browser.downloads.onChanged.fire({ id, state: { previous: 'in_progress', current } })
+}
+const saved = (id, more) => ({
+  ...{ id, file: `/saved/${id}.csv`, state: 'complete', bytes: 99, url: `${url}${id}.csv` },
+  ...more,
+})
 // An action that sets this off, asked for the page as it changed since one showing
 // "Before": its result, and how long it took. back: its tab isn't selected. slow: how
 // long the step takes that sets it off. kind: of field.
@@ -2176,11 +2195,134 @@ test('a wait leaves time for its last look and the page', async () => {
 })
 
 test('a wait for nothing is refused', async () => {
-  for (const params of [{ text: [] }, { text: ['Sent', ' '] }, { text: 'Sent' }, { gone: true }]) {
+  await anew()
+  for (const params of [
+    ...[{ text: [] }, { text: ['Sent', ' '] }, { text: 'Sent' }, { gone: true }],
+    ...[{ text: ['Sent'] }, { ref }, { gone: true }].map((more) => ({ download: true, ...more })),
+  ]) {
     const { error, looks } = await waitFor(params)
     assert.equal(error.code, 'INVALID_REQUEST', JSON.stringify(params))
     assert.equal(looks, 0)
   }
+})
+
+// ---------- a wait for a download ----------
+test('a wait for a download ends as soon as all that the last action began have ended', async () => {
+  begins(100) // one from before, which goes on
+  const click = async (setOff) => (await act(setOff, { snapshot: null })).result
+  assert.equal((await click(() => {})).observed.downloads, undefined)
+  const one = await waitFor({ download: true }, () => {
+    later(700, () => begins(101))
+    later(1900, () => browser.downloads.onChanged.fire({ id: 101, canResume: { current: true } }))
+    later(2300, () => ends(101))
+  })
+  about(one.took, 2300)
+  assert.equal(one.done, 'waited 2.3 s until the download ended')
+  assert.equal(one.verified, true)
+  assert.deepEqual(one.downloads, [saved(101)])
+  assert.equal(one.looks, 0, 'the page has nothing to do with it')
+
+  // It may have ended by the time that the wait is sent, and the page been read.
+  await look()
+  const again = await waitFor({ download: true })
+  about(again.took, 0)
+  assert.equal(again.done, "didn't have to wait: the download had ended")
+  assert.deepEqual(again.downloads, [saved(101)])
+
+  const { observed } = await click(() => (begins(102), later(100, () => begins(103))))
+  assert.deepEqual(
+    observed.downloads.map(({ id, state }) => [id, state]),
+    [
+      [102, 'in_progress'],
+      [103, 'in_progress'],
+    ],
+  )
+  const refused = await settled(send('click', { ref: 'e1' })) // it did nothing
+  assert.equal(refused.error.code, 'STALE_REF')
+  const both = await waitFor({ download: true }, () => {
+    later(400, () => ends(103))
+    later(900, () => ends(102, 'interrupted', { error: 'NETWORK_FAILED' }))
+  })
+  about(both.took, 900)
+  assert.equal(both.done, 'waited 0.9 s until the downloads ended')
+  assert.equal(both.verified, false)
+  const failed = saved(102, { state: 'interrupted', bytes: 5, total: 99, error: 'NETWORK_FAILED' })
+  assert.deepEqual(both.downloads, [failed, saved(103)])
+})
+
+test('a wait for a download that does not end or begin says so, and can return the page', async () => {
+  await act(() => {}, { snapshot: null })
+  const none = await waitFor({ download: true, seconds: 1 })
+  about(none.took, 1000)
+  assert.equal(none.done, 'waited 1.0 s, and no download began')
+  assert.deepEqual([none.verified, none.downloads], [false, undefined])
+  begins(110)
+  now(button('Exported'))
+  const late = await waitFor({ download: true, seconds: 2, snapshot: 'full' })
+  about(late.took, 2150, 100)
+  assert.equal(late.done, "waited 2.0 s, and the download hadn't ended")
+  assert.equal(late.verified, false)
+  assert.deepEqual(late.downloads, [saved(110, { state: 'in_progress', bytes: 5, total: 99 })])
+  assert.match(late.snapshot, /Exported/)
+  files = files.filter(({ id }) => id !== 110)
+  browser.downloads.onChanged.fire({ id: 110, state: { current: 'interrupted' } })
+  const lost = await waitFor({ download: true })
+  assert.deepEqual(
+    [lost.verified, lost.downloads],
+    [false, [{ id: 110, state: "gone from the browser's list" }]],
+  )
+})
+
+test('a wait for a download counts those that began as its tab was opened, or else the next', async () => {
+  begins(120)
+  mock.timers.tick(10)
+  during = (name) => void (name === 'new window' && begins(121))
+  const { result } = await settled(send('open_tab', { url, agentsWindow: true }))
+  during = null
+  assert.deepEqual(result.downloads, [saved(121, { state: 'in_progress', bytes: 5, total: 99 })])
+  const opened = await waitFor({ tabId: result.tabId, download: true }, () => later(300, () => ends(121)))
+  assert.deepEqual(opened.downloads, [saved(121)])
+  // Nothing was done in this one, and it stays unloaded.
+  tabs[1].discarded = true
+  browser.tabs.onRemoved.fire(20)
+  const other = await waitFor({ tabId: 20, download: true }, () => {
+    later(200, () => ends(120))
+    later(500, () => (begins(122), ends(122)))
+  })
+  tabs[1].discarded = false
+  about(other.took, 500)
+  assert.deepEqual(other.downloads, [saved(122)])
+  assert.ok(!did.includes('reload'))
+  // Any call that acts on the tab counts, and one that has ended as it begins does too.
+  for (const [i, [method, params]] of [
+    ['navigate', { url }],
+    ['handle_dialog', { accept: true }],
+  ].entries()) {
+    mock.timers.tick(10)
+    open = method === 'handle_dialog' ? [dialog('confirm')] : []
+    during = (name) => void (['navigate', 'answerDialog'].includes(name) && ((open = []), begins(123 + i)))
+    await settled(send(method, { tabId: 10, ...params }))
+    during = null
+    ends(123 + i)
+    assert.deepEqual((await waitFor({ download: true })).downloads, [saved(123 + i)], method)
+    documents[10] = 'doc10'
+  }
+  await act(() => {}, { snapshot: null })
+  const whole = () => begins(125, { state: 'complete', fileSize: 99 })
+  const at = await waitFor({ download: true }, () => later(300, whole))
+  about(at.took, 300)
+  assert.deepEqual(at.downloads, [saved(125)])
+})
+
+test('a wait for a download ends with its call or a dialog over the page', async () => {
+  await act(() => {}, { snapshot: null })
+  const cancelled = await waitFor({ download: true }, () => later(300, cancelLast))
+  about(cancelled.took, 300)
+  assert.ok(cancelled.error)
+  const asked = await waitFor({ download: true }, () => later(600, () => (open = [dialog('confirm')])))
+  open = []
+  about(asked.took, 600, 300)
+  assert.match(asked.done, /^waited 0\.\d s, until a dialog opened/)
 })
 
 // ---------- scroll ----------
@@ -2381,6 +2523,7 @@ test('a scroll without a way or an element is refused', async () => {
 })
 
 // ---------- what an action's result says it set off ----------
+begins(99) // one from before, which goes on
 const quiet = { navigated: false, newTabs: [], closed: false, domChanged: false }
 for (const [what, at, sees, setOff, options] of [
   ['nothing', 150, {}, () => {}],
@@ -2418,6 +2561,8 @@ for (const [what, at, sees, setOff, options] of [
     () => {
       navigation('onBeforeNavigate', { frameId: 1 })
       navigation('onBeforeNavigate', { tabId: 20 })
+      navigation('onHistoryStateUpdated', { frameId: 1 })
+      navigation('onHistoryStateUpdated', { tabId: 20 })
       browser.tabs.onCreated.fire({ id: 40, openerTabId: 20 })
       browser.tabs.onRemoved.fire(21)
     },
@@ -2499,6 +2644,118 @@ for (const [what, at, sees, setOff, options] of [
       browser.tabs.onCreated.fire({ id: 40, openerTabId: 10 })
       later(300, () => navigation('onCommitted', { tabId: 40 }))
       later(400, () => navigation('onDOMContentLoaded', { tabId: 40 }))
+    },
+  ],
+  [
+    'a download, once it has ended',
+    180,
+    { downloads: [saved(1)] },
+    () => {
+      leave()
+      later(30, () => {
+        begins(1)
+        tabs[0].status = 'complete'
+        navigation('onCompleted', { url: `${url}1.csv` }) // so it says, with the page that stays
+      })
+      later(120, () => ends(1))
+    },
+  ],
+  [
+    'a download that takes long',
+    500,
+    { downloads: [saved(2, { state: 'in_progress', bytes: 5, total: 99 })] },
+    () => later(20, () => begins(2, { state: 'in_progress' })),
+  ],
+  [
+    'downloads one after the other, from addresses that hold them',
+    350,
+    {
+      downloads: [3, 4, 5].map((id) =>
+        saved(id, { url: `data:text/csv,${'1,2;'.repeat(100)}`.slice(0, 200) + '…' }),
+      ),
+    },
+    () => {
+      for (const id of [3, 4, 5])
+        later((id - 3) * 100, () => {
+          begins(id, { url: `data:text/csv,${'1,2;'.repeat(100)}` })
+          ends(id)
+        })
+    },
+  ],
+  [
+    'a download of a size that is not known, which fails',
+    170,
+    { downloads: [saved(6, { state: 'interrupted', bytes: 5, error: 'FILE_FAILED' })] },
+    () => later(20, () => (begins(6, { totalBytes: -1 }), ends(6, 'interrupted', { error: 'FILE_FAILED' }))),
+  ],
+  [
+    'an address with nothing to show',
+    150,
+    {
+      noPage: `${url}nothing: the server may have sent nothing to show, or Firefox may be asking what to do with a file`,
+    },
+    () => {
+      leave(`${url}nothing`)
+      later(10, () => ((tabs[0].status = 'complete'), navigation('onErrorOccurred')))
+    },
+  ],
+  [
+    'a new page, which begins a download at once',
+    220,
+    { navigated: true, domChanged: "unknown (the page went away or didn't answer)", downloads: [saved(7)] },
+    () => {
+      leave()
+      later(40, () => arrive('new13'))
+      later(50, leave)
+      later(60, parse)
+      later(70, () => {
+        begins(7)
+        ends(7)
+        tabs[0].status = 'complete'
+        navigation('onCompleted', { url: `${url}7.csv` })
+      })
+    },
+  ],
+  [
+    'a download that is there at once',
+    150,
+    { downloads: [saved(9)] },
+    () => begins(9, { state: 'complete', fileSize: 99 }),
+  ],
+  [
+    'nothing that is known of, on a page that can not be asked any more',
+    500,
+    { domChanged: "unknown (the page went away or didn't answer)" },
+    () => (mute = true),
+  ],
+  // Its status can change for a moment as the page comes in. Only the end of a load tells.
+  [
+    'a page to come, though the tab seems to have loaded',
+    150,
+    { navigated: true },
+    () => (leave(), (tabs[0].status = 'complete'), navigation('onErrorOccurred', { frameId: 1 })),
+  ],
+  // Its load ends as it moves to another process, and begins again.
+  [
+    'a new page that takes long, from another site',
+    500,
+    { navigated: true },
+    () => (leave(), later(100, () => navigation('onErrorOccurred'))),
+  ],
+  [
+    'an error page that is there at once',
+    30,
+    { navigated: true, domChanged: "unknown (the page went away or didn't answer)" },
+    () => later(20, () => (arrive('error2'), later(10, parse))),
+  ],
+  [
+    'a new tab that closes again, as for a download',
+    200,
+    { newTabs: [{ tabId: 41, closed: true }], downloads: [saved(8)] },
+    () => {
+      browser.tabs.onCreated.fire({ id: 41, openerTabId: 10 })
+      later(50, () => (begins(8), ends(8)))
+      later(80, () => (gone.add(41), browser.tabs.onRemoved.fire(41)))
     },
   ],
   ['its closing', 0, { closed: true }, () => browser.tabs.onRemoved.fire(10)],

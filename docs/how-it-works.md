@@ -98,7 +98,7 @@ or stay within a layer as long as the graph remains acyclic.
 | Layer | Modules | Responsibility |
 | --- | --- | --- |
 | 0 | `protocol.js`, `refs.js` | Shared constants, ref allocation and lookup |
-| 1 | `desktop.js`, `dialogs.js`, `network.js` | Host requests, input turns, focus, dialog checks and request history |
+| 1 | `desktop.js`, `dialogs.js`, `downloads.js`, `network.js` | Host requests, input turns, focus, dialog checks, downloads and request history |
 | 2 | `tabs.js` | Window selection, tab lifecycle and load outcomes |
 | 3 | `pages.js` | Document access, page reads and geometry |
 | 4 | `actions.js`, `settle.js`, `wait.js` | Action steps, desktop gestures, what they set off and what is waited for |
@@ -124,12 +124,12 @@ this window supplies the default tab only if no other eligible window has
 a selected tab. Use the returned `tabId` to keep working there.
 
 Open and navigate wait up to 20 seconds for a page. They answer once it has
-loaded, or a quarter of a second after its document has been parsed, in case
-a script sends the tab on at once. `loading: true` then says that the rest,
-such as pictures, is still on its way. Check `loaded`, the final URL and any
-reported error. A download can leave the page in place. Reading a discarded
-tab reloads it in the background. A ref supplies its own tab and must agree
-with any explicit `tabId`.
+loaded, or a quarter of a second after its document has been parsed, in case a
+script sends the tab on at once. `loading: true` then says that the rest, such
+as pictures, is still on its way. Check `loaded`, the final URL and any
+reported error. A [download](#downloads) leaves the page in place. Reading a
+discarded tab reloads it in the background. A ref supplies its own tab and must
+agree with any explicit `tabId`.
 
 ## Reading an exact document
 
@@ -241,11 +241,11 @@ the click.
   follows. A click returns `verified: false` even when the expected click event
   arrived.
 - `observed` records evidence such as navigation, an address change, tab
-  closure, child tabs and DOM changes. The watch starts before the step and
-  ends [once that has calmed down](#when-a-page-is-done), about half a second
-  after the step at most. In a background tab, whose timers are held, that can
-  take up to three. With `snapshot` it goes on until the page is done. With
-  `submit` it tells what Enter set off, and the page itself shows what the
+  closure, child tabs, downloads and DOM changes. The watch starts before the
+  step and ends [once that has calmed down](#when-a-page-is-done), about half a
+  second after the step at most. In a background tab, whose timers are held,
+  that can take up to three. With `snapshot` it goes on until the page is done.
+  With `submit` it tells what Enter set off, and the page itself shows what the
   typing did before that. `watchedMs` says how long it took. If the document
   disappears or shadow coverage is incomplete, `domChanged` can be unknown.
 - `dialogCheck` explains a gap in dialog inspection. A successful action
@@ -375,6 +375,28 @@ grown has more below. A tab that isn't selected is warmed up first, as it gets
 no frames otherwise. In a minimized window no tab does. There the add-on sends
 the page a `scroll` event itself and `note` says so. That does for some pages,
 but one that watches for its end to come into view loads nothing.
+
+### Downloads
+
+Firefox tells the add-on of every download, but not which tab began it. So
+`observed.downloads` lists all that began since the step, and `open_tab`,
+`navigate` and `evaluate` list those that began since the call. Each has its
+`id`, the full path in `file`, its `state` (`in_progress`, `complete` or
+`interrupted`), the `bytes` so far, an `error` if it failed and its address.
+One that the user or another agent begins at the same moment is listed too.
+
+An action waits for a download to end, for half a second at most as for
+anything else, so a small file is usually there with the answer, about 0.17
+seconds after the click. For others `wait` with `download: true` answers once
+every download since the last action on the tab has ended, or if there is none
+yet, the next one. It goes by when each began, so it makes no difference if one
+has ended by the time of the call. `verified` says whether all are complete.
+
+A tab leaves its page only once an answer has something to show. For a download
+or an empty answer it stays, and `navigated` is `false`. If no download is
+known of, `noPage` gives the address: the server may have sent nothing, or
+Firefox may be asking what to do with a file. Extensions can't see that
+question.
 
 ### Uploads and scripts
 

@@ -57,6 +57,11 @@ get fresh refs. Compare the results with the actual page and browser UI.
   must come with the replies, and `more` must say that there is more below.
   Repeat in the agents' window while it is minimized: `note` must say that
   nothing was drawn.
+- [ ] Open `downloads.html`. Click Attachment, Export and Data and check that
+  `observed.downloads` gives each file's path as `complete`, and that the file
+  is there. Click Slow export, then call `wait` with `download: true`. Turn on
+  "Always ask you where to save files" in Zen's settings, click Attachment and
+  check that `noPage` says that Firefox may be asking. Turn it off again.
 - [ ] Use `upload_file` on Receipt file with `paths` containing the absolute
   path to the checkout's `LICENSE`. Verify the filename and size. Use a
   default `click` on Place order. Inspect `observed` and read the Received

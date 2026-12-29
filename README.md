@@ -76,7 +76,7 @@ add-on and MCP client entry separately.
 | `navigate` | Loads a full URL in the given `tabId`, or a link's address as its snapshot shows it. |
 | `close_tab` | Closes the given `tabId` and reports whether it is gone and which tab is current. |
 | `snapshot` | Reads text, roles, names, states and element refs, including frames. Set `interactive` for headings and what can be acted on, `ref` for one subtree or `diff` to compare with the previous read. Links on the tab's own site have addresses such as `/path` or `#part`. `urls: false` leaves addresses out. |
-| `wait` | Waits until one of the texts in `text` shows on the page, or with `gone: true` until none does. Without `text`, until the page or the `ref` isn't as its last snapshot showed it. Gives up after `seconds` (20 by default, 45 at most). |
+| `wait` | Waits until one of the texts in `text` shows on the page, or with `gone: true` until none does. Without `text`, until the page or the `ref` isn't as its last snapshot showed it. With `download: true`, until a file has been saved. Gives up after `seconds` (20 by default, 45 at most). |
 | `screenshot` | Returns an image and a note. Capture the visible area, set `fullPage` or give one element's `ref`. Choose JPEG (default) or PNG. |
 | `scroll` | Scrolls the page `to` a side (`up`, `down`, `left`, `right`) by most of a screenful or all the way (`top`, `bottom`). With a `ref`, the area around that element scrolls, and without `to` the element comes into view. `more` gives the pixels left on each side. |
 | `click` | Clicks with the left, middle or right button. Use `real: true` for trusted X11 events. Set `modifiers`, `count: 2` for a left double click or `force` to target a covered element directly. |
@@ -133,6 +133,11 @@ to put together. It answers
 [within moments of the change](docs/how-it-works.md#waiting-for-a-text-or-a-change),
 and other calls for the tab go ahead meanwhile.
 
+A result names each file that an action or an opened address downloads, with
+its full path and whether it is `complete`. Use `wait` with `download: true`
+for one that is still `in_progress`, or that a server has yet to put together.
+See [downloads](docs/how-it-works.md#downloads).
+
 A snapshot has the whole page, wherever it is scrolled to. Use `scroll` for
 what a page loads only as it comes into view, such as the rest of a feed:
 `to: "bottom"` with `snapshot: "diff"` returns what was added. Use it also
@@ -150,10 +155,11 @@ Turning off the bridge clears the capture.
 
 Open and navigate wait up to 20 seconds for a page. `loading: true` means that
 the rest of it, such as pictures, was still on its way. Check `loaded`, the
-final URL and any error or note. A download can succeed without a new page. By
-default Zen syncs tabs across normal windows, so `agentsWindow: true` can show
-synced unloaded copies in `list_tabs` unless `zen.window-sync.enabled` is
-turned off in `about:config`. Firefox limits access to privileged pages.
+final URL and any error or note. A download leaves `loaded` false and is listed
+in `downloads`. By default Zen syncs tabs across normal windows, so
+`agentsWindow: true` can show synced unloaded copies in `list_tabs` unless
+`zen.window-sync.enabled` is turned off in `about:config`. Firefox limits
+access to privileged pages.
 
 ## Desktop input and dialogs
 

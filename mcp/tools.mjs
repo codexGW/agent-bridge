@@ -107,7 +107,7 @@ export const TOOLS = [
   {
     name: 'wait',
     description:
-      "Wait until a text shows on the page, frames included. Without text, until the page, or the element ref, isn't as its last snapshot showed it. Answers at once if that is so already.",
+      "Wait until a text shows on the page, frames included. Without text, until the page, or the element ref, isn't as its last snapshot showed it. With download, until a file has been saved. Answers at once if that is so already.",
     inputSchema: schema({
       tabId: optionalTab,
       text: {
@@ -125,6 +125,11 @@ export const TOOLS = [
       ref: {
         type: 'string',
         description: 'Look only at this element and what it holds (a ref from a snapshot)',
+      },
+      download: {
+        type: 'boolean',
+        description:
+          'Until every download that began since the last action on the tab has ended, or if there is none, the next one',
       },
       seconds: { type: 'integer', minimum: 1, maximum: 45, default: 20, description: 'The longest to wait' },
       snapshot,

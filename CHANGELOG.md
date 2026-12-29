@@ -9,6 +9,11 @@
 - Scroll with the new `scroll` tool: a page or an area of it by most of a
   screenful or to its end, or an element into view. With `snapshot: "diff"`
   what a feed loads there comes in the same reply, from background tabs too.
+- Name the files that an action downloads, with their full paths and whether
+  they are complete. So do `open_tab`, `navigate` and `evaluate`. For a file
+  that takes longer, `wait` with `download: true` answers once it is saved.
+- Report `navigated: false` for a link that turns out to be a download or has
+  nothing to show, instead of `true`. `noPage` then says why the tab stayed.
 
 ## 1.2.0
 

@@ -64,12 +64,11 @@ test('gestures validate combinations and normalize duplicate flags', async () =>
   )
 })
 
-test('evaluate targets the ref document in MAIN, waits for a result and reports tabs and truncation', async () => {
+test('evaluate targets the ref document in MAIN, waits for a result and reports tabs, downloads and truncation', async () => {
   const listeners = new Set()
   const event = { addListener: (fn) => listeners.add(fn), removeListener: (fn) => listeners.delete(fn) }
   const browser = {
     webNavigation: {
-      onBeforeNavigate: event,
       onHistoryStateUpdated: event,
       onReferenceFragmentUpdated: event,
     },
@@ -103,10 +102,13 @@ test('evaluate targets the ref document in MAIN, waits for a result and reports 
       return promise
     },
   }
-  const { commands } = createActions(browser, pages, { userOn: async () => 'on tab 7' }, dialogs)
-  const going = createFollow(browser, pages, {}, dialogs)(7)
+  const file = { id: 3, file: '/tmp/a.csv', state: 'complete' }
+  const downloads = { since: () => [file], named: async (downloads) => ({ downloads }) }
+  const { commands } = createActions(browser, pages, { userOn: async () => 'on tab 7', downloads }, dialogs)
+  const going = createFollow(browser, pages, { downloads }, dialogs)(7)
   const r = await commands.evaluate({ tabId: 7, ref: 'e1', expression: 'document.title' }, { going })
   assert.deepEqual(r.newTabs, [{ tabId: 8, url: 'https://example.org/8', title: 'Page' }])
+  assert.deepEqual(r.downloads, [file])
   assert.match(r.done, /frame e1/)
   assert.equal(r.value.length, 50_000)
   assert.match(r.cut, /50002 characters/)

@@ -17,6 +17,7 @@ const { list_tabs, open_tab, navigate, close_tab } = tabs
 const commands = { list_tabs, open_tab, navigate, close_tab }
 const pages = createPages(browser, dialogs)
 const { commands: actions, where } = createActions(browser, pages, tabs)
+const acts = new Set([...Object.keys(actions), 'open_tab', 'navigate', 'handle_dialog'])
 actions.wait = createWait(browser, pages, tabs, where)
 const follow = createFollow(browser, pages, tabs, dialogs)
 const independent = {
@@ -26,6 +27,8 @@ const independent = {
 const reads = { snapshot: pages.snapshot, screenshot: pages.screenshot }
 const { local } = browser.storage
 const queues = new Map()
+const acted = new Map() // when the last call that acted on each tab began
+browser.tabs.onRemoved.addListener((id) => acted.delete(id))
 let enabled = false
 let connection = null
 let problem = null
@@ -169,6 +172,7 @@ async function handle(source, { id, method, params, deadline }) {
             wanted,
             signal,
             askHost: (op, args) => askHost(source, op, args, deadline),
+            acted: acted.get(params.tabId),
           })
         },
         { where },
@@ -214,6 +218,7 @@ async function handle(source, { id, method, params, deadline }) {
     } finally {
       going.stop()
     }
+    if (acts.has(method)) acted.set(params.tabId ?? result.tabId, going.since)
     if (how) {
       if (params.tabId === undefined) going = following(result.tabId, going.since) // a new tab
       result = await withPage(result, going, queued)

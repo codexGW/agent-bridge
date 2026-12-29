@@ -25,6 +25,9 @@ pages you build or preview yourself.
   you expect isn't there yet, use `wait` with a `text` that will show, or
   with `gone: true` for one that will go. On `STALE_REF`, take a new
   snapshot and use the new ref.
+- A result lists the files it downloaded in `downloads`, with their paths.
+  If one is still `in_progress`, or is yet to come, use `wait` with
+  `download: true`.
 - A snapshot has the whole page. Use `scroll` for what loads only as it
   comes into view, such as more of a feed (`to: "bottom"` with
   `snapshot: "diff"`), or before a screenshot.

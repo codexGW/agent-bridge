@@ -11,7 +11,7 @@ import {
   unshownNote,
   until,
 } from './desktop.js'
-import { isAgentsWindow } from './tabs.js'
+import { isAgentsWindow, NOTHING } from './tabs.js'
 import { ERRORS } from './protocol.js'
 import { PAGE_MS, stale } from './pages.js'
 import { dialogs as defaultDialogs } from './dialogs.js'
@@ -175,7 +175,7 @@ export function modifierNote(events, g, away = null) {
 export const cleanupFailure = (message, cleanup) =>
   `${message} The pointer's hover couldn't be cleaned up after (${cleanup}): the page may count the pointer as still over the element until the real pointer moves.`
 
-export function createActions(browser, pages, { userOn, load, drawn }, dialogs = defaultDialogs) {
+export function createActions(browser, pages, { userOn, load, drawn, downloads }, dialogs = defaultDialogs) {
   const { framesOf, targetOf, ask, noAccess, askPage, focusedReceivers, loadIfUnloaded } = pages
   const { screenPoint, stillThere, topReceiver, receiverIn } = pages
   // ---------- acting on pages ----------
@@ -333,11 +333,14 @@ export function createActions(browser, pages, { userOn, load, drawn }, dialogs =
     for (const windowId of seen.newWindows)
       for (const t of await browser.tabs.query({ windowId }).catch(() => []))
         if (!seen.newTabs.includes(t.id)) inNew.push(t.id)
+    const files = await downloads.named(seen.downloads)
     return {
       navigated: seen.navigated,
+      ...(seen.noPage && !files.downloads ? { noPage: `${seen.noPage.slice(0, 300)}: ${NOTHING}` } : {}),
       ...(seen.addressChanged ? { addressChanged: true } : {}),
       newTabs: await describeTabs(seen.newTabs),
       ...(windows ? { newWindowTabs: await describeTabs(inNew) } : {}),
+      ...files,
       closed: seen.closed,
       domChanged: seen.domChanged === undefined ? UNKNOWN : (seen.domChanged ?? TOO_MANY),
       watchedMs: seen.ms,
@@ -1019,8 +1022,11 @@ export function createActions(browser, pages, { userOn, load, drawn }, dialogs =
     if (!entry) throw noAccess(tabId, url, 'Firefox ran nothing in it and gave no reason')
     if ('error' in entry) throw failure(`the code threw in the page: ${String(entry.error).slice(0, 1000)}`)
     // A tab the code opened shows up within a few milliseconds.
-    const { newTabs } = going.wantsPage ? await going.watched() : (await sleep(50), going.seen())
-    const opened = newTabs.length ? { newTabs: await describeTabs(newTabs) } : {}
+    const seen = going.wantsPage ? await going.watched() : (await sleep(50), going.seen())
+    const opened = {
+      ...(seen.newTabs.length ? { newTabs: await describeTabs(seen.newTabs) } : {}),
+      ...(await downloads.named(seen.downloads)),
+    }
     const tail = { ...opened, ...(await where(tabId)) }
     if (entry.result === undefined)
       return { tabId, done: `ran the code in ${place}; its value is undefined`, ...tail }

@@ -639,11 +639,16 @@ test('mismatched press flags are reported separately from the requested modifier
 // What a call on tab 9 follows it with. Its page stays, and does nothing.
 const still = { changed: false, quiet: 1000, due: false, rested: true }
 const { signal } = new AbortController()
+const downloads = { since: () => [], named: async () => ({}) }
 const following = (pages) =>
   createFollow(
     browser,
     pages,
-    { pageOf: () => ({ left: -Infinity, parsed: 1 }) },
+    {
+      pageOf: () => ({ left: -Infinity, parsed: 1 }),
+      went: async () => ({ navigated: false }),
+      downloads,
+    },
     { whileWaiting: (_tabId, task) => task },
   )(9, { signal })
 
@@ -652,7 +657,6 @@ test('a real click failure preserves both the press and unhover errors', async (
   state.tabs = [{ id: 9, windowId: 1, active: true }]
   browser.windows.update = async () => {}
   browser.webNavigation = {
-    onBeforeNavigate: event(),
     onHistoryStateUpdated: event(),
     onReferenceFragmentUpdated: event(),
   }
@@ -671,7 +675,7 @@ test('a real click failure preserves both the press and unhover errors', async (
     sent.push(action)
     return action === 'hover' ? { ok: true } : { ok: false, code: 'NOT_SENT', error: action + ' failed' }
   })
-  const { commands } = createActions(browser, pages, {})
+  const { commands } = createActions(browser, pages, { downloads })
   await assert.rejects(commands.click({ ref: 'e1', real: true }, { going: following(pages) }), {
     code: 'NOT_SENT',
     message: /press failed.*unhover failed/,
@@ -699,7 +703,6 @@ for (const [what, drawn, ...did] of [
       browser.tabs.onActivated.fire({ tabId, windowId: 1 })
     }
     browser.webNavigation = {
-      onBeforeNavigate: event(),
       onHistoryStateUpdated: event(),
       onReferenceFragmentUpdated: event(),
     }
@@ -722,7 +725,8 @@ for (const [what, drawn, ...did] of [
       if (op === 'pointer') sent.push(y === undefined ? action : `${action} ${y}`)
       return { ok: true, dialogs: [] }
     })
-    const { commands } = createActions(browser, pages, { userOn: async () => 'is on this tab now' })
+    const userOn = async () => 'is on this tab now'
+    const { commands } = createActions(browser, pages, { userOn, downloads })
     const res = await commands.click({ ref: 'e1', real: true }, { activate: true, going: following(pages) })
     assert.deepEqual(sent, did)
     assert.deepEqual(res.received, ['pointerdown', 'click'])
@@ -792,7 +796,8 @@ test('a real double click that opens and selects a child tab on the first press 
     }
     return { ok: true }
   })
-  const { commands } = createActions(browser, pages, { userOn: async () => 'is on tab 10 now, not this one' })
+  const userOn = async () => 'is on tab 10 now, not this one'
+  const { commands } = createActions(browser, pages, { userOn, downloads })
   const res = await commands.click({ ref: 'e1', real: true, count: 2 }, { going: following(pages) })
   assert.match(res.done, /The second pair wasn't sent: another tab of tab 9's window was selected$/)
   assert.equal(res.mayHaveReached, undefined)
