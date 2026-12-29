@@ -274,6 +274,60 @@ async function outline({ t, m, site, snap }) {
     r.text,
   )
 
+  // What can be acted on is listed whatever its role: a clickable row, a day in a calendar, an editable page.
+  const actionable = await t.open(site.url('/pages/actionable.html'))
+  const marked = await t.evaluate(
+    actionable,
+    `[...document.querySelectorAll('[data-x]')].map((el) => el.dataset.x)`,
+  )
+  r = await snap({ interactive: true })
+  const listed = (mark) => {
+    const [role, name] = mark.split('|')
+    const before = role === 'row' ? '-' : '[-:|]' // a row has a line of its own
+    return new RegExp(`${before} ${role}${name && ` "${esc(name)}"`} \\[ref=(e\\d+)\\]`).exec(r.text)?.[1]
+  }
+  const bodies = () => ['Editable body', 'Editable page'].map((name) => refOf(r.text, 'generic', name))
+  const editors = bodies()
+  const refs = r.text.match(/\[ref=/g).length
+  ok(
+    `interactive: lists what can be acted on whatever its role, and nothing else (${marked.length})`,
+    marked.every(listed) && editors.every(Boolean) && refs === marked.length + editors.length,
+    `${JSON.stringify(marked.filter((mark) => !listed(mark)))}, ${editors}, ${refs} refs\n${r.text}`,
+  )
+  ok(
+    "interactive: a clickable row's controls are on one line under it, and a calendar's days on one line",
+    /( *)- row "Order 1001 Pending" \[ref=e\d+\]\n\1 {2}- row: link "Pending: /.test(r.text) &&
+      /- row: gridcell "14" \[ref=e\d+\] \(selected\) \| gridcell "15" \[ref=e\d+\]$/m.test(r.text),
+    r.text,
+  )
+  const pressed = ['row|Order 1001 Pending', 'gridcell|15', 'listitem|Item with onclick']
+  for (const mark of pressed) await m.call('click', { ref: listed(mark) })
+  const hits = await t.evaluate(actionable, 'window.hits')
+  ok(
+    'interactive: refs of those elements can be clicked',
+    hits.join() === pressed.join(),
+    `${JSON.stringify(hits)}\n${r.text}`,
+  )
+  r = await snap({})
+  ok(
+    'snapshot: the full outline has refs for a button that the page calls decoration and the bodies of editable pages, and names no article by its text',
+    refOf(r.text, 'presentation', 'Button as decoration') &&
+      bodies().join() === editors.join() &&
+      /- article \[ref=e\d+\]\n *- text: Focusable article/.test(r.text),
+    `${editors}\n${r.text}`,
+  )
+  const typed = []
+  for (const ref of editors) typed.push(await m.call('type', { ref, text: 'Typed' }))
+  const held = await t.evaluate(
+    actionable,
+    `[...document.querySelectorAll('iframe')].map((f) => f.contentDocument.body.innerText.trim())`,
+  )
+  ok(
+    'interactive: typing into the body of an editable page replaces its text',
+    typed.every((x) => x.json?.verified === true) && held.join() === 'Typed,Typed',
+    `${JSON.stringify(held)}\n${typed.map((x) => x.text).join('\n')}`,
+  )
+
   return outlineTab
 }
 

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Actionable elements</title></head>
+<body>
+<!-- data-x="role|name" marks what an interactive snapshot lists, whole names included. It lists nothing else, but for the frames' own pages. -->
+<h1 data-x="heading|Orders">Orders</h1>
+<p>Plain paragraph</p>
+<p onclick="hit(this)" data-x="paragraph|Paragraph with onclick">Paragraph with onclick</p>
+<p contenteditable="true" data-x="paragraph|Editable paragraph">Editable paragraph</p>
+<ul>
+  <li>Plain item</li>
+  <li tabindex="0" data-x="listitem|Focusable item">Focusable item</li>
+  <li onclick="hit(this)" data-x="listitem|Item with onclick">Item with onclick</li>
+</ul>
+<div role="list">
+  <a href="#more" role="listitem" data-x="listitem|Link as an item">Link as an item</a>
+  <button role="presentation" data-x="presentation|Button as decoration">Button as decoration</button>
+</div>
+<details><summary role="none" data-x="none|Summary as decoration">Summary as decoration</summary>Plain details</details>
+<!-- These have a value but no name. -->
+<input role="none" value="Default text" data-x="none|">
+<select role="presentation" data-x="presentation|"><option data-x="option|Red">Red</option><option data-x="option|Blue">Blue</option></select>
+<textarea role="article" data-x="article|">Default text</textarea>
+<article>Plain article</article>
+<article tabindex="0" data-x="article|Focusable article">Focusable article</article>
+<label>Plain label</label>
+<label tabindex="0" data-x="LabelText|Focusable label">Focusable label</label>
+<img alt="Plain image" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+<img alt="Image with onclick" onclick="hit(this)" data-x="image|Image with onclick" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+<section tabindex="-1">Plain target of a skip link</section>
+<table>
+  <tr><th>Plain header</th><th tabindex="0" role="columnheader button" data-x="columnheader|Sortable header">Sortable header</th></tr>
+  <tr><td>Plain cell</td></tr>
+  <tr onclick="hit(this)" data-x="row|Order 1001 Pending"><td style="width:400px">Order 1001</td><td><a href="#1001" aria-label="Pending: payment for order 1001 has not arrived" data-x="link|Pending: payment for order 1001 has not arrived">Pending</a></td></tr>
+  <tr><td onclick="hit(this)" data-x="cell|Cell with onclick">Cell with onclick</td></tr>
+  <tr><td tabindex="0" data-x="cell|Pay">Pay <button aria-label="Pay for order 1002 now, two days before it is due" data-x="button|Pay for order 1002 now, two days before it is due"></button></td></tr>
+  <tr><td tabindex="0" data-x="cell|Show">Show <span onclick="hit(this)" aria-label="Show order 1003, which came back from the customer" data-x="generic|Show order 1003, which came back from the customer"></span></td></tr>
+  <tr><td><button data-x="button|Outer">Outer</button><table><tr onclick="hit(this)" data-x="row|Row in a row"><td>Row in a row</td></tr></table></td></tr>
+</table>
+<!-- As the arrow keys move the focus in a grid, only one part of it has tabindex 0. -->
+<table role="grid">
+  <tr><td>Plain day</td><td role="gridcell" tabindex="0" aria-selected="true" data-x="gridcell|14">14</td><td role="gridcell" tabindex="-1" data-x="gridcell|15">15</td></tr>
+  <tr><td tabindex="-1" data-x="cell|21">21</td><td><button role="gridcell" tabindex="-1" data-x="gridcell|22">22</button></td></tr>
+  <tr tabindex="-1" data-x="row|Whole week"><td>Whole week</td></tr>
+  <tr><td tabindex="">Plain cell, as its tabindex isn't a number</td></tr>
+</table>
+<!-- Two ways for a rich text editor to have a frame of its own. -->
+<iframe title="Editor" data-x="Iframe|Editor" srcdoc="<body contenteditable>Editable body</body>"></iframe>
+<iframe title="Older editor" data-x="Iframe|Older editor" srcdoc="Editable page<script>document.designMode = 'on'</script>"></iframe>
+<script>
+  window.hits = [];
+  window.hit = (el) => hits.push(el.dataset.x);
+  // Only its tabindex marks this day: a listener can't be seen.
+  document.querySelector('[data-x="gridcell|15"]').addEventListener("click", (e) => hit(e.target));
+</script>
+</body>
+</html>

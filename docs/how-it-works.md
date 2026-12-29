@@ -172,6 +172,18 @@ allows up to 30 documents, 100,000 nodes and three seconds of walker time.
 Each document also has limits of one second, 16 MiB of outline data and
 one million work units. Inaccessible frames and gaps are reported.
 
+With `interactive: true` the walk lists headings and what can be acted on.
+That covers interactive roles and, whatever their role, `a[href]`, `button`,
+`input`, `select`, `summary` and `textarea` elements, editable content,
+elements with an `onclick` attribute and, unless disabled, elements with a
+`tabindex` of 0 or more. Rows and cells count with a negative `tabindex` too,
+since a grid gives that to all but one. A page's body counts only if it is
+editable. What a row holds usually shares one line. The extension cannot see
+listeners that a page adds by script, so an element with nothing else to mark
+it is left out. So is a control inside another one, such as a button in a
+link, unless that is a custom list box, combo box or tree item. The full
+outline does show those controls.
+
 The last complete outline per tab is the basis for `diff: true`. The
 documents, `interactive` setting and subtree ref must match. Comparison
 counts duplicate lines and distinguishes reordering from an unchanged
