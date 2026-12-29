@@ -16,9 +16,10 @@ const failure = (message, code) => Object.assign(new Error(message), code ? { co
 
 const tabs = new Map() // tabId -> { rows (oldest first), bytes, dropped }
 const open = new Map() // requestId -> its row while it is in flight
-// Closed tabs: their requests' events can come a moment after onRemoved, and
-// must not bring their rows back. The newest 1,000 closed ids are remembered
-// (Firefox doesn't reuse a tab id within a session).
+// Closed tabs, and unloaded ones until they are loaded again: events of their
+// requests can come a moment later (for their icon, say), and must not bring their
+// rows back. The newest 1,000 ids are remembered (Firefox doesn't reuse a tab id
+// within a session).
 export const MAX_CLOSED = 1000
 const closed = new Set()
 
@@ -144,7 +145,7 @@ function onRemoved(tabId) {
   if (closed.size > MAX_CLOSED) closed.delete(closed.values().next().value) // the oldest
   forget(tabId)
 }
-const onUpdated = (tabId, info) => info.discarded && forget(tabId)
+const onUpdated = (tabId, { discarded }) => (discarded ? onRemoved(tabId) : closed.delete(tabId))
 
 // ---------- on and off ----------
 // With a listener at onResponseStarted, Firefox reports every responseSize

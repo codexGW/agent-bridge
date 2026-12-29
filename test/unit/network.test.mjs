@@ -360,6 +360,19 @@ test("network: a closed tab's request events that come after it closed leave not
   assert.equal(await count(), before)
 })
 
+test('network: an unloaded tab has no requests until it is loaded again, whatever comes late', async () => {
+  state.tabs.push({ id: 8, windowId: 1, url: 'https://h.example/', title: 'H' })
+  const asked = async () => rowsOf(await listed({ tabId: 8 })).map((l) => l.split(' ').at(-1))
+  fireRequest(8, 'https://h.example/', { type: 'main_frame' })
+  browser.tabs.onUpdated.fire(8, { discarded: true }, {})
+  fireRequest(8, 'https://h.example/favicon.ico', { type: 'image' })
+  assert.deepEqual(await asked(), [])
+  browser.tabs.onUpdated.fire(8, { discarded: false }, {})
+  fireRequest(8, 'https://h.example/again', { type: 'main_frame' })
+  assert.deepEqual(await asked(), ['https://h.example/again'])
+  browser.tabs.onRemoved.fire(8, {})
+})
+
 test('network: turned off, capture stops and its rows go; a background restarted while on says its rows were lost', async () => {
   stopCapture()
   fireRequest(2, 'https://b.example/while-off')
