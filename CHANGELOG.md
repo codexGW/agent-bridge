@@ -26,6 +26,8 @@
   mouse does. A menu that opened for it now closes after a click elsewhere, and
   stays open for a click in it. The page is no longer scrolled for something
   that the pointer gets to already, as that could close the menu.
+- Say `verified: false` if an editor drops line breaks of a text typed into it.
+  That passed for exact.
 - Name the files that an action downloads, with their full paths and whether
   they are complete. So do `open_tab`, `navigate` and `evaluate`. For a file
   that takes longer, `wait` with `download: true` answers once it is saved.

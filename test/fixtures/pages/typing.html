@@ -24,6 +24,14 @@
 <div id="boxed" role="group" aria-label="Boxed"></div>
 <!-- Each box takes a digit and hands the focus on to the next one. -->
 <div id="code" role="group" aria-label="Code"></div>
+<!-- It fills in the rest of a name it knows, and hands on the focus. -->
+<label>City <input id="city"></label>
+<!-- It takes no line breaks. -->
+<div id="single" contenteditable role="textbox" aria-label="Single"></div>
+<!-- It puts in the key itself, and hands on the focus as that is let go. -->
+<label>Initial <input id="initial"></label>
+<!-- As a cell of a sheet: the first key brings up a field beside it. -->
+<div id="cell" tabindex="0" role="application" aria-label="Cell"></div>
 <!-- It goes by the keys, and draws its text itself. -->
 <div id="paper" tabindex="0" role="application" aria-label="Paper"></div>
 <!-- As many editors do it: a field that is emptied at once, beside what the editor shows. -->
@@ -59,6 +67,19 @@
     Object.assign(box, { size: 1, maxLength: 1, ariaLabel: `Digit ${i}` })
     box.oninput = () => box.value && box.nextElementSibling?.focus()
     $('code').append(box)
+  }
+  $('city').onkeydown = ({ key, target }) => {
+    const name = ['Paris', 'Lima'].find((name) => name.startsWith(target.value + key))
+    if (key === 'P' || (key === 'a' && name === 'Lima')) ((target.value = name), $('notes').focus())
+  }
+  const lone = (e) => e.key.length === 1 && !e.ctrlKey
+  $('initial').onkeydown = (e) => void (lone(e) && (e.preventDefault(), (e.target.value = e.key)))
+  $('initial').onkeyup = (e) => lone(e) && $('notes').focus()
+  $('single').onkeydown = (e) => void (e.key === 'Enter' && e.preventDefault())
+  $('cell').onkeydown = (e) => {
+    if (e.key.length > 1) return
+    $('cell').after(document.createElement('input'))
+    $('cell').nextElementSibling.focus()
   }
   // An editor's text, with all of it selected or the caret at the end.
   function editor(show, text = '') {

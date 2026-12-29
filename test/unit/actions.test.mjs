@@ -10,17 +10,54 @@ import { fixture, handshake } from './transport.mjs'
 test('editableMatches: what an editable area should read after typing, as rendered', () => {
   assert.equal(editableMatches('old', 'new text', 'new text', true), true)
   assert.equal(editableMatches('old', 'new', 'new text', true), false)
+  assert.equal(editableMatches('old', 'old text', ' text', true), false)
   // Inserted at a caret, or typed over a selection, anywhere.
   assert.equal(editableMatches('abc', 'aXbc', 'X', false), true)
   assert.equal(editableMatches('abc', 'aXc', 'X', false), true)
   assert.equal(editableMatches('abc', 'Xabc', 'X', false), true)
   assert.equal(editableMatches('abc', 'abcX', 'X', false), true)
   assert.equal(editableMatches('aaa', 'aaaa', 'a', false), true)
+  assert.equal(editableMatches('a', 'aaa', 'a', false), false)
   assert.equal(editableMatches('abc', 'aXcd', 'X', false), false)
   assert.equal(editableMatches('abc', 'ABC', 'X', false), false)
   // Line breaks as rendered: one or several for a line, none at the ends.
   assert.equal(editableMatches('', 'one\n\ntwo\n', 'one\ntwo', true), true)
   assert.equal(editableMatches('x', 'one two', 'one\ntwo', true), false)
+  assert.equal(editableMatches('', 'one\ntwo', 'one\r\ntwo', true), true)
+  // Each that was typed has to be there, at the end too, and there are no others inside.
+  for (const [after, text, right] of [
+    ['hello', 'hello\n\n', false],
+    ['hello\n', 'hello\n\n', false],
+    ['hello\n\n', 'hello\n\n', true],
+    ['one\ntwo', 'one\n\ntwo', false],
+    ['one\n\n\n\ntwo', 'one\n\ntwo', true],
+    ['one\ntwo', 'onetwo', false],
+    ['\n\none', 'one', true],
+    ['one', '\none', false],
+    ['', '', true],
+    ['\n', '', true],
+    ['x', '', false],
+  ])
+    assert.equal(editableMatches('old', after, text, true), right, JSON.stringify([after, text]))
+  // Those of the text around it as well, wherever it is put.
+  for (const [before, after, text, right] of [
+    ['one\ntwo', 'one\ntwoX', 'X', true],
+    ['one\ntwo', 'onetwoX', 'X', false],
+    ['one\n\ntwo', 'one\nXtwo', 'X', true],
+    ['onetwo', 'one\ntwoX', 'X', false],
+    ['one\ntwo', 'X', 'X', true],
+    ['one\ntwo', 'oXo', 'X', true],
+    ['ab', 'a\nb', '\n', true],
+    ['ab', 'ab', '\n', false],
+    ['a', '\na', 'a\n', false],
+    ['ab', 'aXY\nb', 'XY', false],
+    ['aa', 'aa\na', 'a', false],
+    ['aa', 'aa\na', '\na', true],
+    ['aa\n', 'aa\na', 'a', true],
+    ['a\nb', 'aX\nb', 'X', true],
+    ['ab', 'ab', '', true],
+  ])
+    assert.equal(editableMatches(before, after, text, false), right, JSON.stringify([before, after, text]))
   assert.equal(editableMatches('a\u00a0b', 'a b!', '!', false), true)
 })
 

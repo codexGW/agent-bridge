@@ -3464,9 +3464,24 @@ test('what became of a text typed with real keys is told as it was seen', async 
       'the focus goes to another frame, where the last key is released',
       40,
       {},
-      at('abc', (it) => ({ reached: false, keys: it.keys - 1 })),
+      at('abc', (it) => ({ reached: false, keys: it.keys - 1, had: 3 })),
       { done: over, verified: true },
     ],
+    [
+      'the focus moves on with the last key, and the page changes the text',
+      160,
+      { becomes: (s) => (s === 'abc' ? 'ABC' : s) },
+      at('ABC', () => ({ reached: false, had: 3 })),
+      { done: over, value: 'ABC', note: changed },
+    ],
+    // It holds what was to be typed, but the page put that there.
+    ...[1, 2, null].map((had) => [
+      `the focus moves on with ${had ?? 'nobody knows which'} of the keys, and it holds the text`,
+      10,
+      {},
+      at('abc', () => ({ reached: false, had })),
+      { done: over, verified: true, note: moved },
+    ]),
     [
       'the focus goes to another frame, and the text with it',
       190,
@@ -3736,7 +3751,7 @@ test('Enter follows a text only where that went, and what became of it is told',
     ],
     [
       'the focus has moved on',
-      (it) => (it.got = (held) => held === 'abc' && (it.more.reached = false)),
+      (it) => (it.got = (held) => held === 'abc' && Object.assign(it.more, { reached: false, had: 3 })),
       /^no: the keyboard focus moved on, so Enter wasn't sent$/,
     ],
     [

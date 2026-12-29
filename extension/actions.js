@@ -52,16 +52,20 @@ export function pointGiven(at) {
 // Exactly what an editable area should read after typing: with clear, the
 // text itself; without, the earlier text with the typed text put in one
 // place, over whatever was selected there (nothing, at a caret). That is,
-// after = A + text + B where before = A + (the selection) + B: A within the
-// prefix they share, B within the suffix, found with one search. Texts are
-// compared as rendered, a line break as one, however many the editor's
-// paragraphs give it.
-const asRendered = (s) =>
-  s
+// after = A + text + B where before = A + (the selection) + B. Texts are
+// compared as rendered. Paragraphs of the editor's can give more line breaks
+// than there are, so of the typed ones there have to be at least as many, and
+// of the others some where there were some. At either end there may always be.
+function asRendered(s) {
+  const lines = s
     .replace(/\u00a0/g, ' ')
     .replace(/\r\n?/g, '\n')
-    .replace(/\n+/g, '\n')
-    .replace(/^\n+|\n+$/g, '')
+    .split('\n')
+  const breaks = new Map() // how many come before which of the other characters
+  let at = 0
+  for (const line of lines.slice(0, -1)) breaks.set((at += line.length), (breaks.get(at) ?? 0) + 1)
+  return { text: lines.join(''), breaks }
+}
 // And exactly what typing replaced: the area's stored text (its text
 // nodes', where markup line breaks don't show) after typing must be what it
 // was, with the typed text in place of what was selected when the text went
@@ -85,24 +89,33 @@ export function replacedExactly(before, after, text) {
   )
 }
 export function editableMatches(before, after, text, clear) {
-  ;[before, after, text] = [before, after, text].map(asRendered)
-  if (clear !== false) return after === text
-  const t = text.length
-  if (after.length < t || after.length - t > before.length) return false
+  ;[before, after, text] = [clear === false ? before : '', after, text].map(asRendered)
+  const end = after.text.length
+  const t = text.text.length
+  const gone = before.text.length + t - end // how much of the earlier text the typed one replaced
+  if (gone < 0 || t > end) return false
+  // How far they begin alike, and end alike.
   let p = 0
-  while (p < before.length && p < after.length && before[p] === after[p]) p++
+  while (p < end && before.text[p] === after.text[p]) p++
   let s = 0
-  while (
-    s < before.length &&
-    s < after.length &&
-    before[before.length - 1 - s] === after[after.length - 1 - s]
+  while (s < end && before.text.at(-1 - s) === after.text.at(-1 - s)) s++
+  const typed = [...text.breaks]
+  const [had, has] = [before, after].map(({ text, breaks }) =>
+    [...breaks.keys()].filter((at) => at > 0 && at < text.length),
   )
-    s++
-  const lo = Math.max(0, after.length - t - s)
-  const hi = Math.min(p, after.length - t)
-  if (lo > hi) return false
-  const i = after.indexOf(text, lo)
-  return i >= 0 && i <= hi
+  // Whether the line breaks are right with the text at i, too. Those around what it replaced
+  // may be on either side of it now, or were a part of that.
+  const fits = (i) =>
+    typed.every(([at, n]) => after.breaks.get(i + at) >= n) &&
+    has.every((at) => {
+      if (at < i || at > i + t) return before.breaks.has(at < i ? at : at - t + gone)
+      const around = at === i || at === i + t
+      return text.breaks.has(at - i) || (around && (before.breaks.has(i) || before.breaks.has(i + gone)))
+    }) &&
+    had.every((at) => (at >= i && at <= i + gone) || after.breaks.has(at < i ? at : at - gone + t))
+  for (let i = Math.max(0, end - t - s); i <= Math.min(p, end - t); i++)
+    if (after.text.startsWith(text.text, i) && fits(i)) return true
+  return false
 }
 
 // ---------- upload_file ----------
@@ -1327,13 +1340,15 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     let due // how many keys it has had in all once it has had those sent so far
     let sent
     let entered // what became of Enter
-    const look = () =>
-      (a ? a.read('typed', { id: a.b.localId }) : ask(recs.at(-1), 'typed')).catch((e) => {
+    const look = (first) =>
+      (a ? a.read('typed', { id: a.b.localId }) : ask(recs.at(-1), 'typed', { first })).catch((e) => {
         if (e.left) return { why: 'its element left the page', left: true }
         if (e.pageGone || e.gone) return { why: 'its page went away' }
         throw e
       })
     const astray = () => last.why ?? (last.reached ? null : 'the keyboard focus moved on')
+    // Whether it may have done so before all of the keys: it may do so with the last one.
+    const strayed = () => !last.why && !last.reached && !(last.had >= due - first.keys)
     const right = (s) =>
       a?.pre.kind === 'text'
         ? s.matchesSet === true
@@ -1358,7 +1373,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     async function use({ send, menuOpen }) {
       recs ??= await focusedReceivers(tabId)
       going.start(recs)
-      last = first = a ? await a.step('focus', { keys: { text, clear } }) : await look()
+      last = first = a ? await a.step('focus', { keys: { text, clear } }) : await look(true)
       // (A frame may hear only a moment later that it has the keyboard focus.)
       if (!last.reached) await until(async () => (last = await look()).reached || last.why, 500)
       if (astray())
@@ -1429,23 +1444,23 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
           release: async () => ((stillFocused = await hasFocus().catch(() => null)), release()),
         })
         // Enter may well have the page empty the field: what counts is how it was before that.
-        if (a && !submit) last = (await stateThen(a, going, look)) ?? last
+        if (a && !submit) last = (await stateThen(a, going, () => look())) ?? last
       }
       const verified = right(last)
-      const notes = verified
-        ? []
-        : [
-            last.left
-              ? LEFT
-              : last.why
-                ? 'Its page went away as it was typed into.'
-                : astray()
-                  ? 'The keyboard focus has moved on since, so what came later may have gone elsewhere. Check the page.'
-                  : field
-                    ? "It doesn't hold exactly that now: the page may have changed or turned down the text (its own input handling)."
-                    : "What became of the text can't be confirmed from here: check the page before relying on it.",
-            stillFocused === false && 'The page no longer has the keyboard focus.',
-          ].filter(Boolean)
+      const elsewhere = strayed()
+      const unlike = last.left
+        ? LEFT
+        : last.why
+          ? 'Its page went away as it was typed into.'
+          : field
+            ? "It doesn't hold exactly that now: the page may have changed or turned down the text (its own input handling)."
+            : "What became of the text can't be confirmed from here: check the page before relying on it."
+      const notes = [
+        elsewhere &&
+          'The keyboard focus has moved on since, so what came later may have gone elsewhere. Check the page.',
+        !verified && !elsewhere && unlike,
+        !verified && stillFocused === false && 'The page no longer has the keyboard focus.',
+      ].filter(Boolean)
       const value = verified || !field ? undefined : (last.value ?? last.text)
       const how = over
         ? ', replacing what it held'

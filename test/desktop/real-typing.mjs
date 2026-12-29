@@ -187,6 +187,58 @@ export async function realTyping({
         '1,2,3,4,5,6',
     r.text,
   )
+  r = [await p.type('Digit 6', '7'), await p.type('Digit 5', '8')]
+  const focused = await p.run(`document.activeElement.ariaLabel`)
+  r.push(await p.type('Initial', 'G'))
+  ok(
+    '...while of one digit, all went to its box, though that hands on the focus as well',
+    r.every(({ json }) => json?.verified === true && json.note === undefined) &&
+      focused === 'Digit 6' &&
+      (await p.run(`document.activeElement.id`)) === 'notes',
+    r.map(({ text }) => text).join('\n'),
+  )
+  for (const [city, elsewhere] of [
+    ['Paris', 'Paris'],
+    ['Lima', 'a'], // even if that is only the last one
+  ]) {
+    await p.type('Notes', '-')
+    r = await p.type('City', city)
+    ok(
+      `real typing into a field that fills in the rest itself and hands on the focus: it holds the text, and the result says that some keys may have gone elsewhere: ${city}`,
+      r.json?.verified === true &&
+        /focus has moved on since, so what came later may have gone elsewhere/.test(r.json.note) &&
+        (await p.value('city')) === city &&
+        (await p.value('notes')) === `-${elsewhere}`,
+      `${r.text}\n${await p.value('notes')}`,
+    )
+  }
+  r = await p.type('Single', 'one\n\n')
+  ok(
+    'real typing of line breaks that a page turns down: not verified',
+    r.json?.verified === false && r.json.value === 'one' && /doesn't hold exactly that now/.test(r.json.note),
+    r.text,
+  )
+  await p.run(`document.getElementById('cell').focus(), true`)
+  r = await m.call('type', { tabId: p.tabId, text: 'x'.repeat(600), real: true })
+  const inCell = await p.run(`document.querySelector('#cell + input').value.length`)
+  ok(
+    'real typing without a ref into what brings up a field for it: all of a long text goes to that',
+    !r.isError && inCell === 600,
+    `${r.text}\n${inCell}`,
+  )
+  await p.type('Notes', '-')
+  await p.run(`document.getElementById('reacts').focus(), keys.splice(0), true`)
+  r = await m.call('type', { tabId: p.tabId, text: `ab>${'c'.repeat(600)}`, real: true, submit: true })
+  keys = await p.keys()
+  ok(
+    '...but the rest of it does not follow the focus from one field into another, nor does Enter',
+    r.isError &&
+      code(r) === 'FOCUS_ELSEWHERE' &&
+      /500 of 603 characters had/.test(r.text) &&
+      (await p.value('notes')).length === 498 &&
+      !keys.some(([key]) => key === 'Enter'),
+    `${r.text}\n${(await p.value('notes')).length}`,
+  )
   const paper = { ref: refOf(p.s, 'application', 'Paper') }
   r = await m.call('type', { ...paper, text: 'x' })
   ok('setup: a page that draws its text itself takes no synthetic typing', r.isError, r.text)

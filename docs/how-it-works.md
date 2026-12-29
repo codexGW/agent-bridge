@@ -501,8 +501,9 @@ bindings to clear.
 select what it holds and sends a key for each character. With `clear: false`,
 or where there is no text field, it leaves out Control+A. Without a `ref` the
 keys go to what has the focus in the page, such as an editor that a real click
-was sent to. A text can have line breaks, which go as Shift+Enter, but no Tab
-or other control characters. Those are for `press_key`.
+was sent to. If that is no field but brings one up for the first key, as a cell
+of a sheet does, the rest goes there. A text can have line breaks, which go as
+Shift+Enter, but no Tab or other control characters. Those are for `press_key`.
 
 Code editors need this. Monaco and CodeMirror keep the text themselves and take
 input only at their own caret, so without `real: true` new text may end up
@@ -511,15 +512,19 @@ beside the old. They also indent and close brackets in what is typed.
 Up to 500 characters go at once, or fewer if they need more spare keycodes than
 there are. The rest follows once the page has had their keys and if the focus
 is still there. So a text that moves the focus, or a tab switch by the user,
-can lead no more than one such part astray, and the result says so. Firefox
-itself counts the keys a page gets (`performance.eventCounts`), so nothing in
-the page is hooked for that.
+can lead no more than one such part astray, and the result says so. It does too
+if the field holds the whole text, as one can that fills in a name itself and
+then hands on the focus. Firefox itself counts the keys a page gets
+(`performance.eventCounts`), and listeners of the add-on's own tell how many of
+them had come when the focus left. Nothing in the page is hooked for that.
 
 `verified` says that the field held exactly the text after all of its keys. If
-not, `value` is what it held. What a page draws itself can't be read back. Then
-`verified` is false, and a `screenshot` shows the text. `observed` is left out
-if the text is there as sent and neither `submit` nor `snapshot` is asked for,
-since that takes another 150 ms.
+not, `value` is what it held. In an editor there may be more line breaks than
+were typed, as its paragraphs show some of their own, but not fewer. What a
+page draws itself can't be read back. Then `verified` is false, and a
+`screenshot` shows the text. `observed` is left out if the text is there as
+sent and neither `submit` nor `snapshot` is asked for, since that takes another
+150 ms.
 
 ## Real clicks and gestures
 

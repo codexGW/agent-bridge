@@ -365,13 +365,33 @@
       const start = head.toString().length
       return { stored, start, end: start + r.toString().length }
     }
-    // How it is while real keys are sent to an element, or without one, to the page: how many
-    // keys were released there so far, and whether those to come go there.
-    function typed(el) {
-      let at = document.hasFocus() ? deepActive() : null
-      while (el && at && at !== el) at = parentOf(at)
+    // Whether a node is an element, or in it.
+    function inside(el, node) {
+      for (let n = node, i = 0; n && i < 10_000; n = parentOf(n), i++) if (n === el) return true
+      return false
+    }
+    // How it is while real keys are sent to an element, or without one, to what has the focus
+    // (first: as they begin): how many keys were released there so far, whether those to come
+    // go there, and how many had got to the element when the focus left it (had). What is no
+    // text field may hand them on to one, as a cell of a sheet does.
+    let takes = null // the last to have the focus without an element, and once a field does, that
+    let counted = {}
+    function typed(el, first) {
+      const at = document.hasFocus() ? deepActive() : null
+      if (!el && (first || !takes || typeKind(takes).kind === 'unsupported')) takes = at
       const keys = performance.eventCounts?.get('keyup') ?? Infinity // (which waits for none)
-      return { keys, reached: !!at, ...(el && readState(el)) }
+      const reached = inside(el ?? takes, at)
+      return { keys, reached, ...(el && { ...readState(el), had: counted.had }) }
+    }
+    // Counts the keys that are to come. One that moves the focus as it goes down goes elsewhere.
+    function countKeys(el) {
+      const count = (counted = {})
+      const on = { capture: true, signal: AbortSignal.timeout(60_000) }
+      let down = 0
+      let got = 0
+      window.addEventListener('keydown', () => down++, on)
+      for (const type of ['keypress', 'keyup']) window.addEventListener(type, () => (got = down), on)
+      el.addEventListener('focusout', () => (count.had = got), on)
     }
     // The files a file input holds: names and sizes.
     function fileState(el) {
@@ -705,6 +725,7 @@
           const [from, to] = clear === false ? [el.selectionStart, el.selectionEnd] : [0, el.value.length]
           lastSet.set(el, el.value.slice(0, from) + text + el.value.slice(to))
         }
+        countKeys(el)
         return { ...typed(el), before: kind === 'editable' ? replacing(el) : null }
       },
       beforeinput: (el, { data }) => ({
@@ -1370,9 +1391,9 @@
       // For actions: checks, which change nothing.
       readState: ({ id }) => withElement(id, (el) => readState(el)),
       // Once the page has no dialog to wait on, which holds its timers up.
-      typed: async ({ id }) => {
+      typed: async ({ id, first }) => {
         await new Promise((done) => clock.setTimeout(done, 0))
-        return id === undefined ? typed() : withElement(id, typed)
+        return id === undefined ? typed(null, first) : withElement(id, (el) => typed(el))
       },
       preflight: ({ id, action, text, clear, real, values, checked, count, force, at }) =>
         withElement(id, (el) => {
