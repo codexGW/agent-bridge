@@ -83,24 +83,25 @@ function askHost(source, op, args, deadline) {
 useHost((op, args) => askHost(connection, op, args))
 
 // A look at a tab's page, which read gives with what else its header says. late: the page
-// had its time and wasn't done. fresh: it may have nothing to show yet.
+// had its time and wasn't done. fresh: it may have nothing to show yet. onShown: what the
+// next diff goes by is given to it.
 const MORE = "The page wasn't done yet, so more may show up."
 const SOME = 'Some of the page, such as pictures, is still loading.'
 const lookAt =
-  (tabId, read) =>
+  (tabId, read, onShown) =>
   async ({ late, fresh, signal }) => {
     const { status } = await browser.tabs.get(tabId)
     const notes = [await dialogs.beforeRead(tabId), late ? MORE : status === 'loading' && SOME]
     signal.throwIfAborted()
     const maybe = notes.filter(Boolean).join('\n')
-    return read({ userOn: tabs.userOn, load: tabs.load, maybe, signal, fresh })
+    return read({ userOn: tabs.userOn, load: tabs.load, maybe, signal, fresh, onShown })
   }
 
 // A page that is still coming in is waited for, as after an action. For a picture of it,
 // that is until all of it has loaded, for as long.
-async function readPage(method, params, { signal, deadline }) {
+async function readPage(method, params, { signal, deadline, onShown }) {
   const { tabId, ref } = params
-  const look = lookAt(tabId, (context) => reads[method](params, context))
+  const look = lookAt(tabId, (context) => reads[method](params, context), onShown)
   const loading = async () => !signal.aborted && (await browser.tabs.get(tabId)).status === 'loading'
   if (ref != null || !(await loading())) return look({ signal })
   const { left } = tabs.pageOf(tabId)
@@ -145,6 +146,8 @@ async function handle(source, { id, method, params, deadline }) {
     if (Date.now() >= deadline)
       throw failure(ERRORS.EXPIRED, `${method} expired before its turn. Nothing was done.`)
   }
+  let shown
+  const onShown = (keep) => (shown = keep)
   const reading = Object.hasOwn(reads, method)
   const acting = Object.hasOwn(actions, method)
   const direct = Object.hasOwn(independent, method)
@@ -169,7 +172,7 @@ async function handle(source, { id, method, params, deadline }) {
         { where },
       )
     }
-    if (reading) return readPage(method, params, { signal, deadline })
+    if (reading) return readPage(method, params, { signal, deadline, onShown })
     if (!Object.hasOwn(commands, method))
       throw failure(ERRORS.UNKNOWN_COMMAND, `Unknown command "${method}" in add-on ${version}`)
     if (method === 'navigate' || method === 'close_tab') {
@@ -199,7 +202,7 @@ async function handle(source, { id, method, params, deadline }) {
   const run = async (queued) => {
     const { snapshot: how } = params
     const following = (tabId, since) => {
-      const look = how && lookAt(tabId, (context) => pages.snapshotAfter(tabId, how, context))
+      const look = how && lookAt(tabId, (context) => pages.snapshotAfter(tabId, how, context), onShown)
       return follow(tabId, { signal, deadline, look, since })
     }
     let going = following(params.tabId)
@@ -209,9 +212,14 @@ async function handle(source, { id, method, params, deadline }) {
     } finally {
       going.stop()
     }
-    if (!how) return result
-    if (params.tabId === undefined) going = following(result.tabId, going.since) // a new tab
-    return withPage(result, going, queued)
+    if (how) {
+      if (params.tabId === undefined) going = following(result.tabId, going.since) // a new tab
+      result = await withPage(result, going, queued)
+    }
+    // Only what the caller gets to see has been shown.
+    signal.throwIfAborted()
+    shown?.()
+    return result
   }
   let reply
   try {

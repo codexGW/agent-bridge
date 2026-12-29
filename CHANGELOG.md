@@ -14,9 +14,11 @@
 - Aim a real click anew if the browser moves the page meanwhile. Zen puts its
   developer toolbar over a local site as its tab is first shown, so about one
   in five real clicks in a background tab opened a moment ago missed.
-- Check once more right before a real click's press what is at the point. A
-  page can put another button there as the pointer comes over the element, and
-  that one got the click.
+- Check once more right before a real click's press what is at the point, in
+  the pages around an element's frame too. A page can put another button there
+  as the pointer comes over the element, and that one got the click.
+- Refuse a click on a checkbox or field that is covered by a link or button in
+  its own label. The link or button got the click.
 - Return from `open_tab` and `navigate` once the page is there. `loading: true`
   says that the rest of it, such as pictures, is still on its way.
 - Wait up to 10 seconds for a page that is still coming in before a snapshot

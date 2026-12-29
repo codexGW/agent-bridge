@@ -471,8 +471,8 @@ test('frame reads target exact documents, honor ref ownership, and discard incom
       },
     },
   })
-  const snapshot = () =>
-    pages.snapshot({ tabId: 1, diff: true }, { userOn: async () => 'is here', maybe: 'warning' })
+  const context = { userOn: async () => 'is here', maybe: 'warning', onShown: (keep) => keep() }
+  const snapshot = () => pages.snapshot({ tabId: 1, diff: true }, context)
   const first = await snapshot()
   assert.match(first, /warning[\s\S]+Iframe \[ref=e1\]\n {4}- button "Click" \[ref=e2\]/)
   assert.deepEqual(
@@ -543,7 +543,7 @@ function shownPage() {
       },
     },
   })
-  const context = { userOn: async () => 'is here' }
+  const context = { userOn: async () => 'is here', onShown: (keep) => keep() }
   // What is shown, after the header.
   const body = async (text) => (await text).split('\n\n').slice(1).join('\n\n')
   return {
@@ -810,15 +810,15 @@ test('after a list of changes a diff goes on from that, however it is asked for'
 
 test('a tab closed by the time its page is shown leaves nothing to compare with', async () => {
   const { context, show, look, after, close } = shownPage()
-  const { userOn } = context
+  const { onShown } = context
   const whole = /^- button "Save" \[ref=e\d+\]\n- text: Ready$/
   show('Ready')
   for (const last of [look, () => after('diff')])
     for (const next of [() => look({ diff: true }), () => after('diff')]) {
       await look()
-      context.userOn = async () => (close(), 'is elsewhere')
+      context.onShown = (keep) => (close(), keep())
       await last()
-      context.userOn = userOn
+      context.onShown = onShown
       assert.match(await next(), whole)
     }
   close()

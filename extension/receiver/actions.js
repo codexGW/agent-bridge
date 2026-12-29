@@ -5,7 +5,7 @@
     const {
       budgeted,
       spend,
-      labelsOf,
+      rectOf,
       skipTag,
       parentOf,
       shadowOf,
@@ -124,9 +124,13 @@
         return { ok: false, why: `longer than the field allows (${max} characters)` }
       return { ok: true, normalized: probe.value }
     }
+    // What in a label takes a click for itself (HTML's interactive content). The label
+    // passes any other click on it on to its control.
+    const OWN_CLICK =
+      'a[href], audio[controls], button, details, embed, iframe, img[usemap], input, label, select, textarea, video[controls]'
     // What's at the element's centre, or at another point, in the composed tree: ok if
-    // it's the element (or inside it, or one of its labels), with the point checked
-    // (CSS pixels in its document's visible area), where a real click goes.
+    // it's the element (or inside it, or a label that passes the click on to it), with the
+    // point checked (CSS pixels in its document's visible area), where a real click goes.
     function hitCheck(el, at) {
       const r = el.getBoundingClientRect()
       if (r.width < 1 || r.height < 1) return { ok: false, why: 'it has no visible size' }
@@ -141,11 +145,11 @@
         hit = inner
       }
       if (!hit) return { ok: false, why: 'nothing is at its position' }
-      const within = (a, b) => {
-        for (let n = b, i = 0; n && i < 10_000; n = parentOf(n), i++) if (n === a) return true
-        return false
+      let own = false
+      for (let n = hit, i = 0; n && i < 10_000; n = parentOf(n), i++) {
+        if (n === el || (!own && n.localName === 'label' && n.control === el)) return { ok: true, x, y }
+        own ||= n.matches(OWN_CLICK)
       }
-      if (within(el, hit) || labelsOf(el).some((l) => within(l, hit))) return { ok: true, x, y }
       return { ok: false, why: `something else covers it (a <${hit.localName}>)` }
     }
     // A control's state, without a password's text: { focused, value?,
@@ -1182,7 +1186,15 @@
           }
           return info
         }),
-      hitCheck: ({ id, at }) => withElement(id, (el) => budgeted(() => hitCheck(el, at))),
+      hitCheck: ({ id, at }) => withElement(id, (el) => hitCheck(el, at)),
+      // Where a point of the page in a frame is in this document, by the frame's box here,
+      // and whether the frame is what is there.
+      frameAt: ({ id, x, y }) =>
+        withElement(id, (el) => {
+          const box = rectOf(el, true)
+          const at = { x: box.left + x * box.scaleX, y: box.top + y * box.scaleY }
+          return { ...box, ...at, ...hitCheck(el, at) }
+        }),
       fileState: ({ id }) => withElement(id, (el) => fileState(el)),
       selectedAre: ({ id, optionIds, expect }) =>
         withElement(id, (el) =>

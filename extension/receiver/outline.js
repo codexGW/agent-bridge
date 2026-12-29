@@ -917,7 +917,6 @@
       rectOf,
       budgeted,
       spend,
-      labelsOf,
       skipTag: (tag) => SKIP_TAGS.has(tag),
       parentOf,
       shadowOf,

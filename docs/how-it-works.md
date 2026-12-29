@@ -65,12 +65,13 @@ the native port and remembers the socket and original id for the return
 trip. Two clients can use the same id without sharing a reply.
 
 The extension resolves the target tab before queueing reads and actions.
-Commands for one tab run in order. A failed command releases the next one.
-The connection, deadline and any cancellation are checked when the turn
-arrives. A cancelled call, or one whose connection ends, is also stopped
-right before its next step: a click, a key, a script, text or part of a file.
-Calls for different tabs can overlap. `handle_dialog` bypasses this queue so
-it can unblock a page. `network_requests` and `browser_api` also run directly.
+Commands for one tab run in order. A failed command releases the next one. The
+connection, deadline and any cancellation are checked when the turn arrives. A
+cancelled call, or one whose connection ends, is also stopped right before its
+next step: a click, a key, a script, text or part of a file. It doesn't wait
+for its page any longer either. Calls for different tabs can overlap.
+`handle_dialog` bypasses this queue so it can unblock a page.
+`network_requests` and `browser_api` also run directly.
 
 The extension can send an `ask` back to the host while a tool is running.
 These operations have separate ids and return as `answer` on the same port.
@@ -218,25 +219,29 @@ Browser chrome, native menus and desktop dialogs lie outside this image.
 
 ## What an action establishes
 
-Page actions check the element and its document before sending steps.
-Synthetic input works in background tabs. A page may ignore untrusted
-events. `force` directs synthetic clicks to an element even if covered.
-It cannot be combined with `real`.
+Page actions check the element and its document before sending steps. Synthetic
+input works in background tabs. A page may ignore untrusted events. `force`
+directs synthetic clicks to an element even if covered. It cannot be combined
+with `real`. A label over its own checkbox or field passes a click on, so it
+doesn't count as covering it. A link or button in that label does, as it keeps
+the click.
 
 - `done` describes the steps taken, including interruptions.
 - `verified` reports a state readback where available. For example,
-  `upload_file` checks names and sizes on the file input. Server receipt
-  is a separate question. With `snapshot` the state is read again once the page
-  is done, as the page may have changed it by then. With `submit` it is the one
-  from right before Enter, since that often empties the field. A click returns
-  `verified: false` even when the expected click event arrived.
+  `upload_file` checks names and sizes on the file input. Server receipt is a
+  separate question. With `snapshot` the state is read again once the page is
+  done, as the page may have changed it by then or put another element in its
+  place. With `submit` it is the one from right before Enter, since that often
+  empties the field. A click returns `verified: false` even when the expected
+  click event arrived.
 - `observed` records evidence such as navigation, an address change, tab
   closure, child tabs and DOM changes. The watch starts before the step and
   ends [once that has calmed down](#when-a-page-is-done), about half a second
   after the step at most. In a background tab, whose timers are held, that can
-  take up to three. With `snapshot` it goes on until the page is done.
-  `watchedMs` says how long it took. If the document disappears or shadow
-  coverage is incomplete, `domChanged` can be unknown.
+  take up to three. With `snapshot` it goes on until the page is done. With
+  `submit` it tells what Enter set off, and the page itself shows what the
+  typing did before that. `watchedMs` says how long it took. If the document
+  disappears or shadow coverage is incomplete, `domChanged` can be unknown.
 - `dialogCheck` explains a gap in dialog inspection. A successful action
   with this warning can still leave a dialog open.
 - `mayHaveReached` gives the id of another selected tab that could have
@@ -388,13 +393,14 @@ through the frame chain to screen pixels and arms a recorder on the element. It
 waits up to 1.5 seconds for trusted hover at that point. If hover fails, no
 press follows. A page may answer the hover by moving the element or showing
 something over it, such as a button. So the point is checked once more right
-before the press, and aimed at anew within the same 1.5 seconds. If it stays
-covered, nothing is pressed. The browser can move the page meanwhile. Zen, for
-example, puts its developer toolbar over a local site as its tab is first
-shown. So a page just brought forward gets two frames to learn where it is, and
-one that has moved or changed its size since is aimed at anew. Cleanup restores
-hover to the physical pointer or sends a leave event. Recorder listeners expire
-on disarm, page exit or after 15 seconds.
+before the press, in the element's document and in each page around its frame,
+and aimed at anew within the same 1.5 seconds. If it stays covered, nothing is
+pressed. The browser can move the page meanwhile. Zen, for example, puts its
+developer toolbar over a local site as its tab is first shown. So a page just
+brought forward gets two frames to learn where it is, and one that has moved or
+changed its size since is aimed at anew. Cleanup restores hover to the physical
+pointer or sends a leave event. Recorder listeners expire on disarm, page exit
+or after 15 seconds.
 
 Button presses and releases carry modifier flags. Hover carries none and
 no modifier key is pressed. The result lists `received` events and notes

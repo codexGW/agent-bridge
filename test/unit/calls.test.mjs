@@ -96,6 +96,7 @@ const page = {
   snapshot: { records: [button('Upload')] },
   viewport: { width: 800, height: 600 },
   hitCheck: { ok: true, x: 1, y: 1 },
+  frameAt: { ok: true, x: 11, y: 1, scaleX: 1, scaleY: 1, left: 10, top: 0, width: 90, height: 90, clip: {} },
   screen: { x: 0, y: 0, width: 800, height: 600, ratio: 1 },
   focusedId: 5,
   refocus: true,
@@ -238,7 +239,7 @@ await look()
 // What only looks, waits or cleans up. Anything else a call asks is a step.
 const harmless = new Set([
   ...['unloaded tab', 'windows', 'dialogs', 'frames', 'capture', 'warmup', 'viewport', 'preflight'],
-  ...['hitCheck', 'screen', 'readState', 'selectedAre', 'fileState', 'pulse'],
+  ...['hitCheck', 'frameAt', 'screen', 'readState', 'selectedAre', 'fileState', 'pulse'],
   ...['keyCheck', 'hasFocus', 'focusedId', 'focusedFrame', 'fieldFocused'],
   ...['realArm', 'realSeen', 'realDisarm', 'unhover'],
 ])
@@ -845,11 +846,11 @@ test('a page too busy to answer for some seconds is asked again', async () => {
     assert.equal(shows(result), 'After')
     assert.ok(took >= 5600 && took <= 5800, `${took} ms`)
   }
-  // One that never does is given up some time after its 10 seconds.
+  // One that never does is given up after its 10 seconds.
   const hang = () => (during = (name) => (name === 'pulse' ? new Promise(() => {}) : undefined))
   const { result, took } = await act(hang, { method: 'type', step: 'change', text: 'a' })
   assert.match(result.snapshotSkipped, /^the page didn't answer within 5 s/)
-  assert.ok(took >= 10_000 && took <= 15_100, `${took} ms`)
+  assert.ok(took >= 10_000 && took <= 10_100, `${took} ms`)
 })
 
 test("a page that can't be read is read again a moment later", async () => {
@@ -871,7 +872,7 @@ test('a page that is closed to add-ons is not asked again and again', async () =
   })
   browser.scripting.executeScript = executeScript
   assert.match(result.snapshotSkipped, /^Firefox doesn't let add-ons into the page in tab 10/)
-  assert.equal(tries, 2) // to follow it, and to read it
+  assert.equal(tries, 1)
 })
 
 test('what an action in a frame changes in the page around it is seen', async () => {
@@ -884,13 +885,16 @@ test('what an action in a frame changes in the page around it is seen', async ()
   }
   const { result: before } = await settled(send('snapshot', { tabId: 10 }))
   const [, target] = /"Inside" \[ref=(e\d+)\]/.exec(before)
-  during = (name, { documentId } = {}) => {
+  during = (name, { documentId, fresh } = {}) => {
     if (name === 'pointerClick') web.change()
     if (name === 'pulse' && documentId === inside) return { changed: false, quiet: 1000, due: false }
+    // It is busy as the click comes.
+    if (name === 'pulse' && fresh) return new Promise((resolve) => later(100, resolve))
   }
   const { result } = await settled(send('click', { ref: target }))
   during = null
   assert.equal(result.observed.domChanged, true)
+  assert.ok(result.observed.watchedMs <= 300, `${result.observed.watchedMs} ms`)
 })
 
 test('an element whose frame goes away leaves the page around it to be waited for', async () => {
@@ -1136,11 +1140,18 @@ test('what was set is read back once the page is done, if that is wanted', async
     configurable: true,
   }
   const reads = ['readState', 'selectedAre', 'fileState']
-  for (const op of reads) Object.defineProperty(page, op, state)
   page.insertText = { applied: true, before: { stored: 'b', start: 0, end: 1 } }
   const takesBack = () => {
     set = true
     web.timer(() => ((set = false), show('Refused')), 300)
+  }
+  // Another element is there instead, which may hold anything.
+  const replaces = () => {
+    set = true
+    web.timer(() => {
+      show('Replaced')
+      for (const op of reads) Object.defineProperty(page, op, { value: { stale: true }, configurable: true })
+    }, 300)
   }
   // By then there is nothing more to read, and it was right.
   const goesOn = () => {
@@ -1156,17 +1167,21 @@ test('what was set is read back once the page is done, if that is wanted', async
   ])
     for (const [setOff, snapshot, verified, sees] of [
       [takesBack, 'full', false, 'Refused'],
+      [replaces, 'full', false, 'Replaced'],
       [takesBack, null, true],
       [goesOn, 'full', true, 'New'],
     ]) {
+      for (const op of reads) Object.defineProperty(page, op, state)
       const { result } = await act(setOff, { method, step, ...params, snapshot })
       assert.equal(result.verified, verified, `${method}, ${snapshot}`)
+      assert.equal(/^Its element has left the page since/.test(result.note), setOff === replaces, method)
       if (snapshot) assert.equal(shows(result), sees)
       // Without its page that isn't read twice.
       const last = did.slice(did.lastIndexOf(step))
       if (!snapshot) assert.equal(last.filter((name) => reads.includes(name)).length, 1)
     }
   // Enter may well empty the field, so that is read before.
+  for (const op of reads) Object.defineProperty(page, op, state)
   const sent = { method: 'type', step: 'pressEnter', text: 'a', submit: true, snapshot: 'full' }
   set = true
   const { result } = await act(() => ((set = false), show('Sent')), sent)
@@ -1261,6 +1276,17 @@ test('a page that was read before a dialog came over it is shown with that', asy
   assert.equal(result.snapshotSkipped, undefined)
 })
 
+test('a page is shown after all if the dialog that kept it from being read is gone by then', async () => {
+  const { result } = await act(() => {
+    show('After')
+    open = [dialog('alert')]
+    const last = during
+    during = (name) => (name === 'dialogs' && (open = []), last(name))
+  })
+  assert.equal(shows(result), 'After')
+  assert.equal(result.dialog, undefined)
+})
+
 test('what a key sets off in the frame that has the focus is waited for', async () => {
   page.hasFocus = true
   for (const [what, focused, waited] of [
@@ -1325,6 +1351,63 @@ test('a real click is not sent to what came over its element for the pointer', a
   during = null
 })
 
+test('a real click in a frame is not sent to what came over the frame, nor to where it was', async () => {
+  page.preflight = field
+  web = newPage()
+  // A button in a frame in a frame.
+  const frames = { doc10: 1, frame10: 2 }
+  const read = (name, { documentId } = {}) => {
+    if (name !== 'snapshot') return
+    const frame = frames[documentId]
+    return { records: [frame ? { role: 'Iframe', d: 0, id: 6, frame } : button('Inside')] }
+  }
+  during = read
+  const { result: before } = await settled(send('snapshot', { tabId: 10 }))
+  const [, inside] = /"Inside" \[ref=(e\d+)\]/.exec(before)
+  const { frameAt } = page
+  const at = (x) => ({ ...frameAt, x })
+  const over = { ...frameAt, ok: false, why: 'something else covers it (a <div>)' }
+  const covered =
+    'in the page around its frame, something else covers it \\(a <div>\\)\\. Nothing was pressed'
+  for (const around of ['doc10', 'frame10'])
+    // What the page around says of the frame some ms after the pointer came over the button
+    // in it (null before that), asked for the nth time. Then where that is pressed, or why not.
+    for (const [what, says, sees] of [
+      ['nothing', () => at(11), 11],
+      ['moves away', (ms) => at(ms === null ? 11 : 31), 31],
+      ['drifts', (ms, n) => at(11 + n * 0.3), 11],
+      ['is covered for a moment', (ms) => (ms !== null && ms < 60 ? over : at(11)), 11],
+      ['is covered', (ms) => (ms === null ? at(11) : over), `^e\\d+ .* changed what is there: ${covered}`],
+      ['was covered', () => over, `^e\\d+ wasn't clicked: ${covered}`],
+      ['is cut off', () => ({ ...at(11), clip: { right: 5 } }), 'its centre is outside the visible part'],
+      [
+        'goes',
+        (ms) => (ms === null ? at(11) : { stale: true }),
+        'is stale: the frame it is in left the page',
+      ],
+    ]) {
+      let since = null
+      let n = 0
+      let x
+      during = (name, args) => {
+        if (name === 'press') x = args.x
+        if (name !== 'frameAt') return read(name, args)
+        if (did.indexOf('hover') !== did.lastIndexOf('hover')) since ??= Date.now()
+        if (args.documentId === around) return says(since && Date.now() - since, n++)
+        // The outer one passes on what the inner one says.
+        return at(args.documentId === 'doc10' ? args.x : 11)
+      }
+      did = []
+      const { result, error } = await settled(send('click', { ref: inside, real: true }))
+      const label = `its frame in ${around} ${what}`
+      assert.equal(x, typeof sees === 'number' ? sees : undefined, label)
+      if (x) assert.match(result.done, /press and release .* were sent/, label)
+      else assert.match(error.message, RegExp(sees), label)
+      assert.equal(did.includes('hover'), !/^(was|is cut)/.test(what), label)
+    }
+  during = null
+})
+
 test('a cancelled call waits for its page no longer, nor does the next one on the tab', async () => {
   page.preflight = field
   during = (name) => {
@@ -1338,6 +1421,42 @@ test('a cancelled call waits for its page no longer, nor does the next one on th
   traffic('onErrorOccurred', 'xmlhttprequest', { error: 'NS_ERROR' })
   await settled(send('snapshot', { tabId: 10 }))
   assert.ok(Date.now() - start <= 1050, `${Date.now() - start} ms`)
+})
+
+test('a call that is cancelled or out of time does not wait for a page that hangs', async () => {
+  page.preflight = field
+  for (const [what, op, method, read] of [
+    ['as it is followed', 'pulse', 'type', false],
+    ['as it is read', 'snapshot', 'type', false],
+    ['as what was set is read back', 'readState', 'type', true],
+    ['as its state is read', 'readState', 'set_checked', true],
+    ['as its last changes are asked for', 'pulse', 'click', true],
+  ])
+    for (const ms of [undefined, 2000]) {
+      web = newPage()
+      show('Before')
+      let done = false
+      let hung = false
+      during = (name) => {
+        if (name === 'change' || name === 'pointerClick') done = true
+        // Whether it has been read by then.
+        if (!hung && !(done && name === op && read === did.slice(0, -1).includes('snapshot'))) return
+        if (!hung && !ms) later(500, cancelLast)
+        hung = true
+        // From then on it answers nothing any more.
+        if (['pulse', 'snapshot', 'readState'].includes(name)) return new Promise(() => {})
+      }
+      did = []
+      const start = Date.now()
+      const params = { ref, text: 'a', checked: true, snapshot: 'full' }
+      const { result } = await settled(send(method, params, ms))
+      const took = Date.now() - start
+      during = null
+      assert.ok(took >= 500 && took <= (ms ?? 700) + 20, `${what}: ${took} ms`)
+      const skipped = !read && 'the call had no time left for it'
+      if (ms) assert.equal(result.snapshotSkipped ?? false, skipped, what)
+      else assert.equal(result, undefined)
+    }
 })
 
 test('the keyboard is free for the next call once a key or real click has been watched', async () => {
@@ -1632,17 +1751,43 @@ test('a call that went around the queue of its tab returns the page from within 
 })
 
 test('a page read for a cancelled call, or too late for its call, does not count as shown', async () => {
-  for (const [held, ms] of [[cancelLast], [() => new Promise((resolve) => later(1000, resolve)), 1000]]) {
-    await act(() => show('Before'))
+  page.preflight = field
+  const unseen = async (method, params, then, ms) => {
+    during = null
+    show('Before')
+    await look()
     show('Unseen')
-    during = (name) => name === 'snapshot' && held()
-    const { result: unseen } = await settled(send('click', { ref, snapshot: 'diff' }, ms))
-    assert.equal(unseen.snapshot, undefined)
+    did = []
+    during = then
+    const { result } = await settled(send(method, params, ms))
     during = null
     await settled(new Promise((resolve) => later(1000, () => resolve(true))))
-    const { result } = await settled(send('click', { ref, snapshot: 'diff' }))
-    assert.match(result.snapshot, /\+ - button "Unseen".*\n- - button "Before"/)
+    return result
   }
+  const listed = async (what) => {
+    const { result } = await settled(send('click', { ref, snapshot: 'diff' }))
+    assert.match(result.snapshot, /\+ - button "Unseen".*\n- - button "Before"/, what)
+  }
+  const late = (name) => name === 'snapshot' && new Promise((resolve) => later(1000, resolve))
+  assert.equal((await unseen('click', { ref, snapshot: 'diff' }, late, 1000)).snapshot, undefined)
+  await listed('too late')
+  // Cancelled at whatever it waits for, from the reading on until its reply.
+  for (const [method, params, most] of [
+    ['click', { ref, snapshot: 'diff' }, 6],
+    ['set_checked', { ref, checked: true, snapshot: 'diff' }, 7],
+    ['type', { ref, text: 'a', snapshot: 'full' }, 7],
+    ['snapshot', { tabId: 10 }, 3],
+  ])
+    for (let at = 0, cancelled = true; cancelled; at++) {
+      cancelled = false
+      await unseen(method, params, () => {
+        const from = did.indexOf('snapshot')
+        if (from >= 0 && did.length - 1 === from + at) ((cancelled = true), cancelLast())
+      })
+      const what = `${method}, cancelled at ${did[did.indexOf('snapshot') + at]} (${at})`
+      if (cancelled) await listed(what)
+      else assert.equal(at, most, what)
+    }
 })
 
 test('turning the bridge off stops a running call too', async () => {

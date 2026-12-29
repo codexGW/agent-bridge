@@ -569,11 +569,12 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // from the changes an action returned, if those came last. 'whole', for an action,
   // compares with the whole page as last shown, whatever the options were.
   // The context's fresh: nothing (undefined) is given of a page with nothing to show yet.
+  // Its onShown is given what to keep for the next diff, to be run once the caller has this.
   async function snapshot(
     { tabId, maxChars = 30_000, interactive = false, urls = true, ref, diff = false },
     context,
   ) {
-    const { load, signal, fresh } = context
+    const { load, signal, fresh, onShown } = context
     const reloaded = await loadIfUnloaded(tabId, load, signal)
     const cap = Math.max(1000, Math.min(Number(maxChars) || 30_000, 200_000))
     const busy = new Map()
@@ -606,20 +607,22 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const header = await headerOf(tabId, page, context, { reloaded, scope })
     // The diff baseline is everything read of these documents with these
     // options, whether or not maxChars cut what was shown; an incomplete
-    // snapshot leaves none, nor does a tab closed by now. Nobody sees a cancelled
+    // snapshot leaves none, nor does a tab closed by then. Nobody sees a cancelled
     // one, so it changes nothing.
     signal?.throwIfAborted()
     const key = keyOf(page, { interactive, urls, ref })
     const prev = baselines.get(tabId)
     const base = diff && !ofWhole && !gaps.length && prev?.key === key ? prev.lines : null
     const changes = base && changesText(header, diffLines(base, lines), cap)
-    const open = receivers.has(top.documentId)
-    if (gaps.length || !open || changes?.cut) baselines.delete(tabId)
-    else baselines.set(tabId, { key, lines })
-    if (ref == null && open) {
-      const complete = !!whole && !whole.gaps.length && !changes?.cut
-      looks.set(tabId, { documentId: top.documentId, lines: all, complete, interactive, urls })
-    }
+    onShown(() => {
+      const open = receivers.has(top.documentId)
+      if (gaps.length || !open || changes?.cut) baselines.delete(tabId)
+      else baselines.set(tabId, { key, lines })
+      if (ref == null && open) {
+        const complete = !!whole && !whole.gaps.length && !changes?.cut
+        looks.set(tabId, { documentId: top.documentId, lines: all, complete, interactive, urls })
+      }
+    })
     if (changes) return changes.text
     const note = ofWhole
       ? "\n(No list of changes: this page is new, wasn't read in full or changed too much. Here it is.)"
@@ -658,7 +661,9 @@ export function createPages(browser, dialogs = defaultDialogs) {
     room = Math.min(room, 2_000)
     const cut = removed.findIndex((line) => (room -= line.length + 1) < 0)
     if (cut >= 0) removed.splice(cut, Infinity, `… and ${removed.length - cut} more gone`)
-    if (receivers.has(last.documentId)) looks.set(tabId, { ...last, lines, listed: true })
+    context.onShown(
+      () => receivers.has(last.documentId) && looks.set(tabId, { ...last, lines, listed: true }),
+    )
     return changesText(header, { added, removed, moved }, Infinity).text
   }
 
@@ -865,6 +870,21 @@ export function createPages(browser, dialogs = defaultDialogs) {
     return { mimeType: `image/${format}`, data: url.slice(url.indexOf(',') + 1), note }
   }
 
+  // Where a point of the page in a frame is in the page around it now, by its frame element
+  // there (owner): { x, y, scaleX, scaleY and its box }, with ok, or why the pointer doesn't
+  // get to the frame there.
+  async function outside(ref, owner, at) {
+    const rec = receivers.get(owner.documentId)
+    const r =
+      rec?.receiverId === owner.receiverId &&
+      (await ask(rec, 'frameAt', { id: owner.localId, ...at }).catch((e) => {
+        if (!e.gone) throw e
+      }))
+    if (!r || r.stale) throw stale(ref, 'the frame it is in left the page')
+    return r.ok ? r : { ...r, why: `in the page around its frame, ${r.why}` }
+  }
+
+  // Where to click an element on the screen, for the host, and in each page on the way there.
   async function screenPoint(a, ref) {
     const nothing = 'Nothing was pressed or clicked.'
     const hit = await a.read('hitCheck', { id: a.b.localId })
@@ -876,27 +896,18 @@ export function createPages(browser, dialogs = defaultDialogs) {
     if (frame?.documentId !== a.b.documentId)
       throw stale(ref, `tab ${a.tabId} no longer shows the page it came from`)
     let documentId = a.b.documentId
+    const frames = [] // from the element's outwards: its element, the point in it and around it
     const within = (lo, v, hi) => (lo == null || v >= lo) && (hi == null || v < hi)
     while (frame.frameId !== 0) {
-      const o = owners.get(documentId)
-      if (!o)
+      const owner = owners.get(documentId)
+      if (!owner)
         throw failure(
           `can't place ${ref}'s frame in the page: take a snapshot that shows the frame, then try again. ${nothing}`,
         )
-      const rec = receivers.get(o.documentId)
-      let at
-      try {
-        at =
-          rec?.receiverId === o.receiverId
-            ? await ask(rec, 'rect', { id: o.localId, content: true })
-            : { stale: true }
-      } catch (e) {
-        if (!e.gone) throw e
-        at = { stale: true }
-      }
-      if (at.stale) throw stale(ref, 'the frame it is in left the page')
-      x = at.left + x * at.scaleX
-      y = at.top + y * at.scaleY
+      const from = { x, y }
+      const at = await outside(ref, owner, from)
+      ;({ x, y } = at)
+      frames.push({ owner, from, x, y })
       scaleX *= at.scaleX
       scaleY *= at.scaleY
       const shown =
@@ -908,8 +919,9 @@ export function createPages(browser, dialogs = defaultDialogs) {
         throw failure(
           `${ref} wasn't clicked: its centre is outside the visible part of the frame it is in. ${nothing}`,
         )
-      documentId = o.documentId
-      frame = byId.get(o.frameId)
+      if (!at.ok) throw failure(`${ref} wasn't clicked: ${at.why}. ${nothing}`)
+      documentId = owner.documentId
+      frame = byId.get(owner.frameId)
       if (frame?.documentId !== documentId) throw stale(ref, 'the frame it is in changed')
     }
     const s = await ask(await topReceiver(a.tabId, top), 'screen')
@@ -928,7 +940,19 @@ export function createPages(browser, dialogs = defaultDialogs) {
       cssX: x,
       cssY: y,
       inDoc: { x: hit.x, y: hit.y, tx: near(scaleX), ty: near(scaleY) },
+      frames,
     }
+  }
+
+  // Whether the pointer still gets to the element at the point that screenPoint gave: ok, or
+  // why not, or neither if a frame it is in has moved.
+  async function stillThere(a, ref, { inDoc, frames }) {
+    const [hit, ...around] = await Promise.all([
+      a.read('hitCheck', { id: a.b.localId, at: inDoc }),
+      ...frames.map(({ owner, from }) => outside(ref, owner, from)),
+    ])
+    const { why } = [hit, ...around].find((r) => !r.ok) ?? {}
+    return { why, ok: !why && around.every((r, i) => Math.hypot(r.x - frames[i].x, r.y - frames[i].y) < 1) }
   }
 
   // The receivers of the tab's top document and of the frames in it, one in the other,
@@ -953,6 +977,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
   return {
     tabFor,
     screenPoint,
+    stillThere,
     askPage,
     focusedReceivers,
     topReceiver,

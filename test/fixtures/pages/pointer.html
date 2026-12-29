@@ -4,6 +4,9 @@
   div { position: relative; height: 50px }
   button { position: absolute; width: 220px; height: 40px }
   button[hidden] { display: none }
+  section { position: relative; height: 200px; transform: scale(.75); transform-origin: 0 0 }
+  section > button { inset: 0; width: auto; height: auto }
+  iframe { width: 600px; height: 200px; border: 0 }
 </style></head>
 <body>
 <!-- What each control does as the pointer comes over it, or as its press ends. -->
@@ -13,7 +16,7 @@
 <div><button id="hover">Works on the hover</button></div>
 <div><button id="release">Works on the release</button></div>
 <main id="out" aria-label="Out"></main>
-<iframe src="/pages/pointer-frame.html" title="Frame"></iframe>
+<section><iframe src="/pages/pointer-frame.html" title="Frame"></iframe><button hidden>Over the frame</button></section>
 <script>
   const $ = (id) => document.getElementById(id)
   const show = (text) => $('out').append(Object.assign(document.createElement('p'), { textContent: text }))

@@ -1794,6 +1794,29 @@ try {
       r.json?.observed.domChanged === true && r.page.includes('text: Got a'),
       r.text,
     )
+    // The page around the element's frame does it.
+    r = await realOn('Moves its frame')
+    ok(
+      'a real click on an element whose frame is then moved: it is clicked where it is by then',
+      /^clicked/.test(r.json?.done) && r.page.includes('Clicked Moves its frame'),
+      r.text,
+    )
+    r = await realOn('Covers its frame')
+    const around = (await m.call('snapshot', { tabId: json.tabId })).text
+    ok(
+      'a real click on an element whose frame is then covered is refused, and what covers it gets no press',
+      r.isError &&
+        code(r) === 'NOT_REACHED' &&
+        /in the page around its frame, something else covers it \(a <button>\)/.test(r.text) &&
+        !around.includes('Clicked Over the frame'),
+      `${r.text}\n${around}`,
+    )
+    r = await realOn('Covers its frame')
+    ok(
+      '...and is refused at once when that is asked for again',
+      r.isError && /wasn't clicked: in the page around its frame, something else covers it/.test(r.text),
+      r.text,
+    )
     await m.call('close_tab', { tabId: json.tabId })
   }
   const quiet = await t.mcp(['--no-activate'])

@@ -663,6 +663,7 @@ test('a real click failure preserves both the press and unhover errors', async (
         ok: true,
       },
     screenPoint: async () => ({ x: 10, y: 20, inDoc: {} }),
+    stillThere: async () => ({ ok: true }),
   }
   const sent = []
   useHost(async (op, { action }) => {
@@ -715,6 +716,7 @@ for (const [what, drawn, ...did] of [
         return { events: [{ type: 'pointerover' }, { type: 'pointerdown' }, { type: 'click' }], moved }
       },
       screenPoint: async () => ({ x: 10, y, inDoc: {} }),
+      stillThere: async () => ({ ok: true }),
     }
     useHost(async (op, { action, y }) => {
       if (op === 'pointer') sent.push(y === undefined ? action : `${action} ${y}`)
@@ -768,6 +770,7 @@ test('a real double click that opens and selects a child tab on the first press 
       return { ok: true }
     },
     screenPoint: async () => ({ x: 10, y: 20, inDoc: {} }),
+    stillThere: async () => ({ ok: true }),
   }
   useHost(async (op, { action }) => {
     if (op === 'dialogs') return { ok: true, dialogs: [] }

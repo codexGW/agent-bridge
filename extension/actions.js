@@ -176,7 +176,8 @@ export const cleanupFailure = (message, cleanup) =>
   `${message} The pointer's hover couldn't be cleaned up after (${cleanup}): the page may count the pointer as still over the element until the real pointer moves.`
 
 export function createActions(browser, pages, { userOn, load }, dialogs = defaultDialogs) {
-  const { framesOf, targetOf, ask, noAccess, askPage, focusedReceivers, screenPoint, loadIfUnloaded } = pages
+  const { framesOf, targetOf, ask, noAccess, askPage, focusedReceivers, loadIfUnloaded } = pages
+  const { screenPoint, stillThere } = pages
   // ---------- acting on pages ----------
   // An action resolves its ref (its document must be the one its frame shows
   // now, else STALE_REF), asks the page whether the element can take the
@@ -238,8 +239,11 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         }
         if (v?.stale)
           throw ran.length
-            ? failure(
-                `${ref}'s element left the page during the ${tool}, ${sofar()}; the steps that ran may have had their effect. Take a new snapshot.`,
+            ? Object.assign(
+                failure(
+                  `${ref}'s element left the page during the ${tool}, ${sofar()}; the steps that ran may have had their effect. Take a new snapshot.`,
+                ),
+                { left: true },
               )
             : stale(ref, 'its element left the page; nothing was done')
         return v
@@ -572,14 +576,17 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   }
 
   // What was set as the page reads it back: right after, and with its page wanted, once that
-  // is done and has been read, as the page may have changed it by then. If it can't be read
-  // any more (the page went on to another one, say), what it was at first.
+  // is done and has been read, as the page may have changed it by then, or put another
+  // element in its place (left). If that can't be told any more (the page went on to another
+  // one, say), what it was at first.
   async function readBack(going, read) {
     const first = await read()
     if (!going.wantsPage) return first
     await going.watched()
-    return read().catch(() => first)
+    return going.within(read).catch((e) => (e.left ? { left: true } : first))
   }
+  const LEFT =
+    'Its element has left the page since: the page may have put another one in its place. Check what that holds.'
 
   async function type({ ref, text, clear = true, submit = false }, { going, signal } = {}) {
     text = String(text ?? '')
@@ -604,7 +611,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       const after = await typed()
       // Verified only if the command ran and the whole text read back is
       // exactly what it should be.
-      const readable = (s) => s?.editable && !s.textCut && typeof s.text === 'string'
+      const readable = (s) => s.editable === true && !s.textCut && typeof s.text === 'string'
       verified =
         ins.applied === true &&
         readable(after) &&
@@ -613,7 +620,9 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         replacedExactly(ins.before, after.stored, text)
       if (!verified)
         extra = {
-          note: 'The editor changed or turned down the text (its own input handling); take a snapshot to see what it holds.',
+          note: after.left
+            ? LEFT
+            : 'The editor changed or turned down the text (its own input handling); take a snapshot to see what it holds.',
           ...(readable(after) ? { value: after.text.slice(0, 200) } : {}),
         }
     } else {
@@ -648,7 +657,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         extra = { note: `the field keeps it in its own form: ${JSON.stringify(after.value)}` }
       if (!verified)
         extra = {
-          note: 'The page changed the value after it was set (its own input handling).',
+          note: after.left ? LEFT : 'The page changed the value after it was set (its own input handling).',
           ...(!password && typeof after.value === 'string' ? { value: after.value.slice(0, 200) } : {}),
         }
     }
@@ -710,7 +719,9 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       ...(verified
         ? {}
         : {
-            note: 'The page changed the selection after it was made (its own handling); take a snapshot to see it.',
+            note: after.left
+              ? LEFT
+              : 'The page changed the selection after it was made (its own handling); take a snapshot to see it.',
           }),
       ...(await where(a.tabId)),
     }
@@ -734,7 +745,8 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         `${ref} wasn't clicked: ${hit.why ?? "it couldn't be checked"}. It was scrolled into view first; click with force: true clicks it anyway.`,
       )
     const { pc, observed } = await clickAndWatch(a, going, false)
-    const after = pc.gone ? null : await a.read('readState', { id: a.b.localId }).catch(() => null)
+    const read = () => a.read('readState', { id: a.b.localId })
+    const after = pc.gone ? null : await going.within(read).catch(() => null)
     // The three states the check before the click and the snapshot see:
     // a native box's indeterminate, or aria-checked="mixed", reads as mixed.
     const now =
@@ -796,7 +808,9 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       ...(verified
         ? {}
         : {
-            note: "The file input doesn't hold exactly those files now: the page may have taken them, or turned them down. Take a snapshot to see before uploading them again.",
+            note: after.left
+              ? LEFT
+              : "The file input doesn't hold exactly those files now: the page may have taken them, or turned them down. Take a snapshot to see before uploading them again.",
           }),
       ...(await where(a.tabId)),
     }
@@ -1155,10 +1169,9 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         const s = await seen()
         if (!s?.moved) {
           if (!s?.events.some((e) => HOVER.has(e.type))) return
-          const check = a.read('hitCheck', { id: a.b.localId, at: point.inDoc })
-          const [hit] = await Promise.all([check, watch()])
-          if (hit.ok) return true
-          over = hit.why
+          const [now] = await Promise.all([stillThere(a, ref, point), watch()])
+          if (now.ok) return true
+          over = now.why
         }
         // It may be elsewhere by now, or free again in a moment.
         await aim().then(

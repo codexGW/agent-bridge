@@ -3,7 +3,13 @@
 <body>
 <!-- A key shows its effect from a timer. -->
 <label>Inside <input></label>
+<!-- As the pointer comes over these, the page around does something with the frame. -->
+<button id="shifts">Moves its frame</button>
+<button id="covers">Covers its frame</button>
 <script>
+  document.getElementById('shifts').onmouseenter = () => (frameElement.style.marginLeft = '300px')
+  document.getElementById('covers').onmouseenter = () => (frameElement.nextElementSibling.hidden = false)
+  addEventListener('click', (e) => document.body.append(`Clicked ${e.target.textContent}`))
   document.querySelector('input').onkeydown = (e) => setTimeout(() => document.body.append(`Got ${e.key}`), 300)
 </script>
 </body></html>

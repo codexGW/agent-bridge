@@ -157,14 +157,14 @@ afresh even during the one-minute backoff after an unavailable result.
   none at 450. Half a second also covers the usual delay before a search or a
   save. An agent that misses a change needs another call, which takes longer
   than the wait. The clicks took half a second in the middle, instead of 0.7.
-- **Closing a socket cancels its call.** The host sends `cancel` with the id
-  of a call it relayed and has not answered. Layer 6 aborts that call's
-  signal, as it does for every running call when the connection ends. The
-  lower layers check the signal right before each step that changes
-  something. Nobody receives the refusal. If the extension hears of it before
-  a snapshot or `network_requests` finishes, the diff baseline and the history
-  stay as they were. An extension that doesn't know `cancel` ignores the
-  message, so the protocol number is unchanged.
+- **Closing a socket cancels its call.** The host sends `cancel` with the id of
+  a call it relayed and has not answered. Layer 6 aborts that call's signal, as
+  it does for every running call when the connection ends. The lower layers
+  check the signal right before each step that changes something. Nobody
+  receives the refusal. If the extension hears of it before the reply goes out,
+  the diff baseline and the history of requests stay as they were. An extension
+  that doesn't know `cancel` ignores the message, so the protocol number is
+  unchanged.
 - **An action's diff covers the whole page.** Its baseline is the last
   snapshot of the page, whatever that showed. An interactive outline leaves
   out text, which is often all that an action changes. So layer 3 reads all of

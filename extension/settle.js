@@ -37,6 +37,7 @@ export function createFollow(browser, pages, { pageOf }, dialogs) {
     let current = null // when the tab left for the page it shows, if that is a new one
     let looked = -Infinity // when the page was last read
     let page // what look gave of it
+    let unread // why the page couldn't be read after a step, unless a dialog kept it
     let end // when it has had its time
     let failed = 0
 
@@ -180,16 +181,17 @@ export function createFollow(browser, pages, { pageOf }, dialogs) {
         }
       }
     }
-    // Waits, but not past the call's time, nor while a dialog holds the page up: it may
-    // answer meanwhile, but its timers stand still.
-    function waiting(wait) {
+    // Waits, but not once the call is cancelled or out of time, nor while a dialog holds the
+    // page up: it may answer meanwhile, but its timers stand still.
+    async function waiting(wait) {
+      signal.throwIfAborted()
       const over = new AbortController()
       const time = AbortSignal.timeout(Math.max(0, deadline - Date.now()))
-      const late = new Promise((_, reject) =>
-        time.addEventListener('abort', () => reject(Error('the call had no time left for it'))),
-      )
       const until = AbortSignal.any([signal, time, over.signal])
-      return dialogs.whileWaiting(tabId, Promise.race([wait(until), late])).finally(() => over.abort())
+      const ended = new Promise((_, reject) =>
+        until.addEventListener('abort', () => reject(Error('the call had no time left for it'))),
+      )
+      return dialogs.whileWaiting(tabId, Promise.race([wait(until), ended])).finally(() => over.abort())
     }
 
     return {
@@ -197,7 +199,9 @@ export function createFollow(browser, pages, { pageOf }, dialogs) {
       wantsPage: !!look,
       page: () => page,
       // turn: runs that in its turn, if it has none yet.
-      read: (turn = (run) => run()) => waiting((until) => turn(() => read(until))),
+      read: (turn = (run) => run()) =>
+        unread ? Promise.reject(unread) : waiting((until) => turn(() => read(until))),
+      within: waiting,
       listen,
       stop,
       seen: () => seen,
@@ -220,15 +224,20 @@ export function createFollow(browser, pages, { pageOf }, dialogs) {
       // and undefined if the page couldn't be asked.
       async watched(release = () => {}) {
         done = Date.now()
-        await before
         const wait = async (until) => {
+          await before
           await watch(until)
           await release()
           if (look && !seen.closed) await read(until)
         }
-        await ask(() => waiting(wait))
+        await ask(() =>
+          waiting(wait).catch((e) => {
+            if (!e.found) unread = e
+            throw e
+          }),
+        )
         const same = !changed && acted && recs === acted
-        const told = same && (await ask(() => pulse({ end: true })))
+        const told = same && (await ask(() => waiting(() => pulse({ end: true }))))
         return { ...seen, domChanged: changed || (told || {}).newRoot, ms: Date.now() - started }
       },
     }
