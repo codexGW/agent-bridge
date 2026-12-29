@@ -138,7 +138,7 @@ export const TOOLS = [
       download: {
         type: 'boolean',
         description:
-          'Until every download that began since the last action on the tab has ended, or if there is none, the next one',
+          'Until every download, of any tab, that began since the last action on this one has ended, or if there is none, the next one. verified: false if one failed',
       },
       seconds: { type: 'integer', minimum: 1, maximum: 45, default: 20, description: 'The longest to wait' },
       snapshot,

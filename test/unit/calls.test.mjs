@@ -1215,6 +1215,28 @@ test('what a call returns with its page tells of all that came until that was do
   )
 })
 
+test('what setting a value opens or downloads is told with the page', async () => {
+  for (const [i, [method, params]] of [
+    ['type', { text: 'abc' }],
+    ['select_option', { option: 'one' }],
+    ['upload_file', { paths: ['/a.txt'] }],
+  ].entries()) {
+    const id = 80 + i
+    const opens = () => (begins(id), browser.tabs.onCreated.fire({ id: 20, openerTabId: 10, windowId: 2 }))
+    const { result } = await act(() => (opens(), later(50, () => ends(id))), {
+      method,
+      step: 'change',
+      ...params,
+    })
+    assert.deepEqual(result.downloads, [saved(id)], method)
+    assert.deepEqual(
+      result.newTabs.map((tab) => tab.tabId),
+      [20],
+      method,
+    )
+  }
+})
+
 test('what was set is read back once the page is done, if that is wanted', async () => {
   let set
   const state = {

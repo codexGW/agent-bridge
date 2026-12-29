@@ -373,6 +373,12 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     }
   }
 
+  // What a step opened or downloads, for a result that tells no more of what it set off.
+  const openedBy = async (seen) => ({
+    ...(seen.newTabs.length ? { newTabs: await describeTabs(seen.newTabs) } : {}),
+    ...(await downloads.named(seen.downloads)),
+  })
+
   // The result's tail: where the tab is now, and where the user is.
   async function where(tabId) {
     const tab = await browser.tabs.get(tabId).catch(() => null)
@@ -803,11 +809,13 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
   // What was set as the page reads it back: right after, and with its page wanted, once that
   // is done and has been read, as the page may have changed it by then, or put another
   // element in its place. If that can't be told any more, what it was at first (once).
+  // opened: what the page opened or downloads by then, for the result.
   async function readBack(a, going, read) {
     const first = await stateNow(read)
-    if (first.left || !going.wantsPage) return first
-    await going.watched()
-    return (await stateThen(a, going, read)) ?? { ...first, once: true }
+    if (!going.wantsPage) return first
+    const opened = await openedBy(await going.watched())
+    const then = first.left ? first : await stateThen(a, going, read)
+    return { ...(then ?? { ...first, once: true }), opened }
   }
   const LEFT =
     'Its element has left the page since: the page may have put another one in its place. Check what that holds.'
@@ -901,6 +909,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       done: `typed ${text.length} character${text.length === 1 ? '' : 's'} into ${ref}, ${how}${enter ? ', then pressed Enter (synthetic keydown, keypress and keyup)' : ''}`,
       verified,
       ...extra,
+      ...after.opened,
       ...(submit && !enter ? { submitted: 'no: its element left the page before Enter was pressed' } : {}),
     }
     if (enter) {
@@ -957,6 +966,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         after,
         'The page changed the selection after it was made (its own handling); take a snapshot to see it.',
       ),
+      ...after.opened,
       ...(await where(a.tabId)),
     }
   }
@@ -1045,6 +1055,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         after,
         "The file input doesn't hold exactly those files now: the page may have taken them, or turned them down. Take a snapshot to see before uploading them again.",
       ),
+      ...after.opened,
       ...(await where(a.tabId)),
     }
   }
@@ -1121,11 +1132,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     if ('error' in entry) throw failure(`the code threw in the page: ${String(entry.error).slice(0, 1000)}`)
     // A tab the code opened shows up within a few milliseconds.
     const seen = going.wantsPage ? await going.watched() : (await sleep(50), going.seen())
-    const opened = {
-      ...(seen.newTabs.length ? { newTabs: await describeTabs(seen.newTabs) } : {}),
-      ...(await downloads.named(seen.downloads)),
-    }
-    const tail = { ...opened, ...(await where(tabId)) }
+    const tail = { ...(await openedBy(seen)), ...(await where(tabId)) }
     if (entry.result === undefined)
       return { tabId, done: `ran the code in ${place}; its value is undefined`, ...tail }
     // The value itself, as JSON carries it; past the size limit, the start of

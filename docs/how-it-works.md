@@ -428,17 +428,20 @@ but one that watches for its end to come into view loads nothing.
 
 Firefox tells the add-on of every download, but not which tab began it. So
 `observed.downloads` lists all that began since the step, and `open_tab`,
-`navigate` and `evaluate` list those that began since the call. Each has its
-`id`, the full path in `file`, its `state` (`in_progress`, `complete` or
-`interrupted`), the `bytes` so far, an `error` if it failed and its address.
-One that the user or another agent begins at the same moment is listed too.
+`navigate` and `evaluate` list those that began since the call. `type`,
+`select_option` and `upload_file` list any only with `snapshot` or `submit`, as
+they don't watch the page otherwise. Each has its `id`, the full path in
+`file`, its `state` (`in_progress`, `complete` or `interrupted`), the `bytes`
+so far, an `error` if it failed and its address. One that the user or another
+agent begins at the same moment is listed too.
 
 An action waits for a download to end, for half a second at most as for
 anything else, so a small file is usually there with the answer, about 0.17
 seconds after the click. For others `wait` with `download: true` answers once
-every download since the last action on the tab has ended, or if there is none
-yet, the next one. It goes by when each began, so it makes no difference if one
-has ended by the time of the call. `verified` says whether all are complete.
+every download since the last action on the tab has ended, in whichever tab it
+began, or if there is none yet, the next one. It goes by when each began, so it
+makes no difference if one has ended by the time of the call. `verified` says
+whether all are complete.
 
 A tab leaves its page only once an answer has something to show. For a download
 or an empty answer it stays, and `navigated` is `false`. If no download is

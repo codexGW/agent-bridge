@@ -131,8 +131,17 @@ export async function downloads({ t, m, site, ok }) {
   const front = await all('front', true)
   const back = await all('back', false)
 
-  let r = await m.call('evaluate', { tabId: back, expression: "save(made('by code'), 'code')" })
+  const { text: listed } = await m.call('snapshot', { tabId: back })
+  const format = /- combobox "Format" \[ref=(e\d+)\]/.exec(listed)?.[1]
+  let r = await m.call('select_option', { ref: format, option: 'PDF', snapshot: 'full' })
   let [file] = onDisk(r.json?.downloads)
+  ok(
+    'downloads: select_option with its page names what the choice saved',
+    r.json?.verified === true && whole(file, 'back-chosen.csv', 'PDF'),
+    r.text,
+  )
+  r = await m.call('evaluate', { tabId: back, expression: "save(made('by code'), 'code')" })
+  ;[file] = onDisk(r.json?.downloads)
   ok('downloads: evaluate names what its code saved', whole(file, 'back-code.csv', 'by code'), r.text)
 
   const start = Date.now()
