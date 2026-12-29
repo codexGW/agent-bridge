@@ -901,13 +901,12 @@ export function createPages(browser, dialogs = defaultDialogs) {
     return r.ok ? r : { ...r, why: `in the page around its frame, ${r.why}` }
   }
 
-  // Where to click an element (spot: at which point of it): the pixel of the screen, for the
-  // host, and where that is in each page on the way there. label: of the label that gets the
-  // click there, if one does.
+  // Where the pointer gets to an element (spot: at which point of it): the pixel of the
+  // screen, for the host, and where that is in each page on the way there. label: of the
+  // label that gets it there, if one does. Throws why it doesn't.
   async function screenPoint(a, ref, spot) {
-    const nothing = 'Nothing was pressed or clicked.'
     const hit = await a.read('hitCheck', { id: a.b.localId, at: spot })
-    if (!hit.ok) throw failure(`${ref} wasn't clicked: ${hit.why ?? "it couldn't be checked"}. ${nothing}`)
+    if (!hit.ok) throw failure(hit.why)
     let { x, y, ratio } = hit // ratio: the screen's pixels to one of that page
     let [scaleX, scaleY] = [1, 1] // the frames' scale, from the element's document to the top one
     const { top, byId } = await framesOf(a.tabId)
@@ -921,7 +920,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
       const owner = owners.get(documentId)
       if (!owner)
         throw failure(
-          `can't place ${ref}'s frame in the page: take a snapshot that shows the frame, then try again. ${nothing}`,
+          "its frame can't be placed in the page; take a snapshot that shows the frame, then try again",
         )
       const at = await outside(ref, owner, { x, y, ratio })
       frames.push({ owner, inner: ratio, ...at })
@@ -933,20 +932,15 @@ export function createPages(browser, dialogs = defaultDialogs) {
         within(at.top, y, at.top + at.height) &&
         within(at.clip.left, x, at.clip.right) &&
         within(at.clip.top, y, at.clip.bottom)
-      if (!shown)
-        throw failure(
-          `${ref} wasn't clicked: the point to click is outside the visible part of the frame it is in. ${nothing}`,
-        )
-      if (!at.ok) throw failure(`${ref} wasn't clicked: ${at.why}. ${nothing}`)
+      if (!shown) throw failure('that point of it is outside the visible part of the frame it is in')
+      if (!at.ok) throw failure(at.why)
       documentId = owner.documentId
       frame = byId.get(owner.frameId)
       if (frame?.documentId !== documentId) throw stale(ref, 'the frame it is in changed')
     }
     const s = await ask(await topReceiver(a.tabId, top), 'screen')
     if (!within(0, x, s.width) || !within(0, y, s.height))
-      throw failure(
-        `${ref} wasn't clicked: the point to click is outside the page's visible area. ${nothing}`,
-      )
+      throw failure("that point of it is outside the page's visible area")
     const pixel = { x: Math.round((s.x + x) * s.ratio), y: Math.round((s.y + y) * s.ratio) }
     // That can be half a pixel off, where something else may be.
     let at = { x: pixel.x / s.ratio - s.x, y: pixel.y / s.ratio - s.y }

@@ -22,7 +22,7 @@ test('UTF-8 lines and native frames survive split headers, code points, batches 
     const feed = native
       ? createNativeDecoder((m) => found.push(m))
       : lines((line) => found.push(JSON.parse(line)))
-    for (let i = 0; i < chunks.length; ) {
+    for (let i = 0; i < chunks.length;) {
       const size = i < 40 ? 1 : 1009
       feed(chunks.subarray(i, i + size))
       i += size
@@ -177,7 +177,7 @@ for (const how of ['EOF', 'SIGTERM', 'SIGINT']) {
 }
 
 integration(
-  'MCP negotiates, lists 18 tools, validates before connecting and reports NOT_RUNNING',
+  'MCP negotiates, lists 19 tools, validates before connecting and reports NOT_RUNNING',
   async (t) => {
     const f = fixture(t)
     const m = f.mcp()
@@ -208,6 +208,7 @@ integration(
         'screenshot',
         'scroll',
         'click',
+        'hover',
         'type',
         'select_option',
         'set_checked',
@@ -302,6 +303,8 @@ integration(
       ['open_tab', { url: 'https://example.org/', agentsWindow: true, active: true }],
       ['click', { ref: 'e1', button: 'left', modifiers: ['Control', 'Meta', 'Alt', 'Shift'], count: 2 }],
       ['click', { ref: 'e1', real: true, at: [0, 7.5] }],
+      ['hover', { ref: 'e1', real: true, at: [0, 7.5] }],
+      ['hover', { ref: 'e1', real: false, at: [0, 7.5], snapshot: 'diff' }],
       ['type', { ref: 'e1', text: 'values', clear: false, submit: true }],
       ['select_option', { ref: 'e1', options: Array(100).fill('x') }],
       ['set_checked', { ref: 'e1', checked: false, snapshot: 'diff' }],
@@ -319,7 +322,7 @@ integration(
       m.send({ id: 'test', method: 'tools/call', params: { name, arguments: args } })
       const forwarded = await host.read()
       assert.equal(forwarded.protocol, protocol)
-      assert.equal(forwarded.method, args.at ? 'click_at' : name)
+      assert.equal(forwarded.method, name === 'click' && args.at ? 'click_at' : name)
       assert.deepEqual(
         forwarded.params,
         args.real || ['press_key', 'handle_dialog'].includes(name) ? { ...args, activate: false } : args,

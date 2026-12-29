@@ -1515,7 +1515,7 @@ try {
     'a real click on an element the page covers is refused, and nothing is sent: the element gets nothing, nothing is pressed anywhere in the page',
     r.isError &&
       /something else covers it/.test(r.text) &&
-      /nothing was sent/.test(r.text) &&
+      /Nothing was sent/.test(r.text) &&
       got(await rc.events(), 'covered').length === 0 &&
       nothingPressed(await rc.events()),
     `${r.text}\n${JSON.stringify(await rc.events())}`,
@@ -1941,8 +1941,124 @@ try {
     )
     await m.call('close_tab', { tabId })
   }
+  // The pointer over elements: hover.html shows things as it comes, by its styles too.
+  {
+    const url = site.url('/pages/hover.html')
+    const { json, page } = await m.call('open_tab', { url, active: true, snapshot: 'full' })
+    const { tabId } = json
+    const ctx = await one(url)
+    const refIn = (text, role, name) =>
+      new RegExp(`- ${role}${name ? ` "${name}"` : ''} \\[ref=(e\\d+)\\]`).exec(text ?? '')?.[1]
+    // What a call came to, and what the page heard of the pointer.
+    async function over(ref, more = {}, tool = 'hover') {
+      await inPage(ctx, 'moves.length = clicks.length = 0')
+      const answer = await m.call(tool, { ref, real: true, snapshot: 'diff', ...more })
+      const then = JSON.parse(await inPage(ctx, 'JSON.stringify({ moves, clicks })'))
+      return { ...answer, ...then, show: `${answer.text}\n${answer.page}\n${JSON.stringify(then)}` }
+    }
+    pointerBefore = pointerNow()
+    r = await over(refIn(page, 'link', 'Styled menu'))
+    const first = refIn(r.page, 'link', 'First item')
+    ok(
+      "a real hover: what the page's styles show for the pointer is there with the answer, and the pointer itself where it was",
+      /^put the pointer over e\d+: X11 motion events, sent to its window at its centre \(\d+, \d+ on the screen\), which the element was seen to get; the pointer itself wasn't moved$/.test(
+        r.json?.done,
+      ) &&
+        !!first &&
+        r.moves.length > 0 &&
+        r.moves.every((e) => e[3]) &&
+        r.json.observed.domChanged === false &&
+        /a snapshot shows that\.$/.test(r.json.note) &&
+        pointerNow() === pointerBefore,
+      r.show,
+    )
+    await sleep(600)
+    const stays = await inPage(ctx, `document.querySelector('.styled').matches(':hover')`)
+    for (const real of [false, true]) {
+      r = await over(first, { real }, 'click')
+      ok(
+        `...it stays there, so ${real ? 'a real' : 'a synthetic'} click gets to what shows`,
+        stays && r.clicks[0]?.[0] === 'first',
+        r.show,
+      )
+    }
+
+    // The synthetic pointer has to tell a page just what the real one does.
+    const heard = {}
+    for (const real of [false, true]) {
+      r = await over(refIn(page, 'link', 'Scripted menu'), { real })
+      const second = refIn(r.page, 'link', 'Second item')
+      const steps = []
+      for (const ref of [
+        second,
+        refIn(page, 'link', 'Other menu'),
+        refIn(page, 'generic', 'tip'),
+        refIn(page, 'canvas'),
+      ])
+        steps.push(await over(ref, { real }))
+      heard[real] = steps.map(({ moves }) => moves.map((e) => [...e.slice(0, 3), e[6]].join(' ')))
+      ok(
+        `the pointer goes into a menu, on to another one, to a tip and away, ${real ? 'for real' : 'by events'}: each shows and goes`,
+        /^-.*link "Second item"[^]*^-.*link "Third item"[^]*^-.*tooltip/m.test(
+          steps.map((s) => s.page).join('\n'),
+        ),
+        steps.map((s) => s.show).join('\n'),
+      )
+    }
+    ok(
+      '...of which the page hears the same both ways, in the same order',
+      heard.false.every((step) => step.length >= 6) &&
+        JSON.stringify(heard.false) === JSON.stringify(heard.true),
+      JSON.stringify(heard, null, 1),
+    )
+
+    r = await over(refIn(page, 'row'))
+    const rename = refIn(r.page, 'button', 'Rename')
+    r = rename && (await over(rename, {}, 'click'))
+    ok(
+      'a button that shows only while the pointer is over its row can be clicked for real after a hover',
+      r?.json?.received.includes('click') && r.clicks[0]?.[0] === 'rename',
+      r?.show,
+    )
+    r = await over(refIn(page, 'button', 'In the frame'))
+    ok("a real hover reaches into a frame, for its page's styles too", /\+.*Frame tip/.test(r.page), r.show)
+    await m.call('close_tab', { tabId })
+
+    const userTab = await t.selectedUrl()
+    const back = await realTab('hovered')
+    await chromeBox()
+    r = await m.call('hover', { ref: back.R('Copy'), real: true })
+    await chromeBoxOff()
+    ok(
+      'a real hover that is refused: the tab selected before is selected again, and the page has no pointer over it',
+      r.isError &&
+        code(r) === 'NOT_REACHED' &&
+        /the pointer wasn't put over e\d+: the browser's window doesn't see it .* was selected again/s.test(
+          r.text,
+        ) &&
+        (await t.selectedUrl()) === userTab &&
+        !(await hovered(back.ctx, 'copy')),
+      `${r.text}\n${await t.selectedUrl()}`,
+    )
+    r = await m.call('hover', { ref: back.R('Copy'), real: true })
+    ok(
+      'a real hover in a background tab: the tab is made the selected one, which the result says',
+      /selected tab of its window/.test(r.json?.broughtForward) &&
+        (await t.selectedUrl()) === back.url &&
+        (await hovered(back.ctx, 'copy')) &&
+        nothingPressed(await back.events()),
+      r.text,
+    )
+    await m.call('browser_api', { method: 'tabs.update', args: [rb.tabId, { active: true }] })
+  }
   const quiet = await t.mcp(['--no-activate'])
   const rq = await realTab('no-activate')
+  r = await quiet.call('hover', { ref: rq.R('Copy'), real: true })
+  ok(
+    '--no-activate: nor is the pointer put over an element in a background tab',
+    r.isError && code(r) === 'NOT_IN_FRONT' && /--no-activate/.test(r.text),
+    r.text,
+  )
   r = await quiet.call('click', { ref: rq.R('Copy'), real: true })
   await sleep(300)
   ok(

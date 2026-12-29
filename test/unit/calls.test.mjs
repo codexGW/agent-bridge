@@ -272,6 +272,8 @@ const steps = {
   click: [{ ref, count: 2 }, 'scroll', 'pointerClick', 'pointerClick'],
   'click, then its page': [{ ref, snapshot: 'interactive' }, 'scroll', 'pointerClick', 'snapshot'],
   'click, real': [{ ref, real: true, count: 2 }, 'scroll', 'hover', 'hover', 'pressButton', 'pressButton'],
+  hover: [{ ref }, 'scroll', 'hover'],
+  'hover, real': [{ ref, real: true }, 'scroll', 'hover', 'hover'],
   type: [
     { ref, text: 'a', submit: true },
     'focus',
@@ -326,7 +328,8 @@ for (const [name, [params, ...expected]] of Object.entries(steps)) {
       const told = /^(input )?(change)?/.exec(after(whole))[0]
       assert.equal(after(await run(at)), told, `cancelled at ${whole[at]} (${at})`)
       // The page sees the pointer leave too, so that only undoes a hover.
-      assert.equal(did.includes('unhover'), did.includes('hover'), `cancelled at ${whole[at]} (${at})`)
+      if (method === 'click')
+        assert.equal(did.includes('unhover'), did.includes('hover'), `cancelled at ${whole[at]} (${at})`)
     }
   })
 }
@@ -335,6 +338,7 @@ test('a call cancelled behind another in its tab or at the keyboard never starts
   for (const [ahead, held, method, params, step] of [
     [['snapshot', { tabId: 10 }], 'snapshot', 'close_tab', { tabId: 10 }, 'close'],
     [['click', { ref, real: true }], 'press', 'press_key', { tabId: 20, key: 'a' }, 'keyCheck'],
+    [['press_key', { tabId: 20, key: 'a' }], 'key a', 'hover', { ref, real: true }, 'hover'],
   ])
     for (const cancelled of [false, true]) {
       did = []
@@ -372,6 +376,27 @@ test('a cancelled snapshot does not count as the last one, nor does a cancelled 
   assert.equal(await run('network_requests', { clear: true }, 'windows'), undefined)
   assert.match(await run('network_requests', { clear: true }), /Kept for this tab: 1 request/)
   assert.match(await run('network_requests'), /No requests kept/)
+})
+
+test('a call whose turn at the keyboard comes after its deadline sends nothing', async () => {
+  page.preflight = field
+  for (const [method, params, step] of [
+    ['press_key', { tabId: 20, key: 'b' }, 'key b'],
+    ['click', { ref, real: true }, 'press'],
+    ['hover', { ref, real: true }, 'hover'],
+  ]) {
+    let behind
+    did = []
+    during = (name) => {
+      if (name !== 'key a') return
+      behind = send(method, params, 300)
+      return new Promise((resolve) => setTimeout(resolve, 500))
+    }
+    assert.equal((await settled(send('press_key', { tabId: 20, key: 'a' }))).error, undefined)
+    during = null
+    assert.equal((await settled(behind)).error?.code, 'EXPIRED', method)
+    assert.ok(!did.includes(step), method)
+  }
 })
 
 test('a call that has begun goes on past its deadline', async () => {
@@ -1511,7 +1536,7 @@ test('a real click in a frame is not sent to what came over the frame, nor to wh
       [
         'is cut off',
         () => ({ left: 10, clip: { right: 5 } }),
-        'the point to click is outside the visible part',
+        'that point of it is outside the visible part',
       ],
       [
         'goes',
@@ -1590,7 +1615,8 @@ test('a real click is checked where its pixel is, in its page and in those aroun
     during = null
     assert.match(result.done, /press and release .* were sent/)
     assert.deepEqual([pressed, asked], [pixel, { inside, frame10: inFrame, doc10: inTab }])
-    assert.equal(did.filter((name) => name === 'screen').length, 1, 'aimed once')
+    const then = did.slice(did.indexOf('scroll'))
+    assert.equal(then.filter((name) => name === 'screen').length, 1, 'aimed once')
   }
   Object.assign(page, { off: 0, hitCheck, screen })
 })
@@ -1612,26 +1638,37 @@ test('a click goes to the point of its element that was asked for', async () => 
       'preflight scroll pointerClick',
       /^double-clicked e\d+: synthetic .* events at 5, 7\.5 in it,/,
     ],
-    [{ real: true }, 'preflight scroll hitCheck', /to e\d+'s window at 5, 7\.5 in it \(1, 1 on the screen\)/],
+    [
+      { method: 'hover' },
+      'preflight scroll hover',
+      /^put the pointer over e\d+: synthetic .* events at 5, 7\.5 in it$/,
+    ],
+    [
+      { method: 'hover', real: true },
+      'preflight scroll',
+      /^put the pointer .* sent to its window at 5, 7\.5 in it \(1, 1 on the screen\)/,
+    ],
+    [{ real: true }, 'preflight scroll', /to e\d+'s window at 5, 7\.5 in it \(1, 1 on the screen\)/],
   ]) {
     const got = []
     during = (name, args = {}) => {
       if (args.at || args.point) got.push([name, args.at])
-      if (name === 'pointerClick') return { where: 'at 5, 7.5 in it', point: { x: 1, y: 1 }, dblclick: true }
+      if (['pointerClick', 'hover'].includes(name) && args.name)
+        return { where: 'at 5, 7.5 in it', point: { x: 1, y: 1 }, dblclick: true }
     }
-    const { result } = await settled(send('click_at', { ref, at: [5, 7.5], ...more }))
+    const { method = 'click_at', ...params } = more
+    const { result } = await settled(send(method, { ref, at: [5, 7.5], ...params }))
     during = null
     assert.match(result.done, done)
     for (const name of steps.split(' '))
       assert.deepEqual(got.find((g) => g[0] === name)?.[1], [5, 7.5], `${name} for ${JSON.stringify(more)}`)
-    // It is checked, then found on the screen; then the pointer goes to that pixel, wherever
-    // that is in the element.
+    // It is found on the screen; then the pointer goes to that pixel, wherever that is in
+    // the element, and a click there is checked by that.
     if (more.real)
-      assert.deepEqual(got.filter(([name]) => name === 'hitCheck').slice(0, 3), [
-        ['hitCheck', [5, 7.5]],
-        ['hitCheck', [5, 7.5]],
-        ['hitCheck', undefined],
-      ])
+      assert.deepEqual(
+        got.filter(([name]) => name === 'hitCheck').map((g) => g[1]),
+        more.method ? [[5, 7.5]] : [[5, 7.5], undefined],
+      )
   }
   page.hitCheck = hitCheck
   did = []
@@ -1650,21 +1687,24 @@ test('a click that would go to something else is refused, and nothing waited for
   web = newPage()
   await look()
   const why = 'something else covers it (a <p>)'
-  const first = `${ref} wasn't clicked: ${why}. It was scrolled into view first; `
-  const force = 'click with force: true clicks it anyway, with the events sent to the element itself.'
+  const force = 'Click with force: true clicks it anyway, with the events sent to the element itself.'
+  let scrolled = true
   during = (name, args) =>
-    (name === 'pointerClick' && !args.force && { refused: why }) ||
-    (name === 'hitCheck' && { ok: false, why })
+    (name === 'pointerClick' && !args.force && { refused: why }) || (name === 'scroll' && { scrolled, why })
   for (const [method, more, then] of [
     ['click', {}, force],
     ['click', { count: 2 }, force],
     ['set_checked', { checked: true }, force],
-    ['click', { real: true }, 'nothing was sent.'],
+    ['click', { real: true }, 'Nothing was sent.'],
   ]) {
     did = []
     const start = Date.now()
     const { error } = await settled(send(method, { ref, ...more }))
-    assert.equal(error.message, first + then)
+    assert.equal(
+      error.message,
+      `${ref} wasn't clicked: ${why}. ${scrolled ? 'It was scrolled into view first. ' : ''}${then}`,
+    )
+    scrolled = !scrolled
     assert.ok(Date.now() - start <= 50, `${Date.now() - start} ms`)
     assert.ok(
       !did.includes('hover') && did.filter((name) => name === 'pointerClick').length === (more.real ? 0 : 1),
@@ -1673,6 +1713,210 @@ test('a click that would go to something else is refused, and nothing waited for
   const { result } = await settled(send('click', { ref, force: true }))
   assert.match(result.done, /, then a click, all sent to the element itself \(force\)$/)
   during = null
+})
+
+test('what the pointer gets to already is not scrolled, which in a frame is up to those around it', async () => {
+  page.preflight = field
+  web = newPage()
+  const read = (name, { documentId } = {}) => {
+    if (name !== 'snapshot') return
+    if (documentId === 'inner10') return { records: [button('Inside')] }
+    return { records: [{ role: 'Iframe', d: 0, id: 6, frame: documentId === 'doc10' ? 1 : 2 }] }
+  }
+  during = read
+  const { result: before } = await settled(send('snapshot', { tabId: 10 }))
+  const [, inside] = /"Inside" \[ref=(e\d+)\]/.exec(before)
+  during = null
+  await look()
+  const { frameAt } = page
+  const over = { ...frameAt, ok: false, why: 'something else covers it (a <div>)' }
+  for (const [what, target, around, unless] of [
+    ['of the page itself', ref, {}, true],
+    ['in a frame that is in reach', inside, {}, true],
+    ['in a frame that is covered', inside, { frame10: () => over }, false],
+    ['in a frame in one that is covered', inside, { doc10: () => over }, false],
+    ['in a frame that is cut off', inside, { doc10: () => ({ ...frameAt, clip: { right: 5 } }) }, false],
+    [
+      'in a frame below what the page shows',
+      inside,
+      { doc10: () => ({ ...frameAt, y: 700, height: 900 }) },
+      false,
+    ],
+    ['in a frame that is gone', inside, { doc10: () => ({ stale: true }) }, false],
+  ])
+    for (const [method, more] of [
+      ['click', { at: [2, 3] }],
+      ['hover', { at: [2, 3] }],
+      ['set_checked', { checked: true }],
+    ]) {
+      let asked
+      during = (name, args) => {
+        if (name === 'scroll') asked = [args.unless, args.at]
+        return name === 'frameAt' ? around[args.documentId]?.() : undefined
+      }
+      did = []
+      const { error } = await settled(send(method, { ref: target, ...more }))
+      assert.equal(error, undefined, what)
+      assert.deepEqual(asked, [unless, more.at], `${method}, ${what}`)
+      // What isn't in a frame costs no more than the step itself.
+      if (target === ref) assert.ok(!did.includes('hitCheck') && !did.includes('screen'), method)
+    }
+  during = null
+})
+
+test('the pointer is put over an element by what its page is told, wherever its tab is', async () => {
+  const over = (setOff) => act(setOff, { method: 'hover', step: 'hover', back: true })
+  page.hover = { where: 'at its centre' }
+  let { result } = await over(() => {})
+  assert.deepEqual(did.filter(isStep), ['scroll', 'hover', 'snapshot'])
+  assert.equal(result.done, `put the pointer over ${ref}: synthetic pointer and mouse events at its centre`)
+  assert.equal(result.verified, false)
+  assert.equal(
+    result.note,
+    "The page's scripts are told of it, but its styles (:hover) don't follow it. If something should show, use real: true.",
+  )
+  assert.equal(result.broughtForward, undefined)
+  // What shows only a while later is waited for.
+  ;({ result } = await over(() => web.timer(() => show('Menu'), 300)))
+  assert.equal(shows(result), 'Menu')
+  assert.equal(result.observed.domChanged, true)
+  assert.match(result.note, /don't follow it\.$/)
+  delete page.hover
+
+  // Refused once it is in view, or as the events are about to be sent, or before anything.
+  for (const [at, says, real] of [
+    ['scroll', { why: 'something else covers it (a <p>)' }],
+    ['scroll', { why: 'something else covers it (a <p>)' }, true],
+    ['hover', { refused: 'something else covers it (a <p>)' }],
+    ['preflight', { refuse: "it's hidden" }],
+  ]) {
+    during = (name) => name === at && says
+    did = []
+    const start = Date.now()
+    const { error } = await settled(send('hover', { ref, real }))
+    assert.equal(
+      error.message,
+      says.refuse
+        ? `can't put the pointer over ${ref}: it's hidden. Nothing was done.`
+        : `the pointer wasn't put over ${ref}: something else covers it (a <p>).`,
+    )
+    assert.ok(did.at(-1) === at && Date.now() - start <= 30, `${did} ${Date.now() - start} ms`)
+  }
+  during = null
+  for (const real of [false, true]) {
+    did = []
+    const { error } = await settled(send('hover', { ref, real, at: [1] }))
+    assert.equal(error.message, 'at must be [x, y], in CSS pixels. Nothing was done.')
+    assert.deepEqual(did.filter(isStep), [])
+  }
+})
+
+test('a real hover leaves the pointer over its element, which was seen to get it', async () => {
+  page.preflight = field
+  const { hitCheck } = page
+  const label = { ...hitCheck, where: 'on its label', label: 9 }
+  for (const [found, words] of [
+    [
+      { ...hitCheck, where: 'at 5, 7.5 in it' },
+      'at 5, 7.5 in it (1, 1 on the screen), which the element was seen to get',
+    ],
+    [label, 'on its label (1, 1 on the screen), which its label was seen to get'],
+  ]) {
+    web = newPage()
+    page.hitCheck = found
+    // It is watched from before the pointer comes, though no page is asked for.
+    during = (name) => name === 'hover' && did.filter((s) => s === name).length === 1 && void web.change()
+    did = []
+    const { result } = await settled(send('hover', { ref, real: true, at: [5, 7.5] }))
+    during = null
+    assert.equal(
+      result.done,
+      `put the pointer over ${ref}: X11 motion events, sent to its window ${words}; the pointer itself wasn't moved`,
+    )
+    assert.equal(result.verified, false)
+    assert.equal(result.observed.domChanged, true)
+    assert.match(result.note, /^It stays there until .*moves over it\.$/)
+    assert.deepEqual(did.filter(isStep), ['scroll', 'hover', 'hover'])
+    assert.ok(did.includes('realDisarm') && !did.includes('unhover'))
+  }
+  page.hitCheck = hitCheck
+  web = newPage()
+  // What shows for the pointer may well come over the element.
+  during = (name, { point } = {}) => name === 'hitCheck' && point && { ok: false, why: 'something covers it' }
+  const { result } = await settled(send('hover', { ref, real: true }))
+  during = null
+  assert.match(
+    result.note,
+    /moves over it\. What only the page's styles show doesn't change its DOM: a snapshot/,
+  )
+})
+
+test("a real hover that doesn't get there is undone, and says so", async () => {
+  page.preflight = field
+  const seen = Object.getOwnPropertyDescriptor(page, 'realSeen')
+  const gets = (events) => Object.defineProperty(page, 'realSeen', { value: { events }, configurable: true })
+  const { hitCheck } = page
+  const { update, query } = browser.tabs
+  const not = `the pointer wasn't put over ${ref}: `
+  for (const [what, set, says, steps] of [
+    [
+      'covered as it is looked for on the screen',
+      () => (page.hitCheck = { ok: false, why: 'something else covers it (a <p>)' }),
+      RegExp(`^${not}something else covers it \\(a <p>\\)\\.$`),
+      ['scroll'],
+    ],
+    [
+      'not seen by the browser',
+      () => gets([]),
+      RegExp(
+        `^${not}the browser's window doesn't see it at its point \\(1, 1 on the screen\\).* may be over it\\.$`,
+      ),
+      ['scroll', 'hover', 'hover', 'hover', 'hover'],
+    ],
+  ]) {
+    web = newPage()
+    set()
+    did = []
+    const { error } = await settled(send('hover', { ref, real: true }))
+    assert.match(error.message, says, what)
+    assert.deepEqual(did.filter(isStep), steps, what)
+    assert.equal(did.includes('unhover'), steps.length > 1, what)
+    Object.defineProperty(page, 'realSeen', seen)
+    page.hitCheck = hitCheck
+  }
+  // The tab that was selected before is selected again.
+  gets([])
+  const selected = []
+  tabs[0].active = false
+  tabs.push({ ...tabs[0], id: 11, active: true })
+  browser.tabs.query = async () => tabs.filter((tab) => tab.windowId === 1 && tab.active)
+  browser.tabs.update = async (id) => {
+    selected.push(id)
+    for (const tab of tabs) if (tab.windowId === 1) tab.active = tab.id === id
+    browser.tabs.onActivated.fire({ tabId: id, windowId: 1 })
+  }
+  const { error } = await settled(send('hover', { ref, real: true }))
+  assert.deepEqual(selected, [10, 11])
+  assert.match(
+    error.message,
+    / \(Tab 10 had been made its window's selected tab for that; tab 11, selected before, was selected again\.\)$/,
+  )
+  // With activate: false (--no-activate) it isn't selected at all.
+  selected.length = 0
+  const { error: refused } = await settled(send('hover', { ref, real: true, activate: false }))
+  assert.deepEqual(selected, [])
+  assert.match(
+    refused.message,
+    /the pointer reaches only that tab; .*--no-activate.* So the pointer was sent nowhere\.$/,
+  )
+  Object.defineProperty(page, 'realSeen', seen)
+  // One that gets there leaves the tab selected, which the result says.
+  const { result } = await settled(send('hover', { ref, real: true }))
+  assert.deepEqual(selected, [10])
+  assert.equal(result.broughtForward, 'it was made the selected tab of its window')
+  Object.assign(browser.tabs, { update, query })
+  tabs.pop()
+  tabs[0].active = true
 })
 
 test('a real click on what is under its label is told by what that label gets', async () => {
@@ -1752,16 +1996,18 @@ test('a call that is cancelled or out of time does not wait for a page that hang
     }
 })
 
-test('the keyboard is free for the next call once a key or real click has been watched', async () => {
+test('the keyboard is free for the next call once a key, real click or hover has been watched', async () => {
   page.hasFocus = true
   for (const [method, params, step] of [
     ['press_key', { tabId: 10, key: 'a' }, 'key a'],
     ['click', { ref, real: true }, 'press'],
+    ['hover', { ref, real: true }, 'hover'],
   ]) {
     const at = {}
     let second
     during = (name) => {
-      if (name === step || name === 'key b') at[name] = Date.now()
+      if (at[name] || (name !== step && name !== 'key b')) return
+      at[name] = Date.now()
       if (name === step) ((second = send('press_key', { tabId: 20, key: 'b' })), ask(0, 3000))
     }
     const { result } = await settled(send(method, { ...params, snapshot: 'full' }))

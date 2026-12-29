@@ -10,7 +10,7 @@ versions, keyboard layout, display scale and any unexpected focus change.
 
 - [ ] Follow the [installation steps](../README.md#install-and-configure-mcp)
   in the test account. Check that the button is blue with no badge and
-  the MCP client lists 18 tools. Start without `--no-activate`.
+  the MCP client lists 19 tools. Start without `--no-activate`.
 - [ ] From the checkout, serve the test pages on loopback. Keep this
   terminal open. Use the printed URL followed by each filename below.
 
@@ -94,6 +94,10 @@ get fresh refs. Compare the results with the actual page and browser UI.
   `screenshot` of the first canvas by `ref`, click a point of it with `at` and
   compare that with the last entry of `window.got`. Its border is 3 pixels
   wide.
+- [ ] On `hover.html`, call `hover` with `snapshot: "diff"` on Scripted menu
+  and click the item that shows. On Styled menu nothing may show until it has
+  `real: true`. Then the item must show and stay until you move the mouse over
+  the window.
 - [ ] Use real middle-click and Control+Click on Gesture link. Compare
   modifier flags, `auxclick` or `click` and `observed.newTabs` with what
   opened. Try Shift+Click. Zen Glance can use Shift+Click by default to

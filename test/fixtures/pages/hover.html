@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Hover</title>
+<style>
+  body { font: 16px/24px sans-serif; margin: 20px; width: 700px; height: 3000px }
+  ul { margin: 0; padding: 0; list-style: none; display: flex }
+  li { position: relative; padding: 8px 20px; background: #eee }
+  li > div { position: absolute; left: 0; top: 40px; width: 200px; background: #ddd; z-index: 1 }
+  .styled > div, #tip { display: none }
+  .styled:hover > div { display: block }
+  tr button { visibility: hidden }
+  tr:hover button { visibility: visible }
+  #menus { margin-bottom: 60px }
+  #canvas { display: block; border: 3px solid #888 }
+  #bar { position: fixed; inset: 0 0 auto; height: 16px; background: #ccc }
+</style></head>
+<body>
+<!-- Menus that the page's styles show, and that a script shows as the pointer comes to them or what is in them. -->
+<ul id="menus">
+  <li class="styled"><a id="styled" href="#styled">Styled menu</a><div><a id="first" href="#first">First item</a></div></li>
+  <li class="scripted" id="one"><a id="onelink" href="#one"><b>Scripted menu</b></a><div hidden><a id="second" href="#second">Second item</a></div></li>
+  <li class="scripted" id="two"><a href="#two">Other menu</a><div hidden><a id="third" href="#third">Third item</a></div></li>
+</ul>
+<p>Words with a <span id="tipped" tabindex="0">tip</span> <span id="tip" role="tooltip">What it means</span></p>
+<button id="late">Late menu</button> <span id="lately"></span>
+<table><tr id="row" tabindex="0"><td>A file</td><td><button id="rename">Rename</button></td></tr></table>
+<canvas id="canvas" width="200" height="100"></canvas>
+<div style="position: relative; height: 30px"><button id="under">Under</button><div style="position: absolute; inset: 0; background: #ccc"></div></div>
+<div id="bar"></div>
+<iframe title="Inside" width="300" height="60" srcdoc="<style>i { display: none } button:hover + i { display: inline }</style><button>In the frame</button> <i>Frame tip</i>"></iframe>
+<button id="far" style="position: absolute; top: 2500px">Far away</button> <span id="faraway"></span>
+<script>
+  const $ = (id) => document.getElementById(id)
+  for (const menu of document.querySelectorAll('.scripted')) {
+    menu.addEventListener('mouseenter', () => (menu.lastElementChild.hidden = false))
+    menu.addEventListener('mouseleave', () => (menu.lastElementChild.hidden = true))
+  }
+  // As most libraries do it: at the document, by what the pointer comes from and goes to.
+  document.addEventListener('mouseover', (e) => $('tipped').contains(e.target) && !$('tipped').contains(e.relatedTarget) && ($('tip').style.display = 'inline'))
+  document.addEventListener('mouseout', (e) => $('tipped').contains(e.target) && !$('tipped').contains(e.relatedTarget) && ($('tip').style.display = 'none'))
+  $('late').onmouseenter = () => setTimeout(() => ($('lately').textContent = 'Late item'), 300)
+  $('far').onpointerenter = () => ($('faraway').textContent = 'Came to it')
+  // What was clicked, and how far down the page was then: following its link would scroll it.
+  window.clicks = []
+  addEventListener('click', (e) => (e.preventDefault(), clicks.push([e.target.id, scrollY])), true)
+  // What the pointer did: [event, on what, from or to what, trusted, where in that, the rest of it].
+  window.moves = []
+  const nameOf = (n) => (n ? n.id || n.localName || n.nodeName : null)
+  const rest = ['bubbles', 'cancelable', 'composed', 'button', 'buttons', 'detail', 'ctrlKey', 'pointerId', 'pointerType', 'isPrimary', 'width', 'height', 'pressure', 'tiltX', 'twist', 'which']
+  for (const kind of ['over', 'out', 'enter', 'leave', 'move'])
+    for (const type of ['pointer' + kind, 'mouse' + kind])
+      addEventListener(type, (e) => {
+        const at = [e.screenX - mozInnerScreenX - e.clientX, e.screenY - mozInnerScreenY - e.clientY].map(Math.round)
+        const all = [...rest.map((k) => `${k} ${e[k]}`), `screen ${at}`, `view ${e.view === window}`, `ctor ${e.constructor.name}`]
+        moves.push([type, nameOf(e.target), nameOf(e.relatedTarget), e.isTrusted, Math.round(e.offsetX), Math.round(e.offsetY), all.join(', ')])
+      }, true)
+</script>
+</body></html>

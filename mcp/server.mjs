@@ -122,7 +122,7 @@ async function callTool({ name, arguments: args = {} }, signal) {
     validate(tool.inputSchema, args)
     if (
       values['no-activate'] &&
-      (name === 'press_key' || name === 'handle_dialog' || (name === 'click' && args.real === true))
+      (name === 'press_key' || name === 'handle_dialog' || (['click', 'hover'].includes(name) && args.real))
     )
       args.activate = false
   } catch (error) {
@@ -130,7 +130,7 @@ async function callTool({ name, arguments: args = {} }, signal) {
   }
   try {
     // An older add-on, which would click the centre, doesn't know click_at.
-    const result = await relay(args.at ? 'click_at' : tool.name, args, signal)
+    const result = await relay(name === 'click' && args.at ? 'click_at' : name, args, signal)
     if (typeof result?.data === 'string' && typeof result.mimeType === 'string')
       return {
         content: [

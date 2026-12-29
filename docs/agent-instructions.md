@@ -33,6 +33,9 @@ pages you build or preview yourself.
   `snapshot: "diff"`), or before a screenshot.
 - To click a spot on a canvas, map or picture, take a `screenshot` of its
   `ref` and pass the spot to `click` as `at: [x, y]`.
+- For a menu or tip that shows under the pointer, use `hover` with
+  `snapshot: "diff"`, then `click` what shows. If nothing does, try
+  `real: true`.
 - A real click can switch tabs. A new minimized agents' window may need
   me to show it once for real clicks. Real keys and typing into a prompt
   can bring the window forward.

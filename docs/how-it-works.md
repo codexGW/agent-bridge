@@ -52,7 +52,7 @@ The gray slashed icon marks this state.
 
 ## Following a tool call
 
-`mcp/tools.mjs` defines the 18 schemas. The server handles initialization,
+`mcp/tools.mjs` defines the 19 schemas. The server handles initialization,
 ping and tool discovery locally. It validates a call and opens a fresh
 socket so cancellation can close that call's connection independently.
 If a socket closes after its call was passed on and before the reply, the
@@ -267,9 +267,28 @@ corner of the element's box. That is how to click on a canvas or a map. A
 What is around the element scrolls until the point is in view. A point that is
 outside of the element or covered is refused.
 
+What the pointer gets to already isn't scrolled. An open menu can close as the
+page moves under the pointer.
+
 The areas of an image map are listed as links, but have no box to click in. A
 click by `ref` needs `force`. A real click on their image with `at` gets to the
 area there.
+
+### What the pointer is over
+
+`hover` puts the pointer where a click would go and leaves it there. By default
+it is the page's scripts that are told, by the events a mouse gives as it
+moves. What the pointer leaves gets `pointerout` and `pointerleave`, and what
+it comes to gets `pointerover`, `pointerenter` and `pointermove`. The same
+follow as mouse events. A click sends these before its press too, so a menu
+that opened for the pointer stays open for a click in it, and closes after one
+elsewhere. The page's styles (`:hover`) don't follow such events. `note` says
+so if nothing changed.
+
+With `real: true` X11 motion events go to the window, and the browser takes
+them for the mouse's, styles included. This selects the tab in its window. A
+menu that only the styles show changes nothing in the DOM. So `domChanged` is
+false, and a snapshot shows the menu. A synthetic click can then follow in it.
 
 ### When a page is done
 
@@ -490,7 +509,8 @@ page meanwhile. Zen, for example, puts its developer toolbar over a local site
 as its tab is first shown. So a page just brought forward gets two frames to
 learn where it is, and one that has moved or changed its size since is aimed at
 anew. Cleanup restores hover to the physical pointer or sends a leave event.
-Recorder listeners expire on disarm, page exit or after 15 seconds.
+Recorder listeners expire on disarm, page exit or after 15 seconds. A real
+`hover` goes the same way up to the press and is cleaned up only if it fails.
 
 Button presses and releases carry modifier flags. Hover carries none and
 no modifier key is pressed. The result lists `received` events and notes

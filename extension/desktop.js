@@ -107,7 +107,7 @@ export function oneKeyboard(fn, wanted) {
 // Brings a tab and its window to the front, so that real keys reach it, and
 // marks the window. activate false: nothing is brought forward, and a tab
 // that isn't already in front is refused. nothing: what a refusal says was
-// done. keyboard false (a real click): the tab is made its window's
+// done. keyboard false (for the pointer): the tab is made its window's
 // selected tab, and the window is marked, but not focused or raised.
 // { tabId, windowId, mark, switches (the window's count then), brought,
 // before (the tab that was selected before, if it was switched from) }
@@ -120,7 +120,7 @@ export async function toFront(tabId, activate, nothing, { keyboard = true } = {}
   if (!tab.active) {
     if (!activate)
       throw failure(
-        `tab ${tabId} isn't the selected tab of its window, and ${keyboard ? 'real keys reach' : 'a real click reaches'} only that tab; ${noActivate}. So ${nothing}.`,
+        `tab ${tabId} isn't the selected tab of its window, and ${keyboard ? 'real keys reach' : 'the pointer reaches'} only that tab; ${noActivate}. So ${nothing}.`,
         ERRORS.NOT_IN_FRONT,
       )
     before =

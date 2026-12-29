@@ -219,6 +219,12 @@
       }
       return best ?? { ok: false, why }
     }
+    // Whether the pointer gets to the element where it is now: its middle, or the point of it
+    // that is asked for (at), is in view, and a click gets to it.
+    function inReach(el, at) {
+      const { x, y } = pointOf(boxOf(el), at)
+      return x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && hitCheck(el, { at }).ok
+    }
     // The element that scrolls the document as a whole.
     const page = () => document.scrollingElement ?? document.documentElement
     // Whether the user can scroll an element that way: its style lets them, and it holds
@@ -380,7 +386,7 @@
           inert: inertAncestor(el),
           hidden: invisible(el),
         }
-        if (action === 'scroll') {
+        if (action === 'scroll' || action === 'hover') {
           if (info.hidden) info.refuse = "it's hidden"
         } else if (action === 'click') {
           if (!(el instanceof HTMLElement || el instanceof SVGElement))
@@ -396,11 +402,6 @@
           else if (info.disabled) info.refuse = "it's disabled"
           else if (info.inert) info.refuse = "it's inert (the page has made it unusable for now)"
           else if (info.hidden && !force) info.refuse = "it's hidden (force: true clicks it anyway)"
-          else if (at) {
-            const { width, height } = boxOf(el)
-            if (!(at[0] >= 0 && at[0] < width && at[1] >= 0 && at[1] < height))
-              info.refuse = `${at.join(', ')} isn't in it: it is ${Math.round(width)} by ${Math.round(height)} CSS pixels`
-          }
         } else if (action === 'type') {
           const k = typeKind(el)
           info.kind = k.kind
@@ -569,6 +570,11 @@
           if (!info.refuse && info.radio && info.current === true && checked === false)
             info.refuse = "a radio button can't be unchecked; choose another option instead"
         }
+        if (at && !info.refuse) {
+          const { width, height } = boxOf(el)
+          if (!(at[0] >= 0 && at[0] < width && at[1] >= 0 && at[1] < height))
+            info.refuse = `${at.join(', ')} isn't in it: it is ${Math.round(width)} by ${Math.round(height)} CSS pixels`
+        }
         return info
       })
     }
@@ -592,15 +598,75 @@
         ch.port1.onmessage = () => (ch.port1.close(), resolve())
         ch.port2.postMessage(0)
       })
+    // Everything a node is in, from itself outwards, closed shadow trees too.
+    const chainOf = (node) => {
+      const out = []
+      for (let n = node, i = 0; n && i < 10_000; n = parentOf(n), i++) if (n.nodeType === 1) out.push(n)
+      return out
+    }
+    // Between two events of one input the page's queued microtasks run, and focus events go
+    // out for what they moved.
+    const settled = async () => {
+      await microtaskTurns()
+      focusEvents()
+    }
+    const MOUSE = { pointerId: 0, pointerType: 'mouse', isPrimary: true, width: 1, height: 1 } // Firefox numbers it 0
+    let over = [] // what the synthetic pointer is over: an element and all it is in
+    // Moves it to an element, at a point there. As from Firefox, the page hears what the
+    // pointer leaves, what it comes to and that it moved, first as pointer events and then as
+    // mouse events.
+    async function moveTo(el, at) {
+      const from = over.find((n) => n.isConnected) ?? null
+      const now = chainOf(el)
+      const left = over.filter((n) => n.isConnected && !now.includes(n))
+      const come = now.filter((n) => !over.includes(n)).reverse()
+      over = now
+      for (const [kind, Ctor, more] of [
+        ['pointer', PointerEvent, { ...MOUSE, button: -1 }],
+        ['mouse', MouseEvent, {}],
+      ]) {
+        const tell = async (what, nodes, init) => {
+          for (const n of nodes) n.dispatchEvent(new Ctor(kind + what, { ...at, ...more, ...init }))
+          await settled()
+        }
+        // Each element hears for itself that the pointer comes or goes.
+        const alone = { bubbles: false, cancelable: false, composed: false }
+        if (from && from !== el) {
+          await tell('out', [from], { relatedTarget: el })
+          await tell('leave', left, { ...alone, relatedTarget: el })
+        }
+        if (from !== el) {
+          await tell('over', [el], { relatedTarget: from })
+          await tell('enter', come, { ...alone, relatedTarget: from })
+        }
+        await tell('move', [el])
+      }
+    }
+    // A mouse event at a point of the visible area.
+    const eventAt = ({ x, y }) => ({
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+      clientX: x,
+      clientY: y,
+      screenX: x + (window.mozInnerScreenX ?? 0),
+      screenY: y + (window.mozInnerScreenY ?? 0),
+      button: 0,
+    })
     const RAW_STEPS = {
-      // Into view, with a point of it (at) if one is asked for. drawn: given if the page is to
-      // have heard of it by the end.
-      scroll: (el, { at, drawn }) => {
+      // Into view, with a point of it (at) if one is asked for. unless: not if the pointer
+      // gets to it already; if it doesn't by the end, why. drawn: given if the page is to have
+      // heard of it by the end.
+      scroll: (el, { at, unless, drawn }) => {
+        if (unless && inReach(el, at)) return { scrolled: false }
         const scroll = () => {
           el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
           if (at || (!el.getClientRects().length && boxOf(el).width)) bringIn(el, at)
         }
-        return drawn === undefined ? (scroll(), {}) : scrolling(el, scroll, drawn)
+        if (drawn !== undefined) return scrolling(el, scroll, drawn)
+        scroll()
+        return { scrolled: true, why: hitCheck(el, { at }).why }
       },
       focus: (el) => (el.focus({ preventScroll: true }), { focused: deepActive() === el }),
       beforeinput: (el, { data }) => ({
@@ -685,6 +751,13 @@
           else options[0].selected = true
           return { applied: true }
         }),
+      // The pointer over the element, where a click would go, by the events a mouse gives.
+      hover: async (el, { at }) => {
+        const found = hitCheck(el, { at })
+        if (found.why) return { refused: found.why }
+        await moveTo(elementAt(found.x, found.y), eventAt(found))
+        return { where: found.where }
+      },
       // A click as a mouse makes one, at the element's centre, another point of it
       // (at) or where hitCheck finds that one gets to it, else refused: pointer and
       // mouse events over, down and up, the focus a press gives, then the
@@ -735,27 +808,10 @@
           return false
         }
         const target = force ? el : elementAt(x, y)
-        const sx = x + (win.mozInnerScreenX ?? 0)
-        const sy = y + (win.mozInnerScreenY ?? 0)
-        const at = {
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-          view: win,
-          clientX: x,
-          clientY: y,
-          screenX: sx,
-          screenY: sy,
-          button: 0,
-        }
+        const at = eventAt(found)
         // The press, the release and what follows them: the button, and the keys held.
         const press = { ...at, ...keys, button: BUTTON[button] }
-        const ptr = { pointerId: 0, pointerType: 'mouse', isPrimary: true, width: 1, height: 1 } // Firefox numbers the mouse 0
-        const sent = []
-        const fire = (to, type, opts, Ctor = MouseEvent) => {
-          sent.push(type)
-          return to.dispatchEvent(new Ctor(type, opts))
-        }
+        const fire = (to, type, opts, Ctor = MouseEvent) => to.dispatchEvent(new Ctor(type, opts))
         // Firefox sends no mousedown, mouseup, click, auxclick, contextmenu or
         // dblclick (pointer, hover and move events, yes) to a disabled form
         // control or what's inside one, judged when each is sent. :disabled
@@ -786,24 +842,9 @@
         // A real click also runs microtasks between one listener and the next
         // and before the click's default action, which a synthetic event
         // can't (docs/how-it-works.md).
-        const settleMicrotasks = async () => {
-          await microtaskTurns()
-          focusEvents()
-        }
-        const noBubble = { ...at, bubbles: false, cancelable: false }
         // A double click's second click comes with the pointer already there.
         if (!second) {
-          for (const [type, opts, Ctor] of [
-            ['pointerover', { ...at, ...ptr, buttons: 0 }, PointerEvent],
-            ['pointerenter', { ...noBubble, ...ptr, buttons: 0 }, PointerEvent],
-            ['mouseover', { ...at, buttons: 0 }, MouseEvent],
-            ['mouseenter', { ...noBubble, buttons: 0 }, MouseEvent],
-            ['pointermove', { ...at, ...ptr, buttons: 0 }, PointerEvent],
-            ['mousemove', { ...at, buttons: 0 }, MouseEvent],
-          ]) {
-            fire(target, type, opts, Ctor)
-            await settleMicrotasks()
-          }
+          await moveTo(target, at)
           await nextTask()
         }
         // Like Firefox, each step aims at what is under the pointer when it
@@ -812,11 +853,6 @@
         // target or, if a handler removed it, its nearest ancestor still in
         // the page (never to something put there since).
         const atPoint = () => (force ? el : (elementAt(x, y) ?? doc.body ?? doc.documentElement))
-        const chainOf = (n) => {
-          const out = []
-          for (let m = n, i = 0; m && i < 10_000; m = parentOf(m), i++) if (m.nodeType === 1) out.push(m)
-          return out
-        }
         // Which nodes a pointer event's handlers removed, even if they put them
         // back (Firefox then sends the mouse event that follows to the nearest
         // ancestor that stayed): childList changes in every tree the chain is
@@ -834,7 +870,7 @@
           let result
           try {
             result = run()
-            await settleMicrotasks()
+            await settled()
           } finally {
             note(mo.takeRecords())
             mo.disconnect()
@@ -861,7 +897,7 @@
             ? fire(
                 pressAt,
                 'pointerdown',
-                { ...press, ...ptr, buttons: PRESSED[button], pressure: 0.5 },
+                { ...press, ...MOUSE, buttons: PRESSED[button], pressure: 0.5 },
                 PointerEvent,
               )
             : false,
@@ -871,7 +907,7 @@
         let mouseDown = false
         if (pointerDown && downTarget) {
           mouseDown = mouse(downTarget, 'mousedown', { ...press, buttons: PRESSED[button], detail }) !== false
-          await settleMicrotasks()
+          await settled()
           // A press focuses the nearest focusable element around the point,
           // unless the page cancelled mousedown. With nothing focusable there,
           // the focus goes to this document (a real press on plain content
@@ -894,7 +930,7 @@
               const was = deepActive()
               if (was && was !== doc.body && was !== doc.documentElement) was.blur?.()
             }
-            await settleMicrotasks()
+            await settled()
           }
         }
         // The right button's contextmenu, part of the press, aimed afresh at
@@ -908,10 +944,15 @@
           else {
             const to = atPoint()
             const r = to
-              ? mouse(to, 'contextmenu', { ...press, ...ptr, buttons: PRESSED[button], detail }, PointerEvent)
+              ? mouse(
+                  to,
+                  'contextmenu',
+                  { ...press, ...MOUSE, buttons: PRESSED[button], detail },
+                  PointerEvent,
+                )
               : null
             contextMenu = r === null ? 'blocked' : r ? 'not cancelled' : 'cancelled'
-            await settleMicrotasks()
+            await settled()
           }
         }
         // The release: another input event.
@@ -920,7 +961,8 @@
         const upChain = chainOf(upAt)
         const pu = await dispatchWatching(
           upChain,
-          () => upAt && fire(upAt, 'pointerup', { ...press, ...ptr, buttons: 0, pressure: 0 }, PointerEvent),
+          () =>
+            upAt && fire(upAt, 'pointerup', { ...press, ...MOUSE, buttons: 0, pressure: 0 }, PointerEvent),
         )
         const upTarget = survivor(upChain, pu.removed)
         // Where the click will go is settled before mouseup's handlers run, as
@@ -943,10 +985,9 @@
         // it, and 0 otherwise (a press whose element the page replaced).
         if (pointerDown && upTarget) {
           mouse(upTarget, 'mouseup', { ...press, buttons: 0, detail: clickTarget ? detail : 0 })
-          await settleMicrotasks()
+          await settled()
         }
         const base = {
-          sent,
           pressCancelled: !pointerDown || !mouseDown,
           point: { x, y },
           where,
@@ -967,12 +1008,12 @@
         fire(
           clickTarget,
           button === 'left' ? 'click' : 'auxclick',
-          { ...press, ...ptr, buttons: 0, detail },
+          { ...press, ...MOUSE, buttons: 0, detail },
           PointerEvent,
         )
         let dblclick
         if (second) {
-          await settleMicrotasks()
+          await settled()
           dblclick =
             clickTarget.isConnected &&
             mouse(clickTarget, 'dblclick', { ...press, buttons: 0, detail }) !== null

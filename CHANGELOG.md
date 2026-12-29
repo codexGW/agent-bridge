@@ -15,6 +15,13 @@
 - Click a link that wraps or holds only floating content, and a checkbox that
   its label covers or stands in for. These were refused. A click on a card or a
   table row now goes beside the button or link in its middle, not on it.
+- Open menus and tips that show under the pointer with the new `hover` tool. It
+  tells the page's scripts, in background tabs too. With `real: true` the
+  page's styles follow as well.
+- Tell the page what the pointer leaves and comes to with every click, as a
+  mouse does. A menu that opened for it now closes after a click elsewhere, and
+  stays open for a click in it. The page is no longer scrolled for something
+  that the pointer gets to already, as that could close the menu.
 - Name the files that an action downloads, with their full paths and whether
   they are complete. So do `open_tab`, `navigate` and `evaluate`. For a file
   that takes longer, `wait` with `download: true` answers once it is saved.

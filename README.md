@@ -1,7 +1,7 @@
 # Agent Bridge
 
 Agent Bridge connects an MCP client to your signed-in Zen browser on Linux
-with X11. **Version 1.3.0** provides 18 tools for working with tabs, reading
+with X11. **Version 1.3.0** provides 19 tools for working with tabs, reading
 and interacting with pages, inspecting requests and calling Firefox APIs.
 The add-on talks to a local native host. There are no runtime npm dependencies.
 
@@ -80,6 +80,7 @@ add-on and MCP client entry separately.
 | `screenshot` | Returns an image and a note. Capture the visible area, set `fullPage` or give one element's `ref`. Choose JPEG (default) or PNG. |
 | `scroll` | Scrolls the page `to` a side (`up`, `down`, `left`, `right`) by most of a screenful or all the way (`top`, `bottom`). With a `ref`, the area around that element scrolls, and without `to` the element comes into view. `more` gives the pixels left on each side. |
 | `click` | Clicks with the left, middle or right button. Set `at: [x, y]` for a point of the element, as on a canvas or a map. Use `real: true` for trusted X11 events. Set `modifiers`, `count: 2` for a left double click or `force` to target a covered element directly. |
+| `hover` | Puts the pointer over an element, or with `at` over a point of it, and leaves it there. The page's scripts open their menus and tips for it. What the page's styles show for the pointer needs `real: true`. |
 | `type` | Replaces text in a field or editor. Set `clear: false` to insert at the caret or `submit: true` to send Enter. |
 | `select_option` | Chooses a native option by value or label. Pass `options` for multiple selections. |
 | `set_checked` | Sets a checkbox, radio or switch with at most one click and checks its state. |
@@ -111,9 +112,9 @@ the page before retrying. The `dialogCheck` note explains when dialog
 inspection was unavailable.
 
 An action can return the page along with its result, which saves a call. Pass
-`snapshot` to `open_tab`, `navigate`, `wait`, `scroll`, `click`, `type`,
-`select_option`, `set_checked`, `upload_file`, `press_key`, `handle_dialog` or
-`evaluate`:
+`snapshot` to `open_tab`, `navigate`, `wait`, `scroll`, `click`, `hover`,
+`type`, `select_option`, `set_checked`, `upload_file`, `press_key`,
+`handle_dialog` or `evaluate`:
 
 - `diff` returns what changed since the last snapshot of the whole page, its
   text included. The next `diff` goes on from there, whichever tool returns
@@ -174,7 +175,9 @@ minimized window once before using real clicks in it. A real click cannot use
 `force`. A right click can leave a browser menu open. Use `press_key` with
 `Escape` to close it. A second click goes to whatever occupies the point then.
 With Zen Glance enabled, its default Shift+Click shortcut can open a link
-preview. Check what opened before switching tabs.
+preview. Check what opened before switching tabs. A real `hover` goes the same
+way without the press. The page counts the pointer as over the element until
+the next real click or hover in the window, or until you move the mouse there.
 
 Keys and prompt typing can raise windows. The bridge can press F6 up to eight
 times to move keyboard focus into the page. Start the MCP server with

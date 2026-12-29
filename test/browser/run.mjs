@@ -12,6 +12,7 @@ import { reading } from './reading.mjs'
 import { scrolls } from './scrolls.mjs'
 import { downloads } from './downloads.mjs'
 import { places } from './places.mjs'
+import { hovers } from './hovers.mjs'
 import { waits } from './waits.mjs'
 import { startSite } from '../fixtures/server.mjs'
 
@@ -335,6 +336,7 @@ try {
   await scrolls(ctx)
   await downloads(ctx)
   await places(ctx)
+  await hovers(ctx)
   await gestures(ctx)
   await network(ctx)
   await browserApi(ctx)

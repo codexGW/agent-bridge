@@ -217,6 +217,24 @@ export const TOOLS = [
     ),
   },
   {
+    name: 'hover',
+    description:
+      "Put the pointer over an element, as for a menu or a tip that shows on hover, and leave it there. The page's scripts are told, in a background tab too. What the page's styles show (:hover) needs real: true.",
+    inputSchema: schema(
+      {
+        ref,
+        at,
+        real: {
+          type: 'boolean',
+          default: false,
+          description: 'Send trusted X11 events to the selected tab, selecting it if necessary',
+        },
+        snapshot,
+      },
+      ['ref'],
+    ),
+  },
+  {
     name: 'type',
     description:
       'Type text into a text field or textarea, a date, time, colour or range input (in its value format, such as 2026-11-02, 14:30 or #ff0000), or a content-editable area or an editor built on one.',

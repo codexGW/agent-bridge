@@ -1,6 +1,6 @@
 # Architecture
 
-Agent Bridge 1.3.0 connects all 18 MCP tools through the local host.
+Agent Bridge 1.3.0 connects all 19 MCP tools through the local host.
 For a walkthrough of a call, including deadlines, input delivery and the
 evidence in each result, see [How it works](how-it-works.md).
 
