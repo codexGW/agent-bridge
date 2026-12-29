@@ -261,11 +261,18 @@ label passes a click on to its checkbox or field, unless it hits a link or
 control in the label. So a checkbox that its label covers, or stands in for, is
 clicked there. `done` tells the place. An element without one is refused.
 
+As the pointer comes to it, the page may move the element or bring up a button
+in it. The click is then aimed anew, a few times at most, but never at that
+button. If nothing else of the element is left, or a point asked for moves away
+each time, the click is refused. So is one on something in a frame that the
+page around it covers. `force` clicks in all of these cases.
+
 With `at: [x, y]` the click goes to that point, in CSS pixels from the top left
 corner of the element's box. That is how to click on a canvas or a map. A
-`screenshot` of the `ref` has the same measures unless its note gives a scale.
-What is around the element scrolls until the point is in view. A point that is
-outside of the element or covered is refused.
+`screenshot` of the `ref` has the same measures. If it is scaled or shows only
+a part, its note says where its points are in the element. What is around the
+element scrolls until the point is in view. A point that is outside of the
+element or covered is refused.
 
 What the pointer gets to already isn't scrolled. An open menu can close as the
 page moves under the pointer.
@@ -403,7 +410,9 @@ included, in the element's own frame. Without one it is the page. If that can't
 be scrolled, as in many web apps, it is the area around what is in the middle
 of the page, also in a frame or shadow tree there. `up`, `down`, `left` and
 `right` go by 90% of what the area shows and `top` and `bottom` all the way, in
-one step, whatever smooth scrolling the page asks for.
+one step, whatever smooth scrolling the page asks for. With a `ref` and no `to`
+the element comes into view, and `verified` says whether the pointer gets to it
+there. Something over it, or over its frame, can prevent that.
 
 A page hears of a scroll with its next frame and may then load more. The result
 comes once the page has heard of it and is done, as after a click, so after
@@ -533,17 +542,19 @@ created minimized may need to be shown once. The extension maps the point
 through the frame chain to screen pixels and arms a recorder on the element. It
 waits up to 1.5 seconds for trusted hover at that point. If hover fails, no
 press follows. A page may answer the hover by moving the element or showing
-something over it, such as a button. So the point is checked once more right
-before the press, in the element's document and in each page around its frame,
-and aimed at anew within the same 1.5 seconds. In the element's document that
-is where the browser says the pointer came, as a scaled frame can put it a few
-pixels off. If it stays covered, nothing is pressed. The browser can move the
-page meanwhile. Zen, for example, puts its developer toolbar over a local site
-as its tab is first shown. So a page just brought forward gets two frames to
-learn where it is, and one that has moved or changed its size since is aimed at
-anew. Cleanup restores hover to the physical pointer or sends a leave event.
-Recorder listeners expire on disarm, page exit or after 15 seconds. A real
-`hover` goes the same way up to the press and is cleaned up only if it fails.
+something over it, such as a button. It hears of all of the movement with its
+next frame, which is waited for, but no longer than 50 ms. Then the point is
+checked once more right before the press, in the element's document and in each
+page around its frame, and aimed at anew within the same 1.5 seconds. In the
+element's document that is where the browser says the pointer came, as a scaled
+frame can put it a few pixels off. If it stays covered, nothing is pressed. The
+browser can move the page meanwhile. Zen, for example, puts its developer
+toolbar over a local site as its tab is first shown. So a page just brought
+forward gets two frames to learn where it is, and one that has moved or changed
+its size since is aimed at anew. Cleanup restores hover to the physical pointer
+or sends a leave event. Recorder listeners expire on disarm, page exit or after
+15 seconds. A real `hover` goes the same way up to the press and is cleaned up
+only if it fails.
 
 Button presses and releases carry modifier flags. Hover carries none and
 no modifier key is pressed. The result lists `received` events and notes

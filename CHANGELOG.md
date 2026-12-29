@@ -9,9 +9,10 @@
 - Scroll with the new `scroll` tool: a page or an area of it by most of a
   screenful or to its end, or an element into view. With `snapshot: "diff"`
   what a feed loads there comes in the same reply, from background tabs too.
-- Click a point of an element with `at: [x, y]`, as on a canvas or a map.
-  Snapshots list canvases, every `<video>` and the areas of image maps with
-  refs, also with `interactive`.
+- Click a point of an element with `at: [x, y]`, as on a canvas or a map. If a
+  `screenshot` of the element is scaled or cut, its note says where its points
+  are. Snapshots list canvases, every `<video>` and the areas of image maps
+  with refs, also with `interactive`.
 - Click a link that wraps or holds only floating content, and a checkbox that
   its label covers or stands in for. These were refused. A click on a card or a
   table row now goes beside the button or link in its middle, not on it.
@@ -26,6 +27,10 @@
   mouse does. A menu that opened for it now closes after a click elsewhere, and
   stays open for a click in it. The page is no longer scrolled for something
   that the pointer gets to already, as that could close the menu.
+- Aim a click anew if the page moves the element or brings up a button in it as
+  the pointer comes. That button got the click.
+- Refuse a click on something in a frame that the page around it covers. It
+  went through.
 - Say `verified: false` if an editor drops line breaks of a text typed into it.
   That passed for exact.
 - Name the files that an action downloads, with their full paths and whether

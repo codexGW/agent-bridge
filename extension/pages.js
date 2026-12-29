@@ -698,8 +698,9 @@ export function createPages(browser, dialogs = defaultDialogs) {
 
   // ---------- screenshot ----------
   // An element's box in its tab's top document (CSS pixels), cut to what its
-  // scrolling areas and frames let through: { x, y, width, height, cut, frames },
-  // cut saying why only part of it is there, frames the documents measured.
+  // scrolling areas and frames let through: { x, y, width, height, cut, whole, frames },
+  // cut saying why only part of it is there, whole where all of it would begin and how
+  // much its frames scale it, and frames the documents measured.
   async function elementRect(ref, byId) {
     const b = await resolveRef(ref)
     let frame = byId.get(b.frameId)
@@ -720,6 +721,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const area = (r) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top)
     const CLIPPED = 'scrolled out of view, or cut off, by a scrolling area or another box that clips it'
     let box = { left: el.left, top: el.top, right: el.left + el.width, bottom: el.top + el.height }
+    let whole = { left: el.left, top: el.top, scaleX: 1, scaleY: 1 }
     let cut = null // why only part of it can be seen
     const cutTo = (r, why) => {
       const before = area(box)
@@ -762,6 +764,12 @@ export function createPages(browser, dialogs = defaultDialogs) {
         right: at.left + box.right * at.scaleX,
         bottom: at.top + box.bottom * at.scaleY,
       }
+      whole = {
+        left: at.left + whole.left * at.scaleX,
+        top: at.top + whole.top * at.scaleY,
+        scaleX: whole.scaleX * at.scaleX,
+        scaleY: whole.scaleY * at.scaleY,
+      }
       cutTo(
         { left: at.left, top: at.top, right: at.left + at.width, bottom: at.top + at.height },
         'outside the visible part of the frame it is in',
@@ -779,8 +787,21 @@ export function createPages(browser, dialogs = defaultDialogs) {
       width: box.right - box.left,
       height: box.bottom - box.top,
       cut,
+      whole: { ...whole, x: whole.left + around.scrollX, y: whole.top + around.scrollY },
       frames,
     }
+  }
+  // Where a point [x, y] of an element's picture is in the element, in words, or null if that
+  // is [x, y] too: the picture begins at rect in the page, and fit is its scale.
+  function pointIn(whole, rect, fit) {
+    const along = (from, scale, name) => {
+      const start = Math.round((10 * from) / scale) / 10
+      const by = Math.round(1000 / (scale * fit)) / 1000
+      return `${start < 0.5 ? '' : `${start} + `}${by === 1 ? '' : `${by} * `}${name}`
+    }
+    const x = along(rect.x - whole.x, whole.scaleX, 'x')
+    const y = along(rect.y - whole.y, whole.scaleY, 'y')
+    return x === 'x' && y === 'y' ? null : `for at, the point [x, y] of it is [${x}, ${y}]`
   }
 
   const sizeOf = async (dataUrl) => {
@@ -806,6 +827,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const extra = []
     let unmeasured = null // why the page couldn't be measured
     let rect = null
+    let whole = null // of an element, where all of it begins
     let measured = [] // the documents the rectangle was measured in
     let what
     try {
@@ -814,6 +836,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
       const page = await ask(await topReceiver(tabId, top), 'viewport')
       if (ref != null) {
         const r = await elementRect(ref, byId)
+        whole = r.whole
         measured.push(...r.frames)
         // Only the part inside the page can be drawn.
         const x = Math.max(0, r.x)
@@ -872,6 +895,8 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const size = rect ? ` (${Math.round(rect.width)}x${Math.round(rect.height)} CSS pixels)` : ''
     // Firefox gives add-ons only a blurred picture, at most 300 pixels, of its own privileged pages.
     const blurred = !rect && Math.max(w, h) <= 300 && tab.width > 320
+    const point = whole && pointIn(whole, rect, fit)
+    if (point) extra.push(point)
     const scale = blurred
       ? 'blurred and shrunk to at most 300 pixels by Firefox, as it does for its own privileged pages'
       : fit < 1
@@ -902,10 +927,11 @@ export function createPages(browser, dialogs = defaultDialogs) {
   }
 
   // Where the pointer gets to an element (spot: at which point of it): the pixel of the
-  // screen, for the host, and where that is in each page on the way there. label: of the
-  // label that gets it there, if one does. Throws why it doesn't.
-  async function screenPoint(a, ref, spot) {
-    const hit = await a.read('hitCheck', { id: a.b.localId, at: spot })
+  // screen, for the host, and where that is in each page on the way there and in the element
+  // (inIt). label: of the label that gets it there, if one does. taken: of what in the element
+  // takes a click there, if anything (taker: all that may). Throws why it doesn't.
+  async function screenPoint(a, ref, spot, taker) {
+    const hit = await a.read('hitCheck', { id: a.b.localId, at: spot, taker })
     if (!hit.ok) throw failure(hit.why)
     let { x, y, ratio } = hit // ratio: the screen's pixels to one of that page
     let [scaleX, scaleY] = [1, 1] // the frames' scale, from the element's document to the top one
@@ -953,15 +979,18 @@ export function createPages(browser, dialogs = defaultDialogs) {
     // more where a device pixel is more than one CSS pixel (zoomed out, or in a frame
     // scaled down).
     const near = (scale) => 1 / (s.ratio * scale) + 1
-    const { where, label } = hit
-    return { ...pixel, where, label, inDoc: { ...at, tx: near(scaleX), ty: near(scaleY) }, frames }
+    const { where, label, taken } = hit
+    const inIt = { x: hit.dx + at.x - hit.x, y: hit.dy + at.y - hit.y }
+    const inDoc = { ...at, tx: near(scaleX), ty: near(scaleY) }
+    return { ...pixel, where, label, taken, inIt, inDoc, frames }
   }
 
   // Whether the pointer still gets to the element at the pixel that screenPoint gave: ok, or
   // why not, or neither if a frame it is in has moved, or a label came or went there. came:
   // where it came in the element's document. Only the browser knows that exactly: in a frame
-  // of another site it can be some pixels off.
-  async function stillThere(a, ref, { inDoc, label, frames }, came = inDoc) {
+  // of another site it can be some pixels off. where: at which point of the element, if that
+  // is another one now, which with a spot isn't ok if something has moved.
+  async function stillThere(a, ref, { inDoc, inIt, label, frames, came = inDoc }, spot, taker) {
     // From the tab's top document inwards, as a frame may have moved under that pixel.
     let at = frames.at(-1) ?? inDoc
     for (const { owner, inner } of frames.toReversed()) {
@@ -972,8 +1001,11 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const [dx, dy] = [at.x - inDoc.x, at.y - inDoc.y]
     if (Math.hypot(dx, dy) >= 1) return {}
     const point = { x: came.x + dx, y: came.y + dy }
-    const hit = await a.read('hitCheck', { id: a.b.localId, point })
-    return { why: hit.why, ok: hit.ok && hit.label === label }
+    const hit = await a.read('hitCheck', { id: a.b.localId, point, taker })
+    if (!hit.ok) return { why: hit.why }
+    const off = [hit.dx - inIt.x, hit.dy - inIt.y]
+    const moved = Math.hypot(off[0] - (came.x - inDoc.x), off[1] - (came.y - inDoc.y)) >= 1
+    return { ok: hit.label === label && !(moved && spot), where: Math.hypot(...off) >= 1 ? hit.where : null }
   }
 
   // The receivers of the tab's top document and of the frames in it, one in the other,

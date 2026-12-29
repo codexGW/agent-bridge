@@ -32,7 +32,8 @@ pages you build or preview yourself.
   comes into view, such as more of a feed (`to: "bottom"` with
   `snapshot: "diff"`), or before a screenshot.
 - To click a spot on a canvas, map or picture, take a `screenshot` of its
-  `ref` and pass the spot to `click` as `at: [x, y]`.
+  `ref` and pass the spot to `click` as `at: [x, y]`. If the picture is
+  scaled or cut, its note says how to count.
 - For a menu or tip that shows under the pointer, use `hover` with
   `snapshot: "diff"`, then `click` what shows. If nothing does, try
   `real: true`.

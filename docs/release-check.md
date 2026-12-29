@@ -90,10 +90,11 @@ get fresh refs. Compare the results with the actual page and browser UI.
   refused with nothing pressed. The others must be clicked, wherever they are by
   then.
 - [ ] On `places.html`, real-click the link that wraps, Covered, Beside and
-  Styled. Each must be followed or ticked once, and Terms never. Take a
-  `screenshot` of the first canvas by `ref`, click a point of it with `at` and
-  compare that with the last entry of `window.got`. Its border is 3 pixels
-  wide.
+  Styled. Each must be followed or ticked once, and Terms never. On Shy card
+  the click must go beside the button that comes up, and on Bare card it must
+  be refused. Take a `screenshot` of the first canvas by `ref`, click a point
+  of it with `at` and compare that with the last entry of `window.got`. Its
+  border is 3 pixels wide.
 - [ ] On `hover.html`, call `hover` with `snapshot: "diff"` on Scripted menu
   and click the item that shows. On Styled menu nothing may show until it has
   `real: true`. Then the item must show and stay until you move the mouse over

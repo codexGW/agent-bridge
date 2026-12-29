@@ -418,15 +418,16 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     going.start(a.recs)
     const { told } = await a.step('scroll', { drawn })
     const observed = await observedOf(going)
-    const hit = await stateThen(a, going, () => a.read('hitCheck', { id: a.b.localId }))
-    const unseen = hit
-      ? `It can't be seen now: ${hit.why}.`
+    const now = await stateThen(a, going, async () => ({ why: await unreached(a) }))
+    const unseen = now
+      ? `It can't be seen now: ${now.why}.`
       : "Whether it can be seen now isn't known: its page went away or didn't answer."
+    const verified = now?.why === null
     return {
       told,
       done: `scrolled to ${ref}`,
-      verified: hit?.ok === true,
-      note: hit?.left ? LEFT : !hit?.ok && unseen,
+      verified,
+      note: now?.left ? LEFT : !verified && unseen,
       observed,
     }
   }
@@ -515,19 +516,24 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     )
   // Has the element, or a point of it, come into view, unless the pointer gets to it already:
   // the page may show it only while the pointer is where it is, as an item of a menu. For one
-  // in a frame, that is up to the pages around it as well. Why its page doesn't let the pointer
-  // get to it there, if it doesn't.
+  // in a frame, that is up to the pages around it as well. Why the pointer doesn't get to it
+  // there, if it doesn't.
   async function bringIntoView(a, at) {
-    const unless =
-      a.b.frameId === 0 ||
-      (await screenPoint(a, a.ref, at).then(
-        () => true,
-        () => false,
-      ))
+    const framed = a.b.frameId !== 0
+    const unless = !framed || !(await unreached(a, at).catch(() => true))
     const { scrolled, why } = await a.step('scroll', { at, unless })
     a.scrolled = scrolled
-    return why
+    return why ?? (framed && scrolled ? unreached(a, at) : null)
   }
+  // Why the pointer doesn't get to an element, or a point of it, now, or null if it does.
+  const unreached = (a, at) =>
+    screenPoint(a, a.ref, at).then(
+      () => null,
+      (e) => {
+        if (e.code || e.left || e.pageGone) throw e
+        return e.message
+      },
+    )
   // A page that went away didn't say where they were.
   const eventsAt = ({ where }) => `synthetic pointer and mouse events${where ? ` ${where}` : ''}`
 
@@ -566,8 +572,8 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       )
     const a = await begin('click', ref, 'click', { force: force === true, at }, signal)
     const why = await bringIntoView(a, at)
-    if (real === true) {
-      if (why) throw notClicked(a, why, 'Nothing was sent')
+    if (why && force !== true) throw notClicked(a, why, real === true ? 'Nothing was sent' : FORCE)
+    if (real === true)
       return realClick(a, ref, {
         at,
         activate: activate !== false,
@@ -576,7 +582,6 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         signal,
         gesture: g.given ? g : null,
       })
-    }
     const events = { at, force: force === true, button: g.button, modifiers: g.modifiers }
     if (g.count === 2) return doubleClick(a, ref, going, events, g)
     const { pc, observed } = await clickAndWatch(a, going, events, g.given)
@@ -967,7 +972,8 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         verified: true,
         ...(await where(a.tabId)),
       }
-    await bringIntoView(a)
+    const why = await bringIntoView(a)
+    if (why) throw notClicked(a, why, FORCE)
     const { pc, observed } = await clickAndWatch(a, going)
     const read = () => a.read('readState', { id: a.b.localId })
     const after = pc.gone ? null : await stateThen(a, going, read)
@@ -1515,6 +1521,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
   const X_BUTTON = { left: 1, middle: 2, right: 3 }
   const HOVER_MS = 1500 // how long the hover may take to reach the element
   const HOVER_AGAIN_MS = 400 // the hover is sent again this often meanwhile (a tab just selected may not be drawn yet)
+  const FRAMES_MS = 50 // how long the page may take to hear that the pointer moved: its next frame, if it is drawn
   const DRAWN_MS = 100 // how long a page just brought forward may take to be drawn, if it is at all
   const CLICK_MS = 1000 // how long the click may take to reach it after the press
   const untilSeen = (fn, ms) => until(fn, ms, 5) // the page is asked for either this often
@@ -1561,13 +1568,15 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     let armed = false
     let hovering = false
     let failed = null
+    let taker // what in the element takes the click where it is first aimed, or null: all that may
     // A label over the element gets the pointer, and passes a click on to it.
     const aim = async () => {
-      const point = await screenPoint(a, ref, at).catch((e) => {
+      const point = await screenPoint(a, ref, at, press && taker).catch((e) => {
         if (!e.code) e.message = `${not}: ${e.message}.${nothing}`
         throw e
       })
       p.point = point
+      if (taker === undefined) taker = point.taken ?? null
       await a.read('realArm', { id: point.label ?? a.b.localId, ...point.inDoc })
       armed = true
       p.pixel = { x: point.x, y: point.y }
@@ -1589,6 +1598,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       const watch = () => going.start(a.recs, { windows })
       if (going.wantsPage || !press) await watch() // what the hover sets off shows there too
       let sentAt = 0
+      let cameAt = null // when it was first seen there
       let over // what is over the element by now, if it got the hover
       const hovered = await untilSeen(async () => {
         if (Date.now() - sentAt >= HOVER_AGAIN_MS) {
@@ -1601,13 +1611,19 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         if (!s?.moved) {
           if (!s?.events.some((e) => HOVER.has(e.type))) return
           if (!press) return true
+          cameAt ??= Date.now()
+          if (!s.events.some((e) => e.type === 'pointermove') && Date.now() - cameAt < FRAMES_MS) return
           // (A mouse event says where in whole pixels only.)
           const came = s.events.findLast((e) => e.type.startsWith('pointer'))
-          const [now] = await Promise.all([stillThere(a, ref, p.point, came), watch()])
-          if (now.ok) return true
-          over = now.why
+          const [now] = await Promise.all([stillThere(a, ref, { ...p.point, came }, at, taker), watch()])
+          if (now.ok) {
+            p.point.where = now.where ?? p.point.where
+            return true
+          }
+          over = now.why ?? 'it moves away each time'
         }
         // It may be elsewhere by now, or free again in a moment.
+        cameAt = null
         await aim().then(
           () => (sentAt = 0),
           (e) => {

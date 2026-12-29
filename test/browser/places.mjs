@@ -102,6 +102,78 @@ export async function places({ m, site, ok }) {
     )
   }
 
+  // As the pointer comes to it, something else is there.
+  r = await on('generic', 'Shy card')
+  ok(
+    'places: a button that comes up in a card for the pointer is not clicked instead of it: the text beside it is',
+    same(
+      r.of('click').map((e) => e[0]),
+      ['shy'],
+    ) && /at \d+(\.\d)?, \d+(\.\d)? in it, then a click$/.test(r.json?.done),
+    r.show,
+  )
+  r = await on('generic', 'Bare card')
+  const byForce = await on('generic', 'Bare card', { force: true })
+  ok(
+    'places: ...and with nothing beside it, the click is refused, which force does not mind',
+    r.isError &&
+      /as the pointer came over it, that changed what is there: a <button> in it takes the click now\./.test(
+        r.text,
+      ) &&
+      !r.of('pointerdown').length &&
+      byForce.of('click')[0]?.[0] === 'bare',
+    `${r.show}\n${byForce.show}`,
+  )
+  r = await on('canvas', 'Runner', { at: [60, 10] })
+  ok(
+    'places: a point asked for is clicked where it is once the pointer has come, though it moved for that',
+    same(r.of('click'), [['runner', 60, 10]]) && / events at 60, 10 in it, then a click$/.test(r.json?.done),
+    r.show,
+  )
+  r = await on('canvas', 'Dodger', { at: [60, 10] })
+  ok(
+    'places: ...and not at all if it moves away each time',
+    r.isError &&
+      /that changed what is there: it moves away each time\./.test(r.text) &&
+      !r.of('click').length,
+    r.show,
+  )
+  r = await on('canvas', 'Dodger')
+  ok(
+    'places: without such a point, it is told which one was clicked in the end',
+    r.of('click')[0]?.[0] === 'dodger' &&
+      r.json?.done.includes(` events at ${r.of('click')[0].slice(1).join(', ')} in it`),
+    r.show,
+  )
+  // What is around a frame counts as well.
+  const veil = 'in the page around its frame, something else covers it (a <p>).'
+  for (const [tool, refused] of [
+    ['click', "wasn't clicked"],
+    ['hover', "the pointer wasn't put over"],
+  ]) {
+    r = await on('button', 'Behind', {}, tool)
+    ok(
+      `places: a ${tool} is refused on what is in a frame that something covers`,
+      r.isError && r.text.includes(refused) && r.text.includes(veil) && !r.got.length,
+      r.show,
+    )
+  }
+  r = await on('checkbox', 'Also behind', { checked: true }, 'set_checked')
+  ok(
+    'places: ...nor is a checkbox set there',
+    r.isError &&
+      r.text.includes(veil) &&
+      !(await run("document.querySelector('[title=Veiled]').contentDocument.querySelector('input').checked")),
+    r.show,
+  )
+  r = await on('button', 'Behind', {}, 'scroll')
+  const forced = await on('button', 'Behind', { force: true })
+  ok(
+    "places: ...a scroll to it says that it can't be seen, and force clicks it",
+    r.json?.verified === false && r.json.note.includes(veil) && same(forced.got, [['click', 'behind']]),
+    `${r.show}\n${forced.show}`,
+  )
+
   for (const [name, id, what] of [
     ['Covered', 'covered', 'covers it'],
     ['Beside', 'beside', 'covers it from outside'],
@@ -170,6 +242,16 @@ export async function places({ m, site, ok }) {
     r.of('click')[0]?.[1] === 400 && (await run("document.getElementById('box').scrollLeft")) === 350,
     r.show,
   )
+  await run("document.getElementById('box').scrollLeft = 350")
+  const shot = (await m.call('screenshot', { ref: refOf('canvas', 'Wide') })).text
+  r = await on('canvas', 'Wide', { at: [350 + 60, 40] })
+  ok(
+    'places: a picture of what shows only in part tells which point of it is where, and a click goes there',
+    /; for at, the point \[x, y\] of it is \[350 \+ x, y\]\./.test(shot) &&
+      same(r.of('click'), [['wide', 410, 40]]) &&
+      (await run("document.getElementById('box').scrollLeft")) === 350,
+    `${shot}\n${r.show}`,
+  )
   r = await on('canvas', '', { at: [306, 10] })
   ok(
     'places: a point outside of the element is refused, and nothing scrolled for it',
@@ -203,11 +285,17 @@ export async function places({ m, site, ok }) {
   )
   const area = /- link "West" \[ref=(e\d+)\]/.exec(page)?.[1]
   r = await m.call('click', { ref: area })
-  const forced = await on('link', 'West', { force: true })
+  const west = await on('link', 'West', { force: true })
   ok(
     'places: an area of an image map is clicked by force, and the refusal without says so',
-    r.isError && /force: true clicks it anyway/.test(r.text) && forced.hash === '#west',
-    `${r.text}\n${forced.show}`,
+    r.isError &&
+      /force: true clicks it anyway/.test(r.text) &&
+      west.hash === '#west' &&
+      same(
+        west.got.map((e) => e.slice(0, 2)),
+        ['pointerover', 'pointerdown', 'click'].map((type) => [type, 'west']),
+      ),
+    `${r.text}\n${west.show}`,
   )
   await m.call('close_tab', { tabId })
 }

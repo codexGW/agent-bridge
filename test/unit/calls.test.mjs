@@ -104,7 +104,7 @@ const button = (name, id = 5) => ({ role: 'button', d: 0, id, name })
 const page = {
   snapshot: { records: [button('Upload')] },
   viewport: { width: 800, height: 600 },
-  hitCheck: { ok: true, x: 1, y: 1 },
+  hitCheck: { ok: true, x: 1, y: 1, dx: 1, dy: 1 },
   frameAt: { ok: true, x: 11, y: 1, scaleX: 1, scaleY: 1, left: 10, top: 0, width: 90, height: 90, clip: {} },
   screen: { x: 0, y: 0, width: 800, height: 600, ratio: 1 },
   focusedId: 5,
@@ -1524,6 +1524,111 @@ test('a real click is not sent to what came over its element for the pointer', a
   during = null
 })
 
+test('a real click is not sent to a control in its element that came up for the pointer', async () => {
+  page.preflight = field
+  web = newPage()
+  await look()
+  const { hitCheck } = page
+  for (const [what, method, taken, expected] of [
+    ['nothing in it takes it', 'click', undefined, null],
+    ['something in it does from the start', 'click', 7, 7],
+    ['the pointer is only to be there', 'hover', 7, undefined],
+  ]) {
+    // It is aimed at once more, as something else is there at first, or it has moved.
+    const takers = []
+    during = (name, { point, taker } = {}) => {
+      if (name === 'realSeen' && method === 'hover' && takers.length < 2) return { moved: true, events: [] }
+      if (name !== 'hitCheck') return
+      takers.push(taker)
+      return point && takers.length === 2 ? { ok: false, why: 'something covers it' } : { ...hitCheck, taken }
+    }
+    const { error } = await settled(send(method, { ref, real: true }))
+    during = null
+    assert.equal(error, undefined, what)
+    const again = method === 'click' ? [expected, expected, expected] : [undefined]
+    assert.deepEqual(takers, [undefined, ...again], what)
+  }
+  const why = 'a <button> in it takes the click now'
+  during = (name, { point } = {}) => name === 'hitCheck' && point && { ok: false, why }
+  did = []
+  const { error } = await settled(send('click', { ref, real: true }))
+  during = null
+  assert.equal(error.code, 'NOT_REACHED')
+  assert.match(error.message, /changed what is there: a <button> in it takes the click now\. Nothing was/)
+  assert.ok(!did.includes('press'))
+})
+
+test('a real click goes to the point asked for, wherever that is once the pointer is there', async () => {
+  page.preflight = field
+  web = newPage()
+  await look()
+  const { hitCheck } = page
+  // By the time the pointer comes, the element has moved so far to the right.
+  for (const [at, far, x, where] of [
+    [[5, 5], 0.6, 1, 'at 5, 5 in it'],
+    [[5, 5], 10, 11, 'at 5, 5 in it'],
+    [undefined, 0.6, 1, 'at its centre'],
+    [undefined, 10, 1, 'at -5, 5 in it'],
+  ]) {
+    let pressed
+    during = (name, args) => {
+      if (name === 'press') pressed = args.x
+      if (name !== 'hitCheck') return
+      const left = did.includes('hover') ? far - 4 : -4
+      const dx = args.point ? args.point.x - left : 5
+      const words = dx === 5 && !at ? 'at its centre' : `at ${dx}, 5 in it`
+      return { ...hitCheck, x: left + dx, dx, dy: 5, where: words }
+    }
+    did = []
+    const { result } = await settled(send(at ? 'click_at' : 'click', { ref, real: true, at }))
+    during = null
+    assert.equal(pressed, x, `${at}, ${far}`)
+    assert.ok(result.done.includes(` ${where} (${x}, 1 on the screen)`), result.done)
+  }
+  // One that moves away each time is given up.
+  let n = 0
+  during = (name, { point } = {}) => name === 'hitCheck' && { ...hitCheck, dx: point ? 1 + 2 * ++n : 1 }
+  did = []
+  const { error } = await settled(send('click_at', { ref, real: true, at: [5, 5] }))
+  during = null
+  assert.match(error.message, /changed what is there: it moves away each time\. Nothing was pressed/)
+  assert.ok(!did.includes('press'))
+})
+
+test('before it presses, a real click lets the page hear that the pointer moved, if that is drawn', async () => {
+  page.preflight = field
+  web = newPage()
+  await look()
+  const seen = Object.getOwnPropertyDescriptor(page, 'realSeen')
+  for (const [frame, most, covered] of [
+    [15, 25],
+    [null, 60],
+    [null, 60, true], // at first: then it is aimed at anew
+  ]) {
+    let [came, pressed, checked] = []
+    const events = () => [
+      came && 'pointerover',
+      came && frame && Date.now() >= came + frame && 'pointermove',
+      pressed && 'click',
+    ]
+    const value = () => ({ events: events().flatMap((type) => (type ? [{ type }] : [])) })
+    Object.defineProperty(page, 'realSeen', { get: value, configurable: true })
+    during = (name, { point } = {}) => {
+      if (name === 'hover') came ??= Date.now()
+      if (name === 'press') pressed = Date.now()
+      if (!covered || name !== 'hitCheck' || !point || checked) return
+      ;[came, checked] = [undefined, true]
+      return { ok: false, why: 'something covers it' }
+    }
+    const { error } = await settled(send('click', { ref, real: true }))
+    during = null
+    assert.equal(error, undefined)
+    const took = pressed - came
+    assert.ok(took >= (frame ?? 50) && took <= most, `${took} ms`)
+  }
+  Object.defineProperty(page, 'realSeen', seen)
+})
+
 test('a real click in a frame is not sent to what came over the frame, nor to where it was', async () => {
   page.preflight = field
   web = newPage()
@@ -1614,8 +1719,7 @@ test('a real click is checked where its pixel is, in its page and in those aroun
     [2, 0.75, 0.25, [50, 34], [25, 17], [19.75, 14], [20.25, 40.75]],
   ]) {
     web = newPage()
-    const centre = { ...hitCheck, x: 20.3, y: 40.9, ratio: 1.6 }
-    Object.assign(page, { off, hitCheck: centre, screen: { ...screen, ratio } })
+    Object.assign(page, { off, screen: { ...screen, ratio } })
     const asked = {}
     let pressed
     during = (name, { documentId, ...args } = {}) => {
@@ -1623,7 +1727,11 @@ test('a real click is checked where its pixel is, in its page and in those aroun
       if (name === 'snapshot')
         return { records: [frame ? { role: 'Iframe', d: 0, id: 6, frame } : button('Inside')] }
       if (name === 'press') pressed = [args.x, args.y]
-      if (name === 'hitCheck' && args.point) asked.inside = [args.point.x, args.point.y]
+      if (name === 'hitCheck') {
+        const { x, y } = args.point ?? { x: 20.3, y: 40.9 }
+        if (args.point) asked.inside = [x, y]
+        return { ...hitCheck, x, y, dx: x - 15, dy: y - 35, ratio: 1.6 }
+      }
       if (name !== 'frameAt') return
       const { left, top, scaleX, scaleY } = boxes[documentId]
       assert.equal(args.ratio, { frame10: 1.6, doc10: 1.2 }[documentId])
@@ -1635,14 +1743,14 @@ test('a real click is checked where its pixel is, in its page and in those aroun
     const { result: before } = await settled(send('snapshot', { tabId: 10 }))
     const [, ref] = /"Inside" \[ref=(e\d+)\]/.exec(before)
     did = []
-    const { result } = await settled(send('click', { ref, real: true }))
+    const { result } = await settled(send('click_at', { ref, real: true, at: [5.3, 5.9] }))
     during = null
     assert.match(result.done, /press and release .* were sent/)
     assert.deepEqual([pressed, asked], [pixel, { inside, frame10: inFrame, doc10: inTab }])
     const then = did.slice(did.indexOf('scroll'))
     assert.equal(then.filter((name) => name === 'screen').length, 1, 'aimed once')
   }
-  Object.assign(page, { off: 0, hitCheck, screen })
+  Object.assign(page, { off: 0, screen })
 })
 
 test('a click goes to the point of its element that was asked for', async () => {
@@ -1713,27 +1821,28 @@ test('a click that would go to something else is refused, and nothing waited for
   const why = 'something else covers it (a <p>)'
   const force = 'Click with force: true clicks it anyway, with the events sent to the element itself.'
   let scrolled = true
+  let late // whether that comes only as the pointer gets there
   during = (name, args) =>
-    (name === 'pointerClick' && !args.force && { refused: why }) || (name === 'scroll' && { scrolled, why })
+    (name === 'pointerClick' && !args.force && { refused: why }) ||
+    (name === 'scroll' && { scrolled, why: late ? null : why })
   for (const [method, more, then] of [
     ['click', {}, force],
     ['click', { count: 2 }, force],
     ['set_checked', { checked: true }, force],
     ['click', { real: true }, 'Nothing was sent.'],
-  ]) {
-    did = []
-    const start = Date.now()
-    const { error } = await settled(send(method, { ref, ...more }))
-    assert.equal(
-      error.message,
-      `${ref} wasn't clicked: ${why}. ${scrolled ? 'It was scrolled into view first. ' : ''}${then}`,
-    )
-    scrolled = !scrolled
-    assert.ok(Date.now() - start <= 50, `${Date.now() - start} ms`)
-    assert.ok(
-      !did.includes('hover') && did.filter((name) => name === 'pointerClick').length === (more.real ? 0 : 1),
-    )
-  }
+  ])
+    for (late of more.real ? [false] : [false, true]) {
+      did = []
+      const start = Date.now()
+      const { error } = await settled(send(method, { ref, ...more }))
+      assert.equal(
+        error.message,
+        `${ref} wasn't clicked: ${why}. ${scrolled ? 'It was scrolled into view first. ' : ''}${then}`,
+      )
+      scrolled = !scrolled
+      assert.ok(Date.now() - start <= 50, `${Date.now() - start} ms`)
+      assert.deepEqual(did.filter(isStep), late ? ['scroll', 'pointerClick'] : ['scroll'], method)
+    }
   const { result } = await settled(send('click', { ref, force: true }))
   assert.match(result.done, /, then a click, all sent to the element itself \(force\)$/)
   during = null

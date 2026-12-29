@@ -1912,6 +1912,42 @@ try {
       r.show,
     )
     const near = (a, b) => a?.length === 3 && a[0] === b[0] && [1, 2].every((i) => Math.abs(a[i] - b[i]) <= 1)
+    // As the pointer comes to it, something else is there.
+    r = await realOn('generic', 'Shy card')
+    ok(
+      'a real click on a card in which a button comes up for the pointer goes to the text beside that',
+      r.of('click').length === 1 &&
+        r.of('click')[0][0] === 'shy' &&
+        sentTo('at [\\d.]+, [\\d.]+ in it', r.json?.done),
+      r.show,
+    )
+    r = await realOn('generic', 'Bare card')
+    ok(
+      '...and with nothing beside it, it is refused, and the button gets no press',
+      r.isError &&
+        code(r) === 'NOT_REACHED' &&
+        /changed what is there: a <button> in it takes the click now\./.test(r.text) &&
+        !r.of('pointerdown').length,
+      r.show,
+    )
+    r = await realOn('generic', 'Full card')
+    ok(
+      '...but one that shows only a button from the start is clicked there',
+      r.of('click')[0]?.[0] === 'remove' && sentTo('at its centre, on a <button> there', r.json?.done),
+      r.show,
+    )
+    r = await realOn('canvas', 'Runner', { at: [60, 10] })
+    ok(
+      'a real click at a point goes to where that is once the pointer has come, though it moved for that',
+      near(r.of('click')[0], ['runner', 60, 10]) && sentTo('at 60, 10 in it', r.json?.done),
+      r.show,
+    )
+    r = await realOn('canvas', 'Dodger', { at: [60, 10] })
+    ok(
+      '...and not at all if it moves away each time',
+      r.isError && /changed what is there: it moves away each time\./.test(r.text) && !r.of('click').length,
+      r.show,
+    )
     for (const [role, name, at, got] of [
       ['canvas', '', [120, 45], ['canvas', 117, 42]], // its border is 3 px wide
       ['canvas', 'Wide', [850, 40], ['wide', 850, 40]],

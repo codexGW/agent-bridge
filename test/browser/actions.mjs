@@ -590,12 +590,18 @@ export async function actions({ t, m, site, ok, snap }) {
   r = await cl('Moves on hover')
   cc = await counts()
   ok(
-    "click: a button that moves away on hover isn't pressed, and the result says so",
-    cc.hmoveDown === 0 && !!(r.json?.clickedElsewhere || r.json?.clickSkipped),
+    "click: a button that moves out of view on hover isn't pressed, nor is what is there then, and the error says so",
+    cc.hmoveDown === 0 &&
+      r.isError &&
+      /wasn't clicked: as the pointer came over it, .*: it's outside the visible area\./.test(r.text),
     `${r.text} ${JSON.stringify(cc)}`,
   )
   r = await cl('Leaves on hover')
-  ok('click: a button removed on hover gets no pointerdown', (await counts()).hgoneDown === 0, r.text)
+  ok(
+    'click: a button removed on hover gets no pointerdown, and the error says that it has left',
+    (await counts()).hgoneDown === 0 && /element left the page during the click/.test(r.text),
+    r.text,
+  )
   r = await cl('Inner removed on pointerdown')
   cc = await counts()
   ok(

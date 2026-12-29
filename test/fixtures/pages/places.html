@@ -30,6 +30,12 @@
 <div class="card" id="custom" tabindex="0" aria-label="Custom card">Text in it<span role="button" tabindex="-1" id="close">Close</span></div>
 <div style="position: relative"><div class="card" id="half" tabindex="0" aria-label="Covered card"><button id="erase" style="left: 10px">Erase</button></div><p style="position: absolute; left: 140px; top: 15px; width: 20px; height: 30px; margin: 0; background: #888"></p></div>
 <table><tr id="row" onclick="void 0"><td>Name</td><td><a id="inrow" href="#inrow">Open it</a></td><td>Date</td></tr></table>
+<!-- What changes as the pointer comes to it: a control comes up in it, beside a text or alone, or it moves, once or each time. And what is in a frame that something covers. -->
+<div class="card" id="shy" tabindex="0" aria-label="Shy card">Text in it<button id="shred" hidden>Shred</button></div>
+<div class="card" id="bare" tabindex="0" aria-label="Bare card"><button id="burn" hidden>Burn</button></div>
+<div class="over"><canvas id="runner" width="200" height="30" title="Runner"></canvas></div>
+<div class="over"><canvas id="dodger" width="200" height="30" title="Dodger"></canvas></div>
+<div class="over"><iframe title="Veiled" style="width: 200px; height: 30px; border: 0" srcdoc="<body style='margin: 0'><button onclick='parent.got.push([`click`, `behind`])'>Behind</button><input type=checkbox aria-label='Also behind'>"></iframe><p>Veil</p></div>
 <!-- Checkboxes under or without a box beside their labels. -->
 <label class="over"><input type="checkbox" id="covered" aria-label="Covered"><span>Covered</span></label>
 <div class="over"><input type="checkbox" id="beside" aria-label="Beside" style="width: 100px; height: 30px; margin: 0"><label for="beside">Beside</label></div>
@@ -52,5 +58,14 @@
   window.got = []
   for (const type of ['pointerover', 'pointerdown', 'click', 'dblclick'])
     addEventListener(type, (e) => got.push([type, e.target.id || e.target.localName, Math.round(e.offsetX), Math.round(e.offsetY)]), true)
+  const $ = (id) => document.getElementById(id)
+  for (const card of [$('shy'), $('bare')]) {
+    card.onmouseenter = () => (card.lastElementChild.hidden = false)
+    card.onmouseleave = () => (card.lastElementChild.hidden = true)
+  }
+  const move = ({ target }, by) => (target.style.left = `${(parseFloat(target.style.left) || 0) + by}px`)
+  $('runner').onmouseenter = (e) => move(e, 40)
+  $('dodger').onmousemove = (e) => move(e, 5)
+  $('runner').onmouseleave = $('dodger').onmouseleave = (e) => (e.target.style.left = '')
 </script>
 </body></html>

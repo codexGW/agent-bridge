@@ -180,9 +180,10 @@
     // Whether a click gets to the element: at a point of the visible area (point), or of the
     // element (at). Without either, at its centre, or if that is something else's, or on what
     // takes the click for itself, at the first of its boxes where neither is so. { ok, x, y,
-    // where: in words, label: what passes it on } or { ok: false, why }.
+    // dx, dy: where in its box that is, where: in words, label: what passes it on, taken: what
+    // in it takes it } or { ok: false, why }. taker: all that may take it, or null for nothing.
     const MOST_BOXES = 100
-    function hitCheck(el, { at, point } = {}) {
+    function hitCheck(el, { at, point, taker } = {}) {
       const box = boxOf(el)
       const centre = pointOf(box)
       function check({ x, y }) {
@@ -191,12 +192,17 @@
         if (!hit) return { ok: false, why: 'nothing is at its position' }
         if (!way) return { ok: false, why: `something else covers it (a <${hit.localName}>)` }
         const { label, taken } = way
+        if (taken && taker !== undefined && taken !== taker)
+          return { ok: false, why: `a <${taken.localName}> in it takes the click now` }
         const middle = x === centre.x && y === centre.y
-        const where = label ? 'on its label' : middle ? 'at its centre' : inIt(x - box.left, y - box.top)
+        const [dx, dy] = [x - box.left, y - box.top]
+        const where = label ? 'on its label' : middle ? 'at its centre' : inIt(dx, dy)
         return {
           ok: true,
           x,
           y,
+          dx,
+          dy,
           label,
           taken,
           where: where + (taken ? `, on a <${taken.localName}> there` : ''),
@@ -699,6 +705,22 @@
       screenY: y + (window.mozInnerScreenY ?? 0),
       button: 0,
     })
+    // Has the pointer come over an element, where a click is to go. That may change what is
+    // there: then it is aimed at anew, but not at a control in it that only came up for this.
+    async function comeOver(el, at) {
+      let found = hitCheck(el, { at })
+      const { taken: taker } = found
+      let changed
+      for (let tries = 5; found.ok && tries; tries--) {
+        await moveTo(elementAt(found.x, found.y), eventAt(found))
+        await nextTask()
+        const now = hitCheck(el, { point: found, taker })
+        if (now.ok && (!at || Math.hypot(now.dx - found.dx, now.dy - found.dy) < 1)) return now
+        found = hitCheck(el, { at, taker })
+        changed = found.why ?? now.why ?? 'it moves away each time'
+      }
+      return changed ? { why: `as the pointer came over it, that changed what is there: ${changed}` } : found
+    }
     const RAW_STEPS = {
       // Into view, with a point of it (at) if one is asked for. unless: not if the pointer
       // gets to it already; if it doesn't by the end, why. drawn: given if the page is to have
@@ -845,12 +867,29 @@
         const win = doc.defaultView
         // With force every event goes to the element itself, so it must still be there.
         if (second && force && !el) return { elementGone: true }
-        const found = second
-          ? point
-          : force
-            ? { ...nearest(pointOf(boxOf(el), spot)), where: spot ? inIt(...spot) : 'at its centre' }
-            : hitCheck(el, { at: spot })
-        if (found.why) return { refused: found.why }
+        // A real click is three input events: moving onto the element, the
+        // press and the release. Within one, the browser sends its events
+        // (pointerdown then mousedown; pointerup, mouseup, then click) with
+        // only the page's queued microtasks (promise callbacks) running in
+        // between, never a timer or other task; between them, anything may
+        // run. So: between the events of one input, a long burst of microtask
+        // turns (page chains deeper than that are cut short); between inputs,
+        // a task boundary (a message on a private channel: unlike a timer it
+        // isn't throttled in a background tab, and the page can't see it).
+        // A real click also runs microtasks between one listener and the next
+        // and before the click's default action, which a synthetic event
+        // can't (docs/how-it-works.md).
+        // A double click's second click comes with the pointer already there.
+        let found = point
+        if (!second && force) {
+          found = { ...nearest(pointOf(boxOf(el), spot)), where: spot ? inIt(...spot) : 'at its centre' }
+          await moveTo(el, eventAt(found))
+          await nextTask()
+        } else if (!second) {
+          found = await comeOver(el, spot)
+          if (!el.isConnected) return { stale: true }
+          if (found.why) return { refused: found.why }
+        }
         const { x, y, where } = found
         const BUTTON = { left: 0, middle: 1, right: 2 }
         const PRESSED = { left: 1, middle: 4, right: 2 } // its bit in buttons
@@ -862,14 +901,8 @@
           shiftKey: held.has('Shift'),
         }
         const detail = second ? 2 : 1
-        const inside = (a, b) => {
-          for (let n = b, i = 0; n && i < 10_000; n = parentOf(n), i++) if (n === a) return true
-          return false
-        }
-        const target = force ? el : elementAt(x, y)
-        const at = eventAt(found)
         // The press, the release and what follows them: the button, and the keys held.
-        const press = { ...at, ...keys, button: BUTTON[button] }
+        const press = { ...eventAt(found), ...keys, button: BUTTON[button] }
         const fire = (to, type, opts, Ctor = MouseEvent) => to.dispatchEvent(new Ctor(type, opts))
         // Firefox sends no mousedown, mouseup, click, auxclick, contextmenu or
         // dblclick (pointer, hover and move events, yes) to a disabled form
@@ -889,25 +922,8 @@
         }
         // Whether it was sent (and not cancelled), or null if it couldn't be sent.
         const mouse = (to, type, opts, Ctor) => (mouseBlocked(to) ? null : fire(to, type, opts, Ctor))
-        // A real click is three input events: moving onto the element, the
-        // press and the release. Within one, the browser sends its events
-        // (pointerdown then mousedown; pointerup, mouseup, then click) with
-        // only the page's queued microtasks (promise callbacks) running in
-        // between, never a timer or other task; between them, anything may
-        // run. So: between the events of one input, a long burst of microtask
-        // turns (page chains deeper than that are cut short); between inputs,
-        // a task boundary (a message on a private channel: unlike a timer it
-        // isn't throttled in a background tab, and the page can't see it).
-        // A real click also runs microtasks between one listener and the next
-        // and before the click's default action, which a synthetic event
-        // can't (docs/how-it-works.md).
-        // A double click's second click comes with the pointer already there.
-        if (!second) {
-          await moveTo(target, at)
-          await nextTask()
-        }
         // Like Firefox, each step aims at what is under the pointer when it
-        // happens (hover handlers may move or replace things), and a mouse
+        // happens (the one before may have moved or replaced things), and a mouse
         // event that follows a pointer event goes to that pointer event's
         // target or, if a handler removed it, its nearest ancestor still in
         // the page (never to something put there since).
@@ -1379,11 +1395,12 @@
       }
       move(focusAnnounced, focusNow())
     }
-    // A hit check for the background: its label by its id.
-    function plain({ label, ...found }) {
-      delete found.taken
-      return label ? { ...found, label: reg.localIdOf(label) } : found
-    }
+    // A hit check for the background: its label, and what in it takes the click, by their ids.
+    const plain = ({ label, taken, ...found }) => ({
+      ...found,
+      ...(label && { label: reg.localIdOf(label) }),
+      ...(taken && { taken: reg.localIdOf(taken) }),
+    })
     // Option ids (from a select's check) back to the options; null for any gone.
     const optionsFor = (list) => (Array.isArray(list) ? list.slice(0, 100).map((i) => reg.elementOf(i)) : [])
 
@@ -1423,8 +1440,11 @@
           }
           return info
         }),
-      hitCheck: ({ id, ...of }) =>
-        withElement(id, (el) => ({ ...plain(hitCheck(el, of)), ratio: devicePixelRatio })),
+      hitCheck: ({ id, taker, ...of }) =>
+        withElement(id, (el) => ({
+          ...plain(hitCheck(el, { ...of, taker: taker && reg.elementOf(taker) })),
+          ratio: devicePixelRatio,
+        })),
       // Scrolls an area by most of what it shows, or all the way: the first one that scrolls
       // that way of an element (id) and those around it. Without one, that is the page, or if
       // that doesn't scroll, what is in the middle of it. A frame there is only told, unless
