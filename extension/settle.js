@@ -15,24 +15,28 @@ export const SETTLE_MS = 10_000 // the longest a page is waited for in all
 const READ_MS = 1_000 // what is left of a call's time to read it then
 
 export function createFollow(browser, pages, { pageOf }, dialogs) {
-  // Follows a tab from just before an action on. wantsPage: its page is read after the
-  // action, which is over only once that page is done. done: when what is waited for
-  // began, if that is no action. signal, deadline: the call's.
-  return function follow(tabId, { signal, deadline, wantsPage = false, since = Date.now(), done } = {}) {
+  // Follows a tab from just before an action on. look: reads its page after the action,
+  // which is over only once that is done. done: when what is waited for began, if that is
+  // no action. signal, deadline: the call's, which has a minute if it came with none.
+  return function follow(
+    tabId,
+    { signal, deadline = Date.now() + 60_000, look, since = Date.now(), done } = {},
+  ) {
     let seen // what the browser showed of the action in the tab
     let shown // when it last did
     let listeners = []
     let recs = null // the receivers asked: the action's document's and the tab's top one's
     let acted = null // ...those of the page the step is on, while they answer
     let changed = false // whether that page's DOM did since the step began
-    let started // when the step that is watched began
-    let before = null // ...and the page was told of it: a promise
+    let started // when the first step that is watched did
+    let before = null // the page is told of a step: a promise
     let resting = -Infinity // when the page's half second last began
     let rests = 0 // how often it has
     let was = { due: false, rested: false } // what the page last said
     let loading = since // when the tab was last seen loading
     let current = null // when the tab left for the page it shows, if that is a new one
     let looked = -Infinity // when the page was last read
+    let page // what look gave of it
     let end // when it has had its time
     let failed = 0
 
@@ -123,10 +127,9 @@ export function createFollow(browser, pages, { pageOf }, dialogs) {
     // true). fresh: it is a new one, which may have nothing to show yet.
     async function settled(until) {
       done ??= Date.now()
-      end = Math.min(done + SETTLE_MS, (deadline ?? Infinity) - READ_MS)
+      end = Math.min(done + SETTLE_MS, deadline - READ_MS)
       for (;;) {
         until.throwIfAborted()
-        if (seen?.closed) return {}
         let calm = 0
         try {
           const { left, parsed } = pageOf(tabId)
@@ -163,65 +166,70 @@ export function createFollow(browser, pages, { pageOf }, dialogs) {
       recs = null
       return (!e.code || e.code === ERRORS.PAGE_TIMEOUT) && ++failed <= 4 && Date.now() < end
     }
-    // Waits, unless a dialog holds the page up: it may answer meanwhile, but its timers
-    // stand still.
-    function waiting(wait, signal) {
+    // Has the page read by look, once it is done or has had its time (late: true). Of a new
+    // page (fresh: true), look gives nothing while there is nothing to show.
+    async function read(until) {
+      for (;;) {
+        const how = await settled(until)
+        looked = Date.now()
+        try {
+          page = await look({ ...how, signal: until })
+          if (page !== undefined) return page
+        } catch (e) {
+          if (!again(e)) throw e
+        }
+      }
+    }
+    // Waits, but not past the call's time, nor while a dialog holds the page up: it may
+    // answer meanwhile, but its timers stand still.
+    function waiting(wait) {
       const over = new AbortController()
-      const until = AbortSignal.any([signal, over.signal])
-      return dialogs.whileWaiting(tabId, wait(until)).finally(() => over.abort())
+      const time = AbortSignal.timeout(Math.max(0, deadline - Date.now()))
+      const late = new Promise((_, reject) =>
+        time.addEventListener('abort', () => reject(Error('the call had no time left for it'))),
+      )
+      const until = AbortSignal.any([signal, time, over.signal])
+      return dialogs.whileWaiting(tabId, Promise.race([wait(until), late])).finally(() => over.abort())
     }
 
     return {
       since,
-      wantsPage,
+      wantsPage: !!look,
+      page: () => page,
+      // turn: runs that in its turn, if it has none yet.
+      read: (turn = (run) => run()) => waiting((until) => turn(() => read(until))),
       listen,
       stop,
       seen: () => seen,
-      // What happens from now on is the step's. The page is told at once, so a step sent
-      // next finds it watched.
+      // What happens from now on is told as the step's. What an earlier one left due still
+      // is. The page hears of it at once, so a step sent next finds it watched.
       start(of = null, { windows = false } = {}) {
         listen(windows)
         recs = of
-        started = Date.now()
-        before = pulse({ fresh: true }).then(
+        const goesOn = started !== undefined
+        started ??= Date.now()
+        before = pulse({ fresh: true, goesOn }).then(
           () => (acted = recs),
           () => null,
         )
         return before
       },
       // The step is done. Gives what the browser and the page showed of it once it is over,
-      // and so is the page if that is wanted. Before that is waited for, release is called:
-      // it takes no turn at the keyboard. domChanged is null if that can't be told, and
-      // undefined if the page couldn't be asked.
+      // and the page has been read if that is wanted. Before that is waited for, release is
+      // called: it takes no turn at the keyboard. domChanged is null if that can't be told,
+      // and undefined if the page couldn't be asked.
       async watched(release = () => {}) {
         done = Date.now()
         await before
         const wait = async (until) => {
           await watch(until)
           await release()
-          if (wantsPage) await settled(until)
+          if (look && !seen.closed) await read(until)
         }
-        await ask(() => waiting(wait, signal))
+        await ask(() => waiting(wait))
         const same = !changed && acted && recs === acted
         const told = same && (await ask(() => pulse({ end: true })))
         return { ...seen, domChanged: changed || (told || {}).newRoot, ms: Date.now() - started }
-      },
-      // Has the page read by look, once it is done or has had its time (late: true). Of a
-      // new page (fresh: true), look gives nothing while there is nothing to show.
-      page(look, signal) {
-        const read = async (until) => {
-          for (;;) {
-            const how = await settled(until)
-            looked = Date.now()
-            try {
-              const found = await look({ ...how, signal: until })
-              if (found !== undefined) return found
-            } catch (e) {
-              if (!again(e)) throw e
-            }
-          }
-        }
-        return waiting(read, signal)
       },
     }
   }

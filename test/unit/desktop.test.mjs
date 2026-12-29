@@ -553,11 +553,11 @@ function recorderFixture() {
     return {
       listeners,
       addEventListener(type, fn, capture) {
-        assert.equal(capture, this === page && type === 'mouseup' ? undefined : true)
+        assert.equal(capture, true)
         listeners.set(type, fn)
       },
       removeEventListener(type, fn, capture) {
-        assert.equal(capture, this === page && type === 'mouseup' ? undefined : true)
+        assert.equal(capture, true)
         assert.equal(fn, listeners.get(type))
         listeners.delete(type)
       },

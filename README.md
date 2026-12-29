@@ -146,13 +146,14 @@ Real input needs X11, libX11, Python 3 and `xdotool`. The host uses `xdotool`
 to find windows, check focus and activate windows. Its Python helper sends
 pointer and keyboard events directly to the target window with `XSendEvent`.
 
-A real click selects the tab in its window and checks that the element
-received a hover at the intended point. It leaves the physical pointer in place.
-Show a newly created minimized window once before using real clicks in it.
-A real click cannot use `force`. A right click can leave a browser menu open.
-Use `press_key` with `Escape` to close it. A second click goes to whatever
-occupies the point then. With Zen Glance enabled, its default Shift+Click
-shortcut can open a link preview. Check what opened before switching tabs.
+A real click selects the tab in its window and checks that the element received
+a hover at the intended point. If the page then shows something else there,
+nothing is pressed. The physical pointer stays in place. Show a newly created
+minimized window once before using real clicks in it. A real click cannot use
+`force`. A right click can leave a browser menu open. Use `press_key` with
+`Escape` to close it. A second click goes to whatever occupies the point then.
+With Zen Glance enabled, its default Shift+Click shortcut can open a link
+preview. Check what opened before switching tabs.
 
 Keys and prompt typing can raise windows. The bridge can press F6 up to eight
 times to move keyboard focus into the page. Start the MCP server with

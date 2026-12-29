@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pointer frame</title></head>
+<body>
+<!-- A key shows its effect from a timer. -->
+<label>Inside <input></label>
+<script>
+  document.querySelector('input').onkeydown = (e) => setTimeout(() => document.body.append(`Got ${e.key}`), 300)
+</script>
+</body></html>

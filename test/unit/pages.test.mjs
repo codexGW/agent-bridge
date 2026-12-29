@@ -337,6 +337,12 @@ test('a page tells whether it changed, when it last did and whether what it aske
   assert.deepEqual(told(), [true, 0, false])
   assert.deepEqual(told({ fresh: true }), [false, 0, false])
   assert.equal(page.watched().length, 1)
+  // A later step of the same action finds what the one before asked for still due.
+  page.change()
+  page.timer(() => {}, 1000)
+  assert.deepEqual(told({ fresh: true, goesOn: true }), [false, 0, true])
+  wait(500)
+  assert.deepEqual(told({ fresh: true, goesOn: true }), [false, 0, false])
   // Nor is one that nobody has asked about for 5 seconds.
   wait(4900)
   told()
@@ -364,32 +370,46 @@ test("a timer that Firefox asks for as it makes a click of a real button's relea
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const page = watchedPage()
   const timer = () => page.timer(() => {}, 100)
-  const click = ({ real = true, stopped = false, own = () => {} } = {}) => {
+  const frame = () => page.frame(() => {})
+  const none = () => {}
+  // before: what the page does before the release. on: ...as it hears of it. after: ...of the click.
+  const click = ({ real = true, stopped, button, before = none, on = none, after = none } = {}) => {
+    const event = { isTrusted: real, button }
     page.pulse({ fresh: true })
-    if (!stopped) page.fire('mouseup', real)
+    before()
+    if (!stopped) page.fire('mouseup', event)
+    on()
     timer()
-    page.fire('click', real)
-    own()
+    page.fire('click', event)
+    after()
     return page.pulse().due
   }
   page.realArm()
-  assert.equal(click(), false)
-  assert.equal(click(), false)
-  // The page's own still are, before the release, after the click and with no real one.
-  assert.equal(click({ own: timer }), true)
-  assert.equal(click({ own: () => page.frame(() => {}) }), true)
-  assert.equal(click({ real: false }), true)
-  page.pulse({ fresh: true })
-  timer()
-  page.fire('mouseup')
-  page.fire('click')
-  assert.equal(page.pulse().due, true)
+  assert.equal(click({ button: 0 }), false)
+  assert.equal(click({ button: 0 }), false)
+  // The page's own still are, whenever it asks for them.
+  for (const when of ['before', 'on', 'after'])
+    for (const own of [timer, frame])
+      assert.equal(click({ button: 0, [when]: own }), true, `${when} ${own.name}`)
+  // Only a real left button has one that isn't.
+  assert.equal(click({ button: 0, real: false }), true)
+  assert.equal(click({ button: 2 }), true)
+  // Nor is it taken for one that a script's own click has, on its way to the real one.
+  assert.equal(click({ button: 0, on: () => page.fire('click', { isTrusted: false }) }), false)
+  // A click may come without one.
+  for (const own of [none, timer, frame]) {
+    page.pulse({ fresh: true })
+    page.fire('mouseup')
+    page.fire('click')
+    own()
+    assert.equal(page.pulse().due, own !== none)
+  }
   // Where the page keeps the release from the window, that can't be told.
   page.realDisarm()
   page.realArm()
-  assert.equal(click({ stopped: true }), true)
+  assert.equal(click({ button: 0, stopped: true }), true)
   page.realDisarm()
-  assert.equal(click(), true)
+  assert.equal(click({ button: 0 }), true)
 })
 
 test('a shadow root attached since the start is told of, or that there may be one', (t) => {

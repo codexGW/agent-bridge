@@ -17,7 +17,9 @@
 <article id="note">A note</article>
 <a href="/slow?ms=1500&amp;title=Slow+page">Slow page</a>
 <a href="/pages/after.html?load=900">Page that asks</a>
+<a href="/pages/late.html">Late page</a>
 <label>Search <input id="search"></label>
+<label>Code <input id="code"></label>
 <label>Pick <select id="pick"><option>None</option><option>One</option></select></label>
 <label><input id="more" type="checkbox"> Show more</label>
 <label><input id="refused" type="checkbox"> Allow all</label>
@@ -62,6 +64,7 @@
     clearTimeout(typing)
     typing = setTimeout(async () => show(await ask(700, `Found ${e.target.value}`)), 300)
   }
+  $('code').oninput = (e) => setTimeout(() => (e.target.value = e.target.value.toUpperCase()), 300)
   $('pick').onchange = async (e) => show(await ask(700, `Picked ${e.target.value}`))
   $('more').onchange = (e) => show(`More is ${e.target.checked}`)
   $('refused').onchange = async (e) => {

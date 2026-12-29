@@ -924,6 +924,7 @@
       isHidden,
       isDisabled,
       deepActive,
+      frameIdOf,
       textContentOf,
       collapse,
       clip,

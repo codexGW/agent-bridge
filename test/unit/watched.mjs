@@ -55,8 +55,8 @@ export function watchedPage({
     realArm: () => ops.realArm({ id: 1, x: 0, y: 0, tx: 1, ty: 1 }),
     realDisarm: ops.realDisarm,
     // An event that nothing stops on its way: the window hears of it.
-    fire(type, isTrusted = true) {
-      for (const l of [...listeners]) if (l.type === type) l.fn({ type, isTrusted })
+    fire(type, more) {
+      for (const l of [...listeners]) if (l.type === type) l.fn({ type, isTrusted: true, button: 0, ...more })
     },
     change(record = { type: 'childList' }, times = 1) {
       for (const { fn } of [...observers.values()]) fn(Array(times).fill(record))

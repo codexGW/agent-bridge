@@ -70,15 +70,16 @@ The action suites compare reported results with page event logs, field values
 and multipart receipts. They grant user scripts only in the disposable profile
 after verifying the permission error. Every kind of action is also asked for
 its page, on a fixture whose controls show their effect at once, from a timer,
-in a frame or after the server has answered. One of them takes a checkbox back,
-which the result must tell. On a page with more than 10,000 elements this must
-leave earlier refs working. Pages and frames whose end comes late or never must
-be read within their limits, and at once on a second look. The network suite
-compares rows with loopback requests, including redirects, streams, a WebSocket
-handshake and service worker traffic. It stops the test browser's extension
-process by PID to verify restart loss reporting. The API suite checks browser
-state, downloaded bytes and clipboard text. Run on the isolated test machine;
-local unit tests do not establish these Zen results.
+in a frame or after the server has answered. One of them takes a checkbox back
+and another rewrites a field, which the result must tell. On a page with more
+than 10,000 elements this must leave earlier refs working. Pages and frames
+whose end comes late or never must be read within their limits, and at once on
+a second look. The network suite compares rows with loopback requests,
+including redirects, streams, a WebSocket handshake and service worker traffic.
+It stops the test browser's extension process by PID to verify restart loss
+reporting. The API suite checks browser state, downloaded bytes and clipboard
+text. Run on the isolated test machine; local unit tests do not establish these
+Zen results.
 
 Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
 Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,
@@ -87,13 +88,15 @@ display and session bus. Compare returned dialog ids and button labels with the
 browser, including a background confirm with 35 extra tabs. The suite checks
 the actual answer and closure, prompt readback, beforeunload, print,
 authentication, hung helpers, keyboard focus, spare keys and trusted clicks
-across frames, zoom levels, minimized windows and tabs opened a moment ago. It
-asks for the page with a click that opens a dialog, with a key and with a
-dialog's answer, also in a minimized window. Expect `DESKTOP PASSED`. The
-throwaway profile disables Zen's developer callout and Glance shortcut so the
-test controls stay visible and Shift+Click opens a window. The `xdotool` and
-Python fixtures share a log and can pause a window command or a key or text
-request to test focus changes and ordering.
+across frames, zoom levels, minimized windows and tabs opened a moment ago.
+Elements that their page moves or covers as the pointer comes over them must be
+clicked where they are by then, or not at all. It asks for the page with a
+click that opens a dialog, with a key and with a dialog's answer, also in a
+minimized window. Expect `DESKTOP PASSED`. The throwaway profile disables Zen's
+developer callout and Glance shortcut so the test controls stay visible and
+Shift+Click opens a window. The `xdotool` and Python fixtures share a log and
+can pause a window command or a key or text request to test focus changes and
+ordering.
 
 ### Real desktop qualification
 

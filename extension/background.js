@@ -98,13 +98,13 @@ const lookAt =
 
 // A page that is still coming in is waited for, as after an action. For a picture of it,
 // that is until all of it has loaded, for as long.
-async function readPage(method, params, signal) {
+async function readPage(method, params, { signal, deadline }) {
   const { tabId, ref } = params
   const look = lookAt(tabId, (context) => reads[method](params, context))
   const loading = async () => !signal.aborted && (await browser.tabs.get(tabId)).status === 'loading'
   if (ref != null || !(await loading())) return look({ signal })
   const { left } = tabs.pageOf(tabId)
-  if (method === 'snapshot') return follow(tabId, { since: left, done: left }).page(look, signal)
+  if (method === 'snapshot') return follow(tabId, { signal, deadline, look, since: left, done: left }).read()
   let over = false
   const loaded = until(async () => over || !(await loading()), left + SETTLE_MS - Date.now())
   await dialogs.whileWaiting(tabId, loaded).finally(() => (over = true))
@@ -112,24 +112,20 @@ async function readPage(method, params, signal) {
 }
 
 // An action's result with the page it led to, for a caller that asked to see it.
-// That page's header tells anew where the tab and the user are. It is read in the
-// tab's queue, which the action may have gone around (not queued). The result is
-// never lost to that: where the page can't be read, or not in the call's time (a
-// minute, if it came with no deadline), it says why.
-async function withPage(result, { snapshot: how }, { going, deadline, signal, queued }) {
+// That page's header tells anew where the tab and the user are. If the action wasn't
+// followed until it had been read, it is now, in the tab's queue, which the action may
+// have gone around (not queued). The result is never lost to that: where the page can't
+// be read, or not in the call's time, it says why.
+async function withPage(result, going, queued) {
   const { tabId, next, closed } = result
-  const time = AbortSignal.timeout(Math.max(0, (deadline ?? going.since + 60_000) - Date.now()))
-  const look = lookAt(tabId, (context) => pages.snapshotAfter(tabId, how, context))
-  const read = () => going.page(look, AbortSignal.any([signal, time]))
   // A page that had come in may have given way to one that didn't.
   const told = (more) => ({ ...result, ...(result.loaded && tabs.shown(tabId)), ...more })
   const DIALOG = 'a dialog is open over the page, or may be' // next says how to answer it
-  if (next || closed) return told({ snapshotSkipped: next ? DIALOG : 'the tab closed' })
+  let snapshot = going.page()
+  if (snapshot === undefined && (next || closed))
+    return told({ snapshotSkipped: next ? DIALOG : 'the tab closed' })
   try {
-    const late = new Promise((_, reject) =>
-      time.addEventListener('abort', () => reject(Error('the call had no time left for it'))),
-    )
-    const snapshot = await Promise.race([queued ? read() : inQueue(tabId, read), late])
+    snapshot ??= await going.read(queued ? undefined : (run) => inQueue(tabId, run))
     for (const field of ['url', 'title', 'loading', 'user', 'dialogCheck']) delete result[field]
     return told({ snapshot })
   } catch (e) {
@@ -173,7 +169,7 @@ async function handle(source, { id, method, params, deadline }) {
         { where },
       )
     }
-    if (reading) return readPage(method, params, signal)
+    if (reading) return readPage(method, params, { signal, deadline })
     if (!Object.hasOwn(commands, method))
       throw failure(ERRORS.UNKNOWN_COMMAND, `Unknown command "${method}" in add-on ${version}`)
     if (method === 'navigate' || method === 'close_tab') {
@@ -201,17 +197,21 @@ async function handle(source, { id, method, params, deadline }) {
     return commands[method](params, wanted)
   }
   const run = async (queued) => {
-    const wantsPage = !!params.snapshot
-    let going = follow(params.tabId, { wantsPage, deadline, signal })
+    const { snapshot: how } = params
+    const following = (tabId, since) => {
+      const look = how && lookAt(tabId, (context) => pages.snapshotAfter(tabId, how, context))
+      return follow(tabId, { signal, deadline, look, since })
+    }
+    let going = following(params.tabId)
     let result
     try {
       result = await act(going)
     } finally {
       going.stop()
     }
-    if (!wantsPage) return result
-    if (params.tabId === undefined) going = follow(result.tabId, { since: going.since }) // a new tab
-    return withPage(result, params, { going, deadline, signal, queued })
+    if (!how) return result
+    if (params.tabId === undefined) going = following(result.tabId, going.since) // a new tab
+    return withPage(result, going, queued)
   }
   let reply
   try {

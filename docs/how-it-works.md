@@ -226,8 +226,10 @@ It cannot be combined with `real`.
 - `done` describes the steps taken, including interruptions.
 - `verified` reports a state readback where available. For example,
   `upload_file` checks names and sizes on the file input. Server receipt
-  is a separate question. A click returns `verified: false` even when
-  the expected click event arrived.
+  is a separate question. With `snapshot` the state is read again once the page
+  is done, as the page may have changed it by then. With `submit` it is the one
+  from right before Enter, since that often empties the field. A click returns
+  `verified: false` even when the expected click event arrived.
 - `observed` records evidence such as navigation, an address change, tab
   closure, child tabs and DOM changes. The watch starts before the step and
   ends [once that has calmed down](#when-a-page-is-done), about half a second
@@ -245,7 +247,9 @@ It cannot be combined with `real`.
 A page changes its DOM, asks its server, waits for a timer or an animation
 frame, or gives way to another page, each in its own time. `settle.js` counts
 it as done after a calm 150 ms, with no change seen, no answer awaited and
-nothing due that the page has asked for.
+nothing due that the page has asked for. That goes for the document acted in
+and the tab's top one, and for a key also for each frame with the keyboard
+focus.
 
 The answers are those to requests for data, a script, a style sheet or a
 frame made since the action. One that has begun can be a stream that never
@@ -277,12 +281,13 @@ and what its frames ask for. Half a second after its last answer it is shown
 even if it goes on changing, and three seconds after it was parsed in any case.
 
 Some pages never stop asking their server for more, such as those full of ads.
-Five seconds after the action an answer gets them no further half second. After
-ten the page is read even while it waits for one, or earlier if the call would
-otherwise run out of time. The header says if the page wasn't done, so that
-more may show up, or if some of it, such as pictures, was still loading.
-Firefox doesn't tell extensions about messages on a WebSocket or from a web
-worker, so what comes that way isn't waited for.
+An answer that comes more than five seconds after the action gets them no
+further half second, unless it is the first. After ten the page is read even
+while it waits for one, or earlier if the call would otherwise run out of time.
+The header says if the page wasn't done, so that more may show up, or if some
+of it, such as pictures, was still loading. Firefox doesn't tell extensions
+about messages on a WebSocket or from a web worker, so what comes that way
+isn't waited for.
 
 A snapshot of a page that is still coming in waits the same way. A frame in it
 is waited for until it has been parsed or is three seconds old, and is then
@@ -321,9 +326,11 @@ an add-on older than 1.1.0, the result comes as usual with the reason in
 
 For uploads the host reads absolute paths in chunks of up to 512 KiB and
 returns base64 data and metadata. A detected file change stops the read.
-`evaluate` uses the optional `userScripts` permission to run in the MAIN
-world of the chosen document. It waits up to 30 seconds and returns plain
-JSON, with a marked string prefix for values over 50,000 JSON characters.
+`evaluate` uses the optional `userScripts` permission to run in the MAIN world
+of the chosen document. It waits up to 30 seconds and returns plain JSON, with
+a marked string prefix for values over 50,000 JSON characters. Without
+`snapshot` it answers 50 ms after the value is there, so a tab that the code
+opens later isn't in `newTabs`.
 
 ## Desktop helpers
 
@@ -379,12 +386,15 @@ A real click selects its tab without asking to raise the window. A window
 created minimized may need to be shown once. The extension maps the point
 through the frame chain to screen pixels and arms a recorder on the element. It
 waits up to 1.5 seconds for trusted hover at that point. If hover fails, no
-press follows. The browser can move the page meanwhile. Zen, for example, puts
-its developer toolbar over a local site as its tab is first shown. So a page
-just brought forward gets two frames to learn where it is, and one that has
-moved or changed its size since is aimed at anew. Cleanup restores hover to the
-physical pointer or sends a leave event. Recorder listeners expire on disarm,
-page exit or after 15 seconds.
+press follows. A page may answer the hover by moving the element or showing
+something over it, such as a button. So the point is checked once more right
+before the press, and aimed at anew within the same 1.5 seconds. If it stays
+covered, nothing is pressed. The browser can move the page meanwhile. Zen, for
+example, puts its developer toolbar over a local site as its tab is first
+shown. So a page just brought forward gets two frames to learn where it is, and
+one that has moved or changed its size since is aimed at anew. Cleanup restores
+hover to the physical pointer or sends a leave event. Recorder listeners expire
+on disarm, page exit or after 15 seconds.
 
 Button presses and releases carry modifier flags. Hover carries none and
 no modifier key is pressed. The result lists `received` events and notes

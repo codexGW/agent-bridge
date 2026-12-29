@@ -63,6 +63,8 @@ export async function after({ t, m, site, ok }) {
     ['click', { ref: R('button', 'Show now') }, 'text: Shown now'],
     ['click', { ref: R('button', 'Ask twice') }, 'text: First answer', 'text: Second answer'],
     ['type', { ref: R('textbox', 'Search'), text: 'abc' }, 'value="abc"', 'text: Found abc'],
+    // Enter does nothing there, but the typing before it still does.
+    ['type', { ref: R('textbox', 'Search'), text: 'x', submit: true }, 'value="x"', 'text: Found x'],
     ['select_option', { ref: R('combobox', 'Pick'), option: 'One' }, 'text: Picked One'],
     ['set_checked', { ref: R('checkbox', 'Show more'), checked: true }, 'text: More is true'],
     ['set_checked', { ref: R('checkbox', 'Allow all'), checked: true }, 'text: Saving', 'text: Refused'],
@@ -100,6 +102,12 @@ export async function after({ t, m, site, ok }) {
     r.text,
   )
 
+  r = await m.call('type', { ref: R('textbox', 'Code'), text: 'code', snapshot: 'diff' })
+  ok(
+    'type: what the page makes of the text a moment later is told too',
+    r.json?.verified === false && r.json.value === 'CODE' && r.page.includes('value="CODE"'),
+    r.text,
+  )
   r = await m.call('click', { ref: R('button', 'Send') })
   ok(
     'click: what a timer brings after a first change is told too',
@@ -178,6 +186,15 @@ export async function after({ t, m, site, ok }) {
   )
   await m.call('close_tab', { tabId: many })
 
+  r = await m.call('navigate', { tabId, url: site.url('/pages/after.html'), snapshot: 'interactive' })
+  r = await m.call('click', { ref: refOf(r.page, 'link', 'Late page'), snapshot: 'full' })
+  ok(
+    'click: what a page that is empty at first does until it is shown is told too',
+    r.page.includes('text: Shown late') &&
+      /\nURL: .*late\.html#late\n/.test(r.page) &&
+      r.json.observed.addressChanged === true,
+    r.text,
+  )
   r = await m.call('navigate', { tabId, url: site.url('/doc.pdf'), snapshot: 'diff' })
   ok(
     'navigate: to a page closed to add-ons, its result says why that is not shown',

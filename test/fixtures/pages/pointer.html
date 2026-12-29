@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pointer</title>
+<style>
+  div { position: relative; height: 50px }
+  button { position: absolute; width: 220px; height: 40px }
+  button[hidden] { display: none }
+</style></head>
+<body>
+<!-- What each control does as the pointer comes over it, or as its press ends. -->
+<div><button id="brief">Covered for a moment</button><button hidden>Over it</button></div>
+<div><button id="good">Covered for good</button><button hidden>Over that</button></div>
+<div><button id="moves">Moves away</button></div>
+<div><button id="hover">Works on the hover</button></div>
+<div><button id="release">Works on the release</button></div>
+<main id="out" aria-label="Out"></main>
+<iframe src="/pages/pointer-frame.html" title="Frame"></iframe>
+<script>
+  const $ = (id) => document.getElementById(id)
+  const show = (text) => $('out').append(Object.assign(document.createElement('p'), { textContent: text }))
+  const cover = (e) => (e.target.nextElementSibling.hidden = false)
+  $('brief').onmouseenter = (e) => {
+    cover(e)
+    e.target.onmouseenter = null
+    setTimeout(() => (e.target.nextElementSibling.hidden = true), 200)
+  }
+  $('good').onmouseenter = cover
+  $('moves').onmouseenter = (e) => (e.target.style.left = '300px')
+  $('hover').onmouseenter = () => setTimeout(() => show('Hovered'), 300)
+  $('release').onmousedown = () =>
+    addEventListener('mouseup', () => setTimeout(() => show('Released'), 300), { once: true })
+  addEventListener('click', (e) => show(`Clicked ${e.target.textContent}`))
+</script>
+</body></html>

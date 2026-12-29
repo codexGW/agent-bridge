@@ -931,6 +931,19 @@ export function createPages(browser, dialogs = defaultDialogs) {
     }
   }
 
+  // The receivers of the tab's top document and of the frames in it, one in the other,
+  // that have the keyboard focus. Some may be closed to add-ons, or go away meanwhile.
+  async function focusedReceivers(tabId) {
+    const { top, byId } = await framesOf(tabId)
+    const recs = [await topReceiver(tabId, top)]
+    for (;;) {
+      const frame = byId.get(await ask(recs.at(-1), 'focusedFrame').catch(() => null))
+      const rec = frame && (await receiverIn(tabId, frame).catch(() => null))
+      if (!rec || recs.includes(rec)) return recs
+      recs.push(rec)
+    }
+  }
+
   // One request to the tab's top document (hasFocus, focusedId, refocus).
   async function askPage(tabId, op, args = {}, signal) {
     const rec = await topReceiver(tabId)
@@ -941,6 +954,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     tabFor,
     screenPoint,
     askPage,
+    focusedReceivers,
     topReceiver,
     snapshot,
     snapshotAfter,

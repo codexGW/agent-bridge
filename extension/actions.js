@@ -176,7 +176,7 @@ export const cleanupFailure = (message, cleanup) =>
   `${message} The pointer's hover couldn't be cleaned up after (${cleanup}): the page may count the pointer as still over the element until the real pointer moves.`
 
 export function createActions(browser, pages, { userOn, load }, dialogs = defaultDialogs) {
-  const { framesOf, targetOf, ask, noAccess, askPage, screenPoint, loadIfUnloaded } = pages
+  const { framesOf, targetOf, ask, noAccess, askPage, focusedReceivers, screenPoint, loadIfUnloaded } = pages
   // ---------- acting on pages ----------
   // An action resolves its ref (its document must be the one its frame shows
   // now, else STALE_REF), asks the page whether the element can take the
@@ -571,24 +571,37 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     }
   }
 
+  // What was set as the page reads it back: right after, and with its page wanted, once that
+  // is done and has been read, as the page may have changed it by then. If it can't be read
+  // any more (the page went on to another one, say), what it was at first.
+  async function readBack(going, read) {
+    const first = await read()
+    if (!going.wantsPage) return first
+    await going.watched()
+    return read().catch(() => first)
+  }
+
   async function type({ ref, text, clear = true, submit = false }, { going, signal } = {}) {
     text = String(text ?? '')
     const a = await begin('type', ref, 'type', { text, clear }, signal)
     if (going.wantsPage) going.start(a.recs)
     const id = a.b.localId
     const how = clear === false ? 'inserted at the caret' : 'replacing what it held'
+    // Before Enter, as the page may well empty the field for that.
+    const read = () => a.read('readState', { id })
+    const typed = () => (submit ? read() : readBack(going, read))
     let verified
     let extra = {}
     if (a.pre.kind === 'editable') {
       // A content-editable area or an editor built on one: the browser's own
       // editing command, so the editor gets the beforeinput and input it handles.
-      const prior = await a.read('readState', { id })
+      const prior = await read()
       await a.step('focus')
       const sel = await a.step('selectContents', { clear })
       if (sel.refused) throw a.turnedDown(sel.refused, 'nothing was typed')
       const ins = await a.step('insertText', { text })
       if (ins.refused) throw a.turnedDown(ins.refused, 'nothing was typed')
-      const after = await a.read('readState', { id })
+      const after = await typed()
       // Verified only if the command ran and the whole text read back is
       // exactly what it should be.
       const readable = (s) => s?.editable && !s.textCut && typeof s.text === 'string'
@@ -609,7 +622,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       // input, change.
       // Once a password, always one here: its text is never echoed.
       let password = a.pre.type === 'password'
-      const st = await a.read('readState', { id })
+      const st = await read()
       if (st.wasPassword || st.type === 'password') password = true
       if (!st.focused) await a.step('focus')
       const bi = await a.step('beforeinput', { data: text })
@@ -628,7 +641,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       if (sv.refused) throw a.turnedDown(sv.refused, 'nothing was typed')
       await a.step('input', { data: text })
       await a.step('change')
-      const after = await a.read('readState', { id })
+      const after = await typed()
       if (after.type === 'password' || after.wasPassword !== false) password = true
       verified = after.matchesSet === true
       if (verified && a.pre.normalized && !password)
@@ -687,7 +700,8 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     await on('change')
     // The very options asked for, not the same positions (the page's handlers
     // may have reordered or replaced them).
-    const after = await a.read('selectedAre', { id: sid, optionIds: a.pre.optionIds, expect: a.pre.expect })
+    const which = { id: sid, optionIds: a.pre.optionIds, expect: a.pre.expect }
+    const after = await readBack(going, () => a.read('selectedAre', which))
     const verified = after.matched === true
     return {
       tabId: a.tabId,
@@ -765,7 +779,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     if (sf.refused) throw a.turnedDown(sf.refused, 'nothing was uploaded')
     await on('input', { select: true })
     await on('change')
-    const after = await a.read('fileState', { id: a.pre.inputId })
+    const after = await readBack(going, () => a.read('fileState', { id: a.pre.inputId }))
     const verified =
       after.file === true &&
       after.files?.length === files.length &&
@@ -782,7 +796,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       ...(verified
         ? {}
         : {
-            note: "The file input doesn't hold exactly those files now (the page's own handling); take a snapshot to see it.",
+            note: "The file input doesn't hold exactly those files now: the page may have taken them, or turned them down. Take a snapshot to see before uploading them again.",
           }),
       ...(await where(a.tabId)),
     }
@@ -961,7 +975,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
           Number.isSafeInteger(had) && (await askPage(tabId, 'refocus', { id: had }, signal)) === true
         gave = `the browser's own controls (such as the address bar) had the keyboard focus, so F6 was pressed first to move it into the page${back ? ', and the element the page had focused was given it back' : ''}`
       }
-      await going.start()
+      await going.start(await focusedReceivers(tabId))
       // Right before the key: still the selected tab, the page still focused.
       const m = await moved(front)
       if (m)
@@ -1038,8 +1052,10 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   // only once the element is seen to get it: that is what keeps the click
   // from landing on something else (the browser's own panels, a page in an
   // enclosing frame, a point that is off), which the page's covered check
-  // can't see. The hover is always cleaned up after. If nothing was pressed,
-  // a tab made its window's selected tab for the click is switched back.
+  // can't see. The page may put something else there for the pointer, or move
+  // the element, so that check comes again right before the press. The hover is
+  // always cleaned up after. If nothing was pressed, a tab made its window's
+  // selected tab for the click is switched back.
   //
   // A call that gives a button, modifiers or a count (gesture) presses with
   // pressButton, which a host older than it refuses rather than pressing the
@@ -1124,7 +1140,11 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       await aim()
       const m = await moved(front)
       if (m) throw failure(`${m.why} before the click was sent, so nothing was sent.`, ERRORS.TAB_CHANGED)
+      if (double) guard = await secondClickGuard(a, ref)
+      const watch = () => going.start(a.recs, { windows: !!g })
+      if (going.wantsPage) await watch() // what the hover sets off shows there too
       let sentAt = 0
+      let over // what is over the element by now, if it got the hover
       const hovered = await untilSeen(async () => {
         if (Date.now() - sentAt >= HOVER_AGAIN_MS) {
           signal?.throwIfAborted()
@@ -1133,11 +1153,27 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
           sentAt = Date.now()
         }
         const s = await seen()
-        if (!s?.moved) return s?.events.some((e) => HOVER.has(e.type))
-        await aim()
-        sentAt = 0
+        if (!s?.moved) {
+          if (!s?.events.some((e) => HOVER.has(e.type))) return
+          const check = a.read('hitCheck', { id: a.b.localId, at: point.inDoc })
+          const [hit] = await Promise.all([check, watch()])
+          if (hit.ok) return true
+          over = hit.why
+        }
+        // It may be elsewhere by now, or free again in a moment.
+        await aim().then(
+          () => (sentAt = 0),
+          (e) => {
+            if (e.code) throw e
+          },
+        )
       }, HOVER_MS)
       if (!hovered) {
+        if (over)
+          throw failure(
+            `${ref} wasn't clicked: as the pointer came over it, that changed what is there: ${over}. Nothing was pressed or clicked.`,
+            ERRORS.NOT_REACHED,
+          )
         const why =
           menuState().menuOpen?.tabId === tabId
             ? `A menu of the browser's own was last seen open for this tab, and it takes the pointer while it is open: ${closeMenuHint(activate)}.`
@@ -1153,8 +1189,6 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
           `${m2.why} after the pointer's hover was sent, so nothing was pressed or clicked.`,
           ERRORS.TAB_CHANGED,
         )
-      if (double) guard = await secondClickGuard(a, ref)
-      await going.start(a.recs, { windows: !!g })
       const press = g
         ? { action: 'pressButton', button: g.button, modifiers: g.modifiers }
         : { action: 'press' }

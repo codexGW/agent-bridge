@@ -267,7 +267,7 @@ export const TOOLS = [
   {
     name: 'evaluate',
     description:
-      "Run JavaScript in a page's own world, as its scripts run, strict content security policies included. The value of its last expression, or of the promise it gives, comes back as JSON, its first 50,000 characters: return plain data, not DOM nodes or functions. Waits up to 30 s. " +
+      "Run JavaScript in a page's own world, as its scripts run, strict content security policies included. The value of its last expression, or of the promise it gives, comes back as JSON, its first 50,000 characters: return plain data, not DOM nodes or functions. Waits up to 30 s for it, but not for what else the code sets off. " +
       'Needs a permission only the user can turn on (about:addons > Agent Bridge > Permissions); without it the error says so.',
     inputSchema: schema(
       {

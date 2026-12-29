@@ -5,13 +5,18 @@
 - Answer as soon as the page is done instead of after a fixed pause. A click
   that sets nothing off takes about 0.17 seconds instead of 0.6, and one whose
   changed page comes with it about 0.2 instead of 0.7. In a background tab
-  either took over a second. A timer that the page asks for gets half a second,
-  and with `snapshot` its server gets up to 10 to answer. The result covers all
-  of that time.
+  either took over a second. A timer that the action sets off gets half a
+  second, and with `snapshot` the server gets up to 10 to answer. The result
+  covers all of that time. A new page is shown once it is there and its first
+  requests are answered. Its timers aren't waited for, as almost every page has
+  some.
 - Send a real click or key in about 0.2 seconds instead of 0.65.
 - Aim a real click anew if the browser moves the page meanwhile. Zen puts its
   developer toolbar over a local site as its tab is first shown, so about one
   in five real clicks in a background tab opened a moment ago missed.
+- Check once more right before a real click's press what is at the point. A
+  page can put another button there as the pointer comes over the element, and
+  that one got the click.
 - Return from `open_tab` and `navigate` once the page is there. `loading: true`
   says that the rest of it, such as pictures, is still on its way.
 - Wait up to 10 seconds for a page that is still coming in before a snapshot

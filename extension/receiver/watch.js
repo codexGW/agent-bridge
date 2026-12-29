@@ -4,16 +4,16 @@
   // One short-lived listener set for the requested point. Keep the actual
   // contextmenu event so the page can still cancel it after capture.
   function createRecorder(target, clock) {
-    // Between a real left button's release and its click, Firefox itself asks for a
-    // timer. What is asked for from the last listener that hears of the release to the
-    // first that hears of the click isn't the page's, so it doesn't count.
-    let released = null // how much the page had asked for by then
+    // Between a real left button's release and its click, Firefox itself asks for one
+    // timer, which isn't the page's.
+    let released = null // how many had been asked for by then
     const between = {
       mouseup(e) {
-        released = e.isTrusted ? clock.asked() : null
+        released = e.button === 0 ? clock.timers() : null
       },
-      click() {
-        if (released !== null) clock.recount(released)
+      click(e) {
+        if (!e.isTrusted) return
+        if (released !== null && clock.timers() > released) clock.discount()
         released = null
       },
     }
@@ -51,8 +51,7 @@
       if (!active) return null
       clock.clearTimeout(active.timer)
       for (const t of events) active.el.removeEventListener(t, active.fn, true)
-      target.removeEventListener('mouseup', between.mouseup)
-      target.removeEventListener('click', between.click, true)
+      for (const [type, fn] of Object.entries(between)) target.removeEventListener(type, fn, true)
       target.removeEventListener('pagehide', disarm, true)
       const result = seen()
       active = null
@@ -75,8 +74,7 @@
       }
       active = { el, fn, got: [], menu: null, place: place(), timer: clock.setTimeout(disarm, 15000) }
       for (const t of events) el.addEventListener(t, fn, true)
-      target.addEventListener('mouseup', between.mouseup)
-      target.addEventListener('click', between.click, true)
+      for (const [type, fn] of Object.entries(between)) target.addEventListener(type, fn, true)
       target.addEventListener('pagehide', disarm, true)
       return true
     }
@@ -87,32 +85,29 @@
   // since the last one, with nothing in the page changed.
   function createClock(target) {
     const last = {}
-    let others = 0
+    const others = { setTimeout: 0, requestAnimationFrame: 0 } // since the first call here
     const take = (ask, ...args) => {
       const id = target[ask](...args)
-      others += id - (last[ask] ?? id - 1) - 1
+      others[ask] += id - (last[ask] ?? id - 1) - 1
       last[ask] = id
       return id
     }
     const setTimeout = (fn, ms) => take('setTimeout', fn, ms)
     const requestAnimationFrame = (fn) => take('requestAnimationFrame', fn)
-    // How many the page asked for since the first call here.
-    const asked = () => {
-      target.clearTimeout(setTimeout(() => {}))
-      target.cancelAnimationFrame(requestAnimationFrame(() => {}))
-      return others
-    }
+    const timers = () => (target.clearTimeout(setTimeout(() => {})), others.setTimeout)
+    const frames = () => (
+      target.cancelAnimationFrame(requestAnimationFrame(() => {})),
+      others.requestAnimationFrame
+    )
     return {
       setTimeout,
       requestAnimationFrame,
       clearTimeout: (id) => target.clearTimeout(id),
       now: () => target.performance.now(),
-      asked,
-      // Goes on from an earlier count, as what was asked for since isn't the page's.
-      recount(n) {
-        asked()
-        others = n
-      },
+      timers,
+      asked: () => timers() + frames(),
+      // One of the timers wasn't the page's.
+      discount: () => others.setTimeout--,
     }
   }
   // How the page is getting on: what its DOM did (read-only), shadow trees included,
@@ -183,16 +178,23 @@
       }, 500)
       return half
     }
-    // fresh: an action starts. rest: begins a half second, and frame: with its next frame,
-    // as in any that follows. end: tells of new shadow roots too.
-    return function pulse({ fresh = false, rest: again = false, frame = false, end = false } = {}) {
+    // fresh: a step starts, and goesOn: of an action that had one before, whose timers count
+    // too. rest: begins a half second, and frame: with its next frame, as in any that
+    // follows. end: tells of new shadow roots too.
+    return function pulse({
+      fresh = false,
+      goesOn = false,
+      rest: again = false,
+      frame = false,
+      end = false,
+    } = {}) {
       if (fresh || !watching) start()
       clock.clearTimeout(quit)
       quit = clock.setTimeout(stop, 5000)
       if (again) ((framed = frame), (rest = halfSecond()))
       const before = asked
       asked = clock.asked()
-      if (fresh) due = rest = null
+      if (fresh && !goesOn) due = rest = null
       else if (asked > before) due = halfSecond()
       return {
         changed: watching.changes > 0,

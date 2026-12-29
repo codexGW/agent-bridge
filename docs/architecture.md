@@ -120,9 +120,9 @@ cancellation when each turn arrives. A temporary random title prefix and
 browser PID identify the X window. Tab selection events catch switches even
 when the original tab is selected again. Layer 3 maps the element through
 scaled and clipped frames into screen pixels. Layer 4 checks trusted events at
-that point, aims anew if the browser has moved the page since and compares
-modifier flags. The receiver disarms on request, on pagehide or after 15
-seconds. Browser menu events are tracked separately.
+that point, aims anew if the page has moved or something has come over the
+element since and compares modifier flags. The receiver disarms on request, on
+pagehide or after 15 seconds. Browser menu events are tracked separately.
 
 The host uses `xdotool` to find the marked window once per action, activate it
 when needed and check focus before and after each key or prompt text request.

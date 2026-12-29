@@ -1746,6 +1746,56 @@ try {
     !lost.length,
     lost.join('\n'),
   )
+  // What a page does as the pointer comes over an element, before its press.
+  {
+    t.xdo(['mousemove', '1', '1']) // the real one is over none
+    const { page, json } = await m.call('open_tab', {
+      url: site.url('/pages/pointer.html'),
+      active: true,
+      snapshot: 'full',
+    })
+    const realOn = (name, role = 'button') =>
+      m.call('click', { ref: refOf(page, role, name), real: true, snapshot: 'diff' })
+    for (const [name, shows, what] of [
+      [
+        'Covered for a moment',
+        'Clicked Covered for a moment',
+        'covers it for a moment: it is clicked after that',
+      ],
+      ['Moves away', 'Clicked Moves away', 'moves it away: it is clicked where it is by then'],
+      ['Works on the hover', 'Hovered', 'does something a moment later: its page shows that too'],
+      ['Works on the release', 'Released', 'listens for the release only once it is pressed: that shows too'],
+    ]) {
+      r = await realOn(name)
+      ok(
+        `a real click on an element whose page then ${what}`,
+        /^clicked/.test(r.json?.done) &&
+          r.page.includes(`text: ${shows}\n`) &&
+          !r.page.includes('text: Clicked Over'),
+        r.text,
+      )
+    }
+    r = await realOn('Covered for good')
+    const after = (await m.call('snapshot', { tabId: json.tabId })).text
+    ok(
+      'a real click on an element that its page then covers for good is refused, and what covers it gets no press',
+      r.isError &&
+        code(r) === 'NOT_REACHED' &&
+        /as the pointer came over it, that changed what is there: something else covers it \(a <button>\)/.test(
+          r.text,
+        ) &&
+        !after.includes('text: Clicked Over'),
+      `${r.text}\n${after}`,
+    )
+    await realOn('Inside', 'textbox')
+    r = await m.call('press_key', { tabId: json.tabId, key: 'a', snapshot: 'diff' })
+    ok(
+      'press_key: what a frame that has the focus does a moment later shows in the page too',
+      r.json?.observed.domChanged === true && r.page.includes('text: Got a'),
+      r.text,
+    )
+    await m.call('close_tab', { tabId: json.tabId })
+  }
   const quiet = await t.mcp(['--no-activate'])
   const rq = await realTab('no-activate')
   r = await quiet.call('click', { ref: rq.R('Copy'), real: true })
