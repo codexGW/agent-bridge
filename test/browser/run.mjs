@@ -9,6 +9,7 @@ import { after } from './after.mjs'
 import { network } from './network.mjs'
 import { browserApi } from './browser-api.mjs'
 import { reading } from './reading.mjs'
+import { scrolls } from './scrolls.mjs'
 import { waits } from './waits.mjs'
 import { startSite } from '../fixtures/server.mjs'
 
@@ -325,6 +326,7 @@ try {
   await actions(ctx) // it allows user scripts, for evaluate
   await after(ctx)
   await waits(ctx)
+  await scrolls(ctx)
   await gestures(ctx)
   await network(ctx)
   await browserApi(ctx)

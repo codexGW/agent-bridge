@@ -1,7 +1,7 @@
 ;(() => {
   'use strict'
   if (globalThis.__agentBridgeActions) return
-  function createOperations({ reg, withElement, outline }) {
+  function createOperations({ reg, withElement, clock, outline }) {
     const {
       budgeted,
       spend,
@@ -128,6 +128,16 @@
     // passes any other click on it on to its control.
     const OWN_CLICK =
       ':any-link, audio[controls], button, details, embed, iframe, img[usemap], input, label, select, textarea, video[controls]'
+    // The innermost element at a point of the visible area, in shadow trees too.
+    function elementAt(x, y) {
+      let hit = document.elementFromPoint(x, y)
+      for (let i = 0; hit && shadowOf(hit) && i < 50; i++) {
+        const inner = shadowOf(hit).elementFromPoint(x, y)
+        if (!inner || inner === hit) break
+        hit = inner
+      }
+      return hit
+    }
     // What's at the element's centre, or at another point, in the composed tree: ok if
     // it's the element (or inside it, or a label that passes the click on to it), with the
     // point checked (CSS pixels in its document's visible area), where a real click goes.
@@ -138,12 +148,7 @@
         return { ok: false, why: "it's outside the visible area" }
       const x = at?.x ?? Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1)
       const y = at?.y ?? Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)
-      let hit = document.elementFromPoint(x, y)
-      for (let i = 0; hit && shadowOf(hit) && i < 50; i++) {
-        const inner = shadowOf(hit).elementFromPoint(x, y)
-        if (!inner || inner === hit) break
-        hit = inner
-      }
+      const hit = elementAt(x, y)
       if (!hit) return { ok: false, why: 'nothing is at its position' }
       let own = false
       for (let n = hit, i = 0; n && i < 10_000; n = parentOf(n), i++) {
@@ -152,6 +157,68 @@
       }
       return { ok: false, why: `something else covers it (a <${hit.localName}>)` }
     }
+    // The element that scrolls the document as a whole.
+    const page = () => document.scrollingElement ?? document.documentElement
+    // Whether the user can scroll an element that way: its style lets them, and it holds
+    // more than it shows. The document has the style of its <html>, or if that is visible,
+    // of its <body>, which then doesn't scroll itself.
+    function scrolls(el, across) {
+      const more = across ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight
+      if (more <= 1) return false
+      const overflow = (of) => getComputedStyle(of)[across ? 'overflowX' : 'overflowY']
+      const html = document.documentElement
+      const has = document.body && overflow(html) === 'visible' ? document.body : html
+      if (el === page()) return !/hidden|clip/.test(overflow(has))
+      return el !== has && /auto|scroll/.test(overflow(el))
+    }
+    // How far an element can be scrolled each way. Its start, from where it counts, may be at
+    // its right or its bottom.
+    function room(el) {
+      const right = el.scrollLeftMax - el.scrollLeft
+      const down = el.scrollTopMax - el.scrollTop
+      const ways = {
+        up: el.scrollHeight - el.clientHeight - down,
+        down,
+        left: el.scrollWidth - el.clientWidth - right,
+        right,
+      }
+      // Sizes are whole numbers, which positions needn't be.
+      for (const way in ways) ways[way] = ways[way] > 1 ? Math.round(ways[way]) : 0
+      return ways
+    }
+    // Has that scroll an element, or what it is in, and tells how far. The page hears of it
+    // with its next frame, which is waited for; if none comes, as when the page isn't drawn,
+    // it hears of it from here (told: false).
+    async function scrolling(el, scroll, drawn) {
+      const places = []
+      for (let n = el, i = 0; n && i < 5000; n = parentOf(n), i++) places.push([n, n.scrollLeft, n.scrollTop])
+      scroll()
+      let by = 0
+      let told = true
+      const hears = []
+      for (const [n, x, y] of places) {
+        const far = Math.abs(n.scrollLeft - x) + Math.abs(n.scrollTop - y)
+        if (!far) continue
+        by = Math.max(by, far)
+        const to = n === page() ? document : n
+        const tell = () => {
+          told = false
+          to.dispatchEvent(new Event('scroll', { bubbles: to === document }))
+        }
+        if (!drawn) tell()
+        else
+          hears.push(
+            new Promise((done) => {
+              const timer = clock.setTimeout(tell, 1000)
+              const heard = () => done(clock.clearTimeout(timer))
+              to.addEventListener('scroll', heard, { once: true, capture: true })
+            }),
+          )
+      }
+      await Promise.all(hears)
+      return { by: Math.round(by), told }
+    }
+    let scrolled = null // what the last call scrolled
     // A control's state, without a password's text: { focused, value?,
     // valueLength, selection, checked, ariaChecked, selected, matchesSet }.
     const lastSet = new WeakMap() // element -> the value the last setValue step put there
@@ -241,7 +308,9 @@
           inert: inertAncestor(el),
           hidden: invisible(el),
         }
-        if (action === 'click') {
+        if (action === 'scroll') {
+          if (info.hidden) info.refuse = "it's hidden"
+        } else if (action === 'click') {
           if (!(el instanceof HTMLElement || el instanceof SVGElement))
             info.refuse = "it isn't an HTML or SVG element"
           else if (el.localName === 'input' && el.type === 'file')
@@ -447,7 +516,11 @@
         ch.port2.postMessage(0)
       })
     const RAW_STEPS = {
-      scroll: (el) => (el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }), {}),
+      // Into view. drawn: given if the page is to have heard of it by the end.
+      scroll: (el, { drawn }) => {
+        const scroll = () => el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+        return drawn === undefined ? (scroll(), {}) : scrolling(el, scroll, drawn)
+      },
       focus: (el) => (el.focus({ preventScroll: true }), { focused: deepActive() === el }),
       beforeinput: (el, { data }) => ({
         cancelled: !el.dispatchEvent(
@@ -583,12 +656,7 @@
         }
         let target = null
         if (!second) {
-          let hit = doc.elementFromPoint(x, y)
-          for (let i = 0; hit && shadowOf(hit) && i < 50; i++) {
-            const inner = shadowOf(hit).elementFromPoint(x, y)
-            if (!inner || inner === hit) break
-            hit = inner
-          }
+          const hit = elementAt(x, y)
           target = !force && hit && inside(el, hit) ? hit : el
         }
         const sx = x + (win.mozInnerScreenX ?? 0)
@@ -667,16 +735,7 @@
         // event that follows a pointer event goes to that pointer event's
         // target or, if a handler removed it, its nearest ancestor still in
         // the page (never to something put there since).
-        const atPoint = () => {
-          if (force) return el
-          let h = doc.elementFromPoint(x, y)
-          for (let i = 0; h && shadowOf(h) && i < 50; i++) {
-            const inner = shadowOf(h).elementFromPoint(x, y)
-            if (!inner || inner === h) break
-            h = inner
-          }
-          return h ?? doc.body ?? doc.documentElement
-        }
+        const atPoint = () => (force ? el : (elementAt(x, y) ?? doc.body ?? doc.documentElement))
         const chainOf = (n) => {
           const out = []
           for (let m = n, i = 0; m && i < 10_000; m = parentOf(m), i++) if (m.nodeType === 1) out.push(m)
@@ -1187,6 +1246,28 @@
           return info
         }),
       hitCheck: ({ id, at }) => withElement(id, (el) => ({ ...hitCheck(el, at), ratio: devicePixelRatio })),
+      // Scrolls an area by most of what it shows, or all the way: the first one that scrolls
+      // that way of an element (id) and those around it. Without one, that is the page, or if
+      // that doesn't scroll, what is in the middle of it. A frame there is only told, unless
+      // it is to be gone past.
+      scroll: async ({ id = null, way, all = false, past = false, drawn }) => {
+        const el = id === null ? null : reg.elementOf(id)
+        if (id !== null && !el) return { stale: true }
+        const across = way === 'left' || way === 'right'
+        let area = el ?? page()
+        if (!el && !scrolls(area, across)) area = elementAt(innerWidth / 2, innerHeight / 2) ?? area
+        if (isFrameElement(area) && !past) return { frameId: frameIdOf(area) }
+        while (area && !scrolls(area, across)) area = parentOf(area)
+        if (!area) return { none: true }
+        scrolled = area
+        const by = all ? 1e7 : 0.9 * (across ? area.clientWidth : area.clientHeight)
+        const far = way === 'up' || way === 'left' ? -by : by
+        const scroll = () => area.scrollBy({ [across ? 'left' : 'top']: far, behavior: 'instant' })
+        const which = area === page() ? 'page' : area === el ? 'element' : 'around'
+        return { which, ...(await scrolling(area, scroll, drawn)) }
+      },
+      // How far what was last scrolled can be scrolled on each way now.
+      room: () => (scrolled?.isConnected ? room(scrolled) : null),
       // Where a point of the page in a frame is in this document, by the frame's box here,
       // or with here: true a point of this one, and whether the frame is what is there.
       // ratio: the screen's pixels to one of the page in the frame, as that has it.

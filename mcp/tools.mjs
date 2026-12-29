@@ -148,6 +148,21 @@ export const TOOLS = [
     }),
   },
   {
+    name: 'scroll',
+    description:
+      'Scroll an element into view, or a page or an area of it by most of a screenful or to its end. A snapshot has the whole page wherever it is scrolled to: this is for what loads only as it comes into view, and for a screenshot. more tells how many pixels it can still go.',
+    inputSchema: schema({
+      tabId: { type: 'integer', description: 'Tab id, from list_tabs or open_tab (or give ref)' },
+      ref: {
+        type: 'string',
+        description:
+          "The element to bring into view, or with to, one in the area to scroll (a ref from a snapshot). Without it the page scrolls, or if that can't, what is in the middle of it",
+      },
+      to: { type: 'string', enum: ['up', 'down', 'left', 'right', 'top', 'bottom'] },
+      snapshot,
+    }),
+  },
+  {
     name: 'click',
     description:
       'Scroll to an element and send pointer and mouse events, synthetic unless real is true. Pages may ignore untrusted events. Check the reported observations.',

@@ -206,6 +206,7 @@ integration(
         'snapshot',
         'wait',
         'screenshot',
+        'scroll',
         'click',
         'type',
         'select_option',

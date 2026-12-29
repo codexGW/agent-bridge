@@ -87,7 +87,7 @@ jobs:
           const init = replies.get(1)
           const list = replies.get(2)
           assert.equal(init.result?.serverInfo?.version, expectedVersion)
-          assert.equal(list.result?.tools?.length, 17)
+          assert.equal(list.result?.tools?.length, 18)
           assert.equal(stderr, '')
           console.log('Node 20 runtime smoke OK:', init.result.serverInfo.version, list.result.tools.length, 'tools')
           JS

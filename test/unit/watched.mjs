@@ -92,6 +92,7 @@ export function watchedPage({
   const ops = world.__agentBridgeWatch({
     withElement: (_id, fn) => fn(el),
     say,
+    clock: world.__agentBridgeWatch.createClock(world),
     outline: { shadowRootsIn },
   })
   return {

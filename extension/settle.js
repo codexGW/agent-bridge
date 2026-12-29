@@ -14,7 +14,7 @@ const LONG_MS = 3_000 // ...while something is due, and while that page still as
 export const SETTLE_MS = 10_000 // the longest a page is waited for in all
 const READ_MS = 1_000 // what is left of a call's time to read it then
 
-export function createFollow(browser, pages, { pageOf }, dialogs) {
+export function createFollow(browser, pages, { pageOf, drawn }, dialogs) {
   // Follows a tab from just before an action on. look: reads its page after the action,
   // which is over only once that is done. done: when what is waited for began, if that is
   // no action. signal, deadline: the call's, which has a minute if it came with none.
@@ -57,15 +57,12 @@ export function createFollow(browser, pages, { pageOf }, dialogs) {
         newRoot: all.some((s) => s.newRoot) || (all.some((s) => s.newRoot === null) ? null : false),
       }
     }
-    // Begins its half second. A tab that isn't selected gets frames only once it is warmed
-    // up, and one in a minimized window may get none for long.
+    // Begins its half second.
     async function rest() {
-      const { active, windowId } = await browser.tabs.get(tabId)
-      const { state } = await browser.windows.get(windowId)
-      if (!active) browser.tabs.warmup(tabId).catch(() => {})
+      const frame = await drawn(tabId)
       resting = Date.now()
       rests++
-      return pulse({ rest: true, frame: state !== 'minimized' })
+      return pulse({ rest: true, frame })
     }
     // The same of the page the step is on: null from when it can't be asked.
     const ask = (asking) => asking().catch(() => (acted = null))

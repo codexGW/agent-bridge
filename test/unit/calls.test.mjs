@@ -108,6 +108,8 @@ const page = {
   screen: { x: 0, y: 0, width: 800, height: 600, ratio: 1 },
   focusedId: 5,
   refocus: true,
+  scroll: { which: 'page', by: 540, told: true },
+  room: { up: 540, down: 900, left: 0, right: 70 },
   // The element gets the pointer once its hover has been sent again, some way (off) from
   // where it was aimed at.
   off: 0,
@@ -252,7 +254,7 @@ await look()
 // What only looks, waits or cleans up. Anything else a call asks is a step.
 const harmless = new Set([
   ...['unloaded tab', 'windows', 'dialogs', 'frames', 'capture', 'warmup', 'viewport', 'preflight'],
-  ...['hitCheck', 'frameAt', 'screen', 'readState', 'selectedAre', 'fileState', 'pulse'],
+  ...['hitCheck', 'frameAt', 'screen', 'readState', 'selectedAre', 'fileState', 'pulse', 'room'],
   ...['keyCheck', 'hasFocus', 'focusedId', 'focusedFrame', 'fieldFocused'],
   ...['realArm', 'realSeen', 'realDisarm', 'unhover'],
 ])
@@ -263,6 +265,8 @@ const steps = {
   navigate: [{ tabId: 10, url }, 'navigate'],
   close_tab: [{ tabId: 10 }, 'close'],
   evaluate: [{ tabId: 10, expression: '1' }, 'execute'],
+  scroll: [{ tabId: 20, to: 'down' }, 'reload', 'scroll'],
+  'scroll, to an element': [{ ref }, 'scroll'],
   click: [{ ref, count: 2 }, 'scroll', 'pointerClick', 'pointerClick'],
   'click, then its page': [{ ref, snapshot: 'interactive' }, 'scroll', 'pointerClick', 'snapshot'],
   'click, real': [{ ref, real: true, count: 2 }, 'scroll', 'hover', 'hover', 'pressButton', 'pressButton'],
@@ -2176,6 +2180,203 @@ test('a wait for nothing is refused', async () => {
     const { error, looks } = await waitFor(params)
     assert.equal(error.code, 'INVALID_REQUEST', JSON.stringify(params))
     assert.equal(looks, 0)
+  }
+})
+
+// ---------- scroll ----------
+async function anew() {
+  documents[10] = 'doc10'
+  web = newPage()
+  page.preflight = {}
+  show('Before')
+  await look()
+}
+// What a scroll gives, and what the pages were asked for it. says: a page's answer to that.
+async function scrolls(params, says = () => {}) {
+  did = []
+  const asked = []
+  during = (name, args) => {
+    if (name === 'scroll') asked.push(args)
+    return says(name, args)
+  }
+  const { result, error } = await settled(send('scroll', { ...(!params.ref && { tabId: 10 }), ...params }))
+  during = null
+  return { ...result, error, asked }
+}
+
+test('a scroll tells how far it went, how far it can still go, and what the page did', async () => {
+  await anew()
+  const r = await scrolls({ to: 'down', snapshot: 'diff' }, (name) => {
+    if (name === 'scroll') later(100, () => show('Loaded'))
+  })
+  assert.equal(r.done, 'scrolled the page down by 540 px')
+  assert.deepEqual([r.verified, r.note, r.more], [true, undefined, { up: 540, down: 900 }])
+  assert.equal(r.observed.domChanged, true)
+  assert.equal(shows(r), 'Loaded')
+  assert.deepEqual(r.asked, [{ id: undefined, way: 'down', all: false, drawn: true, documentId: 'doc10' }])
+
+  const { asked, more } = await scrolls({ to: 'top' })
+  assert.deepEqual([asked[0].way, asked[0].all, more], ['up', true, { up: 540, down: 900 }])
+  assert.deepEqual((await scrolls({ to: 'left' })).more, { left: 0, right: 70 })
+  tabs[1].discarded = true
+  assert.match((await scrolls({ tabId: 20, to: 'down' })).loaded, /^Tab 20 was unloaded; it was loaded again/)
+})
+
+test('a scroll that goes nowhere says why, at once', async () => {
+  const still = (name) => name === 'scroll' && { which: 'page', by: 0, told: true }
+  const start = Date.now()
+  const end = await scrolls({ to: 'left' }, still)
+  assert.equal(end.done, 'nothing: the page is as far left as it goes')
+  assert.deepEqual([end.verified, end.observed], [true, undefined])
+  assert.ok(Date.now() - start < 50)
+  const held = await scrolls({ to: 'right' }, still)
+  assert.equal(held.done, 'tried to scroll the page right, but it stayed where it was')
+  assert.equal(held.verified, false)
+  // Its page went away meanwhile.
+  const left = await scrolls({ to: 'right' }, (name) => name === 'room' && Promise.reject(Error('gone')))
+  assert.deepEqual([left.verified, left.more], [true, undefined])
+})
+
+test('a scroll looks into the frames in the middle of a page, and then around them', async () => {
+  // The documents that say so hold a frame there, or nothing that scrolls.
+  const says = (at) => (name, args) => {
+    if (name !== 'scroll') return
+    const here = at[args.documentId]
+    return args.past ? here.past : here
+  }
+  const documents = (r) => r.asked.map(({ documentId, past }) => documentId + (past ? ', past' : ''))
+  const main = { which: 'page', by: 5, told: true }
+  let r = await scrolls({ to: 'down' }, says({ doc10: { frameId: 1 }, frame10: main }))
+  assert.equal(r.done, 'scrolled the page in a frame down by 5 px')
+  assert.deepEqual(documents(r), ['doc10', 'frame10'])
+
+  const around = { which: 'around', by: 5, told: true }
+  const none = { none: true }
+  r = await scrolls(
+    { to: 'down' },
+    says({ doc10: { frameId: 1, past: around }, frame10: { frameId: 2, past: none }, inner10: none }),
+  )
+  assert.equal(r.done, 'scrolled the area in the middle of the page down by 5 px')
+  assert.deepEqual(documents(r), ['doc10', 'frame10', 'inner10', 'frame10, past', 'doc10, past'])
+
+  // One that is closed to add-ons, or no frame of the tab.
+  for (const frameId of [3, 9, { error: 'no frame' }]) {
+    r = await scrolls({ to: 'down' }, says({ doc10: { frameId, past: none } }))
+    assert.match(r.error.message, /^neither the page nor what is in the middle of it scrolls down\. /)
+    assert.deepEqual(documents(r), ['doc10', 'doc10, past'])
+  }
+})
+
+test('a scroll by a ref goes by the element, in its frame', async () => {
+  await anew()
+  const which = (kind) => (name) => name === 'scroll' && { which: kind, by: 5, told: true }
+  const around = await scrolls({ ref, to: 'down' }, which('around'))
+  assert.equal(around.done, `scrolled the area around ${ref} down by 5 px`)
+  assert.deepEqual(around.asked, [{ id: 5, way: 'down', all: false, drawn: true, documentId: 'doc10' }])
+  assert.equal((await scrolls({ ref, to: 'up' }, which('element'))).done, `scrolled ${ref} up by 5 px`)
+  const lost = await scrolls({ ref, to: 'up' }, (name) => name === 'scroll' && { stale: true })
+  assert.equal(lost.error.code, 'STALE_REF')
+  const none = await scrolls({ ref, to: 'up' }, (name) => name === 'scroll' && { none: true })
+  assert.equal(none.error.message, `nothing around ${ref} scrolls up. Leave ref out to scroll the page.`)
+
+  // In a frame, the page around it is watched too.
+  during = (name, { documentId } = {}) =>
+    name === 'snapshot' && {
+      records: documentId === 'frame10' ? [button('Inside')] : [{ role: 'Iframe', d: 0, id: 6, frame: 1 }],
+    }
+  const [, target] = /"Inside" \[ref=(e\d+)\]/.exec((await settled(send('snapshot', { tabId: 10 }))).result)
+  // The frame itself: its page first, then what is around it.
+  const frame = /Iframe \[ref=(e\d+)\]/.exec((await settled(send('snapshot', { tabId: 10 }))).result)[1]
+  const both = await scrolls({ ref: frame, to: 'down' }, (name, { documentId, past } = {}) => {
+    if (name !== 'scroll') return
+    if (documentId !== 'doc10') return { none: true }
+    return past ? { which: 'around', by: 5, told: true } : { frameId: 1 }
+  })
+  assert.equal(both.done, `scrolled the area around ${frame} down by 5 px`)
+  assert.deepEqual(
+    both.asked.map(({ documentId, id, past }) => [documentId, id, past]),
+    [
+      ['doc10', 6, undefined],
+      ['frame10', undefined, undefined],
+      ['doc10', 6, true],
+    ],
+  )
+  const inside = (kind) => (name, args) => {
+    if (name === 'scroll') return { which: kind, by: 5, told: true, none: kind === 'none' }
+    if (name === 'pulse' && args.documentId === 'doc10') return { changed: true, quiet: 1000 }
+    if (name === 'pulse') return { changed: false, quiet: 1000 }
+  }
+  const r = await scrolls({ ref: target, to: 'down' }, inside('page'))
+  assert.equal(r.done, 'scrolled the page in a frame down by 5 px')
+  assert.equal(r.asked[0].documentId, 'frame10')
+  assert.equal(r.observed.domChanged, true)
+  const { error } = await scrolls({ ref: target, to: 'down' }, inside('none'))
+  assert.match(error.message, /^nothing around e\d+, in the frame it is in, scrolls down\./)
+})
+
+test('an element that was scrolled to is looked for once the page is calm', async () => {
+  await anew()
+  const r = await scrolls({ ref }, (name) => {
+    if (name === 'scroll') later(100, () => web.change())
+    if (name === 'hitCheck') did.push(`at ${Date.now()}`)
+  })
+  assert.deepEqual([r.done, r.verified, r.note], [`scrolled to ${ref}`, true, undefined])
+  assert.ok(r.observed.watchedMs >= 250)
+  assert.deepEqual(r.asked, [{ name: 'scroll', id: 5, drawn: true, documentId: 'doc10' }])
+
+  const why = async (says) => await scrolls({ ref }, (name) => name === 'hitCheck' && says())
+  const covered = await why(() => ({ ok: false, why: 'something else covers it (a <p>)' }))
+  assert.equal(covered.verified, false)
+  assert.equal(covered.note, "Its middle can't be seen now: something else covers it (a <p>).")
+  assert.match((await why(() => ({ stale: true }))).note, /^Its element has left the page since/)
+  const away = await why(() => {
+    documents[10] = 'new20'
+    throw Error('gone')
+  })
+  assert.match(away.note, /^Whether it can be seen now isn't known/)
+  assert.equal(away.verified, false)
+  await anew()
+  const hidden = await scrolls({ ref }, (name) => name === 'preflight' && { refuse: "it's hidden" })
+  assert.equal(hidden.error.message, `can't scroll to ${ref}: it's hidden. Nothing was done.`)
+  assert.deepEqual(hidden.asked, [])
+})
+
+test('a page that is not drawn is scrolled all the same, and the result says what that means', async () => {
+  const untold = (name) => name === 'scroll' && { which: 'page', by: 5, told: false }
+  windows[0].state = 'minimized'
+  const minimized = await scrolls({ to: 'down' }, untold)
+  windows[0].state = 'normal'
+  assert.equal(minimized.asked[0].drawn, false)
+  assert.match(minimized.note, /^No frame of the page was drawn, .* The tab's window is minimized\./)
+  const slow = await scrolls({ to: 'down' }, untold)
+  assert.equal(slow.asked[0].drawn, true)
+  assert.match(slow.note, /^No frame of the page was drawn, .* may not come\.$/)
+  // One that isn't selected is warmed up first, so that it is drawn.
+  for (const [active, first] of [
+    [true, 'pulse'],
+    [false, 'warmup'],
+  ]) {
+    tabs[0].active = active
+    await scrolls({ to: 'down' })
+    assert.equal(
+      did.find((name) => ['warmup', 'pulse'].includes(name)),
+      first,
+    )
+  }
+  tabs[0].active = true
+})
+
+test('a page too busy to say that it scrolled may have done so', async () => {
+  const { error } = await scrolls({ to: 'down' }, (name) => name === 'scroll' && new Promise(() => {}))
+  assert.equal(error.code, 'PAGE_TIMEOUT')
+  assert.match(error.message, /It may have scrolled all the same\.$/)
+})
+
+test('a scroll without a way or an element is refused', async () => {
+  for (const params of [{}, { to: 'sideways' }, { to: 'constructor' }, { ref, to: 'around' }]) {
+    const { error, asked } = await scrolls(params)
+    assert.equal(error.code, 'INVALID_REQUEST', JSON.stringify(params))
+    assert.deepEqual(asked, [])
   }
 })
 

@@ -26,7 +26,7 @@ They also check ref allocation and eviction, dialog probes, ordered receiver
 scripts, exact frame targeting, diffs, screenshot blocks and pre-send failures.
 The action tests cover gesture validation, editor text checks, dialog outcomes,
 chunked file reads, request retention and API serialization. The transport
-tests check all 17 tool names, array arguments and `--no-activate`. A stalled
+tests check all 18 tool names, array arguments and `--no-activate`. A stalled
 helper fixture checks process isolation. Fake Xlib, clocks and event targets
 exercise keycode recovery, modifier order, Unicode typing, window targeting,
 X error handler restoration, trusted-event filtering and cleanup. Check modifier
@@ -78,11 +78,15 @@ a second look. The wait checks change a page in the selected tab and in the
 background: a text across elements, in a shadow tree, in a frame and at the end
 of a long log, a spinner that goes and a field's value. They measure how long
 after the change the answer comes. A click sent during a wait must go ahead.
-The network suite compares rows with loopback requests, including redirects,
-streams, a WebSocket handshake and service worker traffic. It stops the test
-browser's extension process by PID to verify restart loss reporting. The API
-suite checks browser state, downloaded bytes and clipboard text. Run on the
-isolated test machine; local unit tests do not establish these Zen results.
+The scroll checks compare each result with the scroll events and positions that
+the page saw, in the selected tab, in the background and in a minimized window.
+They scroll areas in shadow trees and frames, from right to left and from the
+bottom up, and a feed that loads more at its end. The network suite compares
+rows with loopback requests, including redirects, streams, a WebSocket
+handshake and service worker traffic. It stops the test browser's extension
+process by PID to verify restart loss reporting. The API suite checks browser
+state, downloaded bytes and clipboard text. Run on the isolated test machine;
+local unit tests do not establish these Zen results.
 
 Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
 Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,
@@ -104,7 +108,7 @@ ordering.
 ### Real desktop qualification
 
 Use the [release checklist](release-check.md) in a disposable Zen session on
-a real Cinnamon desktop with Muffin under X11. Compare all 17 tools with
+a real Cinnamon desktop with Muffin under X11. Compare all 18 tools with
 visible outcomes, including compact mode, Glance, window focus, first show
 of a minimized window, menus and dialog selection in a large tab set.
 Record this result separately from Xvfb with Metacity. Each window manager
@@ -137,4 +141,4 @@ browser processes, settings and profile files untouched.
 | 2 | Page reading | Frame outlines, references and screenshot fixtures |
 | 3 | Actions, network and browser APIs | Page events, receipts, request logs and browser state |
 | 4 | Desktop | Isolated X11 input and AT-SPI dialog tests |
-| 5 | Integration and release | 19-file XPI, automated suites and [all 17 tools on Cinnamon/Muffin](release-check.md) |
+| 5 | Integration and release | 19-file XPI, automated suites and [all 18 tools on Cinnamon/Muffin](release-check.md) |

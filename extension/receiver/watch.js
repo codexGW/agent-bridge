@@ -204,8 +204,7 @@
       }
     }
   }
-  function createOperations({ withElement, say, outline: { shadowRootsIn } }) {
-    const clock = createClock(globalThis)
+  function createOperations({ withElement, say, clock, outline: { shadowRootsIn } }) {
     const recorder = createRecorder(globalThis, clock)
     return {
       realArm: ({ id, ...point }) => withElement(id, (el) => recorder.arm(el, point)),

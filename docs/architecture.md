@@ -1,6 +1,6 @@
 # Architecture
 
-Agent Bridge 1.3.0 connects all 17 MCP tools through the local host.
+Agent Bridge 1.3.0 connects all 18 MCP tools through the local host.
 For a walkthrough of a call, including deadlines, input delivery and the
 evidence in each result, see [How it works](how-it-works.md).
 
@@ -86,12 +86,13 @@ Layer 1 checks dialogs before and after actions. A definite or possible
 match prevents dispatch. An interruption returns the dialog and progress
 so far. Unavailable inspection produces a `dialogCheck` note.
 
-Layer 4 rechecks the current document and receiver before sending steps.
-Clicks and Enter submissions watch browser events, DOM changes and the
-page's timers until those have calmed down, for about 150 ms if nothing
-follows. A double click checks for navigation or new tabs after 50 ms.
-Uploads use `ask` and `answer` messages on the originating port. Each read
-returns up to 512 KiB in base64 with file metadata. A disconnect, timeout,
+Layer 4 rechecks the current document and receiver before sending steps. Clicks
+and Enter submissions watch browser events, DOM changes and the page's timers
+until those have calmed down, for about 150 ms if nothing follows. A double
+click checks for navigation or new tabs after 50 ms. A scroll is one receiver
+operation, which finds the area, scrolls it and answers once the page has heard
+of it. Uploads use `ask` and `answer` messages on the originating port. Each
+read returns up to 512 KiB in base64 with file metadata. A disconnect, timeout,
 cancellation or changed file stops the transfer. Evaluation uses
 `userScripts.execute` in the target document's MAIN world with a 30-second
 wait.

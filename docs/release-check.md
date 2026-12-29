@@ -10,7 +10,7 @@ versions, keyboard layout, display scale and any unexpected focus change.
 
 - [ ] Follow the [installation steps](../README.md#install-and-configure-mcp)
   in the test account. Check that the button is blue with no badge and
-  the MCP client lists 17 tools. Start without `--no-activate`.
+  the MCP client lists 18 tools. Start without `--no-activate`.
 - [ ] From the checkout, serve the test pages on loopback. Keep this
   terminal open. Use the printed URL followed by each filename below.
 
@@ -52,6 +52,11 @@ get fresh refs. Compare the results with the actual page and browser UI.
   click Ask twice while it waits. The click must go ahead at once and the wait
   must end as the second answer appears. Then wait for `text: ["never"]` with
   `seconds: 3` and check that it says so after three seconds.
+- [ ] Open `scrolls.html?show=feed` in the background. Call `scroll` with
+  `to: "bottom"` and `snapshot: "diff"` twice. Rows 61 to 90 and then 91 to 120
+  must come with the replies, and `more` must say that there is more below.
+  Repeat in the agents' window while it is minimized: `note` must say that
+  nothing was drawn.
 - [ ] Use `upload_file` on Receipt file with `paths` containing the absolute
   path to the checkout's `LICENSE`. Verify the filename and size. Use a
   default `click` on Place order. Inspect `observed` and read the Received

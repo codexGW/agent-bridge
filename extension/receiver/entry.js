@@ -117,9 +117,10 @@
     rect: ({ id, content = false, ratio }) => withElement(id, (el) => dom.rectOf(el, !!content, ratio)),
   }
   // Register only the fixed operations supplied by the isolated scripts.
-  for (const factory of [globalThis.__agentBridgeActions, globalThis.__agentBridgeWatch]) {
-    if (factory) Object.assign(operations, factory({ reg, withElement, say, outline: dom }))
-  }
+  const { __agentBridgeActions: actions, __agentBridgeWatch: watch } = globalThis
+  const clock = watch?.createClock(globalThis)
+  for (const factory of [actions, watch])
+    if (factory) Object.assign(operations, factory({ reg, withElement, say, clock, outline: dom }))
   Object.defineProperty(globalThis, NS, { value: Object.freeze({ receiverId }) })
 
   browser.runtime.onMessage.addListener((msg, sender) => {

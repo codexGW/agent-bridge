@@ -52,7 +52,7 @@ The gray slashed icon marks this state.
 
 ## Following a tool call
 
-`mcp/tools.mjs` defines the 17 schemas. The server handles initialization,
+`mcp/tools.mjs` defines the 18 schemas. The server handles initialization,
 ping and tool discovery locally. It validates a call and opens a fresh
 socket so cancellation can close that call's connection independently.
 If a socket closes after its call was passed on and before the reply, the
@@ -356,6 +356,25 @@ A wait goes on when the tab gets a new page. It ends early if the tab closes, a
 dialog opens or, without `text`, the element leaves the page. Once the time is
 up, `verified: false` and `done` say that nothing came. With `snapshot` the
 page is returned as after an action.
+
+### Scrolling
+
+`scroll` goes by what a mouse wheel could scroll: an area whose style allows it
+and that holds more than it shows. A box that only cuts its content off is
+none. With a `ref` it is the first such area around the element, the element
+included, in the element's own frame. Without one it is the page. If that can't
+be scrolled, as in many web apps, it is the area around what is in the middle
+of the page, also in a frame or shadow tree there. `up`, `down`, `left` and
+`right` go by 90% of what the area shows and `top` and `bottom` all the way, in
+one step, whatever smooth scrolling the page asks for.
+
+A page hears of a scroll with its next frame and may then load more. The result
+comes once the page has heard of it and is done, as after a click, so after
+about 0.16 seconds if nothing follows. `more` is read then too: a feed that has
+grown has more below. A tab that isn't selected is warmed up first, as it gets
+no frames otherwise. In a minimized window no tab does. There the add-on sends
+the page a `scroll` event itself and `note` says so. That does for some pages,
+but one that watches for its end to come into view loads nothing.
 
 ### Uploads and scripts
 

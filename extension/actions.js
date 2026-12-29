@@ -175,9 +175,9 @@ export function modifierNote(events, g, away = null) {
 export const cleanupFailure = (message, cleanup) =>
   `${message} The pointer's hover couldn't be cleaned up after (${cleanup}): the page may count the pointer as still over the element until the real pointer moves.`
 
-export function createActions(browser, pages, { userOn, load }, dialogs = defaultDialogs) {
+export function createActions(browser, pages, { userOn, load, drawn }, dialogs = defaultDialogs) {
   const { framesOf, targetOf, ask, noAccess, askPage, focusedReceivers, loadIfUnloaded } = pages
-  const { screenPoint, stillThere } = pages
+  const { screenPoint, stillThere, topReceiver, receiverIn } = pages
   // ---------- acting on pages ----------
   // An action resolves its ref (its document must be the one its frame shows
   // now, else STALE_REF), asks the page whether the element can take the
@@ -185,7 +185,14 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   // one message each (receiver/actions.js STEPS), then reports what was done, what was
   // observed, whether the page reads back what was asked for, and whether the
   // user is on the tab. Synthetic events are untrusted. Real clicks and keys use X11.
-  const VERB = { click: 'click', type: 'type into', select: 'select in', check: 'check', upload: 'upload to' }
+  const VERB = {
+    scroll: 'scroll to',
+    click: 'click',
+    type: 'type into',
+    select: 'select in',
+    check: 'check',
+    upload: 'upload to',
+  }
 
   // What a page that stopped answering is known to wait on: its own dialog, or
   // one that may be over it (it fits another tab too).
@@ -345,6 +352,102 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         ? { url: tab.url, title: tab.title, ...(tab.status === 'loading' ? { loading: true } : {}) }
         : { closed: true }),
       user: await userOn(tabId),
+    }
+  }
+
+  // ---------- scroll ----------
+  // An element (ref) into view, or with to, the area around it that scrolls that way.
+  // Without a ref, that is the page, or if that doesn't scroll, what is in the middle of it.
+  // What the page does as it hears of that is watched, as after a click.
+  const WAYS = { up: 'up', down: 'down', left: 'left', right: 'right', top: 'up', bottom: 'down' }
+  const NOT_TOLD =
+    'No frame of the page was drawn, so it was told of this only by a scroll event sent from here: what it loads as that comes into view may not come.'
+  const MINIMIZED =
+    "The tab's window is minimized. In one that isn't, a tab is drawn for this even if it isn't selected (browser_api, tabs.move)."
+
+  async function scroll({ tabId, ref, to }, { going, signal }) {
+    if (to === undefined ? ref == null : !Object.hasOwn(WAYS, to))
+      throw invalid(
+        `pass to (${Object.keys(WAYS).join(', ')}), or a ref to bring into view. Nothing was done.`,
+      )
+    const reloaded = ref == null && (await loadIfUnloaded(tabId, load, signal))
+    const frames = await drawn(tabId)
+    const ctx = { going, signal, drawn: frames }
+    const { told, note, ...result } = to ? await scrollArea(tabId, ref, to, ctx) : await scrollTo(ref, ctx)
+    const notes = [note, !told && NOT_TOLD, !told && !frames && MINIMIZED].filter(Boolean)
+    return {
+      tabId,
+      ...result,
+      ...(notes.length && { note: notes.join(' ') }),
+      ...(reloaded && { loaded: reloaded }),
+      ...(await where(tabId)),
+    }
+  }
+
+  async function scrollTo(ref, { going, signal, drawn }) {
+    const a = await begin('scroll', ref, 'scroll', {}, signal)
+    going.start(a.recs)
+    const { told } = await a.step('scroll', { drawn })
+    const observed = await observedOf(going)
+    const hit = await stateThen(a, going, () => a.read('hitCheck', { id: a.b.localId }))
+    const unseen = hit
+      ? `Its middle can't be seen now: ${hit.why}.`
+      : "Whether it can be seen now isn't known: its page went away or didn't answer."
+    return {
+      told,
+      done: `scrolled to ${ref}`,
+      verified: hit?.ok === true,
+      note: hit?.left ? LEFT : !hit?.ok && unseen,
+      observed,
+    }
+  }
+
+  async function scrollArea(tabId, ref, to, { going, signal, drawn }) {
+    const { top, byId } = await framesOf(tabId)
+    const main = await topReceiver(tabId, top)
+    const { rec: inside = main, b } = ref == null ? {} : await targetOf(ref)
+    const way = WAYS[to]
+    // In a page, and if a frame is where it looks, first in that.
+    async function within(rec, args) {
+      going.start(rec === main ? [rec] : [rec, main])
+      signal?.throwIfAborted()
+      const r = await ask(rec, 'scroll', { ...args, way, all: to !== way, drawn }).catch((e) => {
+        if (e.code === ERRORS.PAGE_TIMEOUT) e.message += ' It may have scrolled all the same.'
+        throw e
+      })
+      if (r.stale) throw stale(ref)
+      if (r.none) return null
+      if (r.frameId === undefined) return { ...r, rec }
+      const inner = await receiverIn(tabId, byId.get(r.frameId)).catch(() => null)
+      return (inner && (await within(inner))) ?? within(rec, { ...args, past: true })
+    }
+    const r = await within(inside, { id: b?.localId })
+    if (!r)
+      throw failure(
+        ref == null
+          ? `neither the page nor what is in the middle of it scrolls ${way}. To scroll another area, pass the ref of something in it.`
+          : `nothing around ${ref}${inside === main ? '' : ', in the frame it is in,'} scrolls ${way}. Leave ref out to scroll the page.`,
+      )
+    const { by, told, rec } = r
+    const what = {
+      page: rec === main ? 'the page' : 'the page in a frame',
+      element: ref,
+      around: ref == null ? 'the area in the middle of the page' : `the area around ${ref}`,
+    }[r.which]
+    const observed = by ? { observed: await observedOf(going) } : {}
+    const { up, down, left, right } = (await ask(rec, 'room').catch(() => null)) ?? {}
+    const more = way === 'up' || way === 'down' ? { up, down } : { left, right }
+    const atEnd = !by && more[way] === 0
+    return {
+      told,
+      done: by
+        ? `scrolled ${what} ${way} by ${by} px`
+        : atEnd
+          ? `nothing: ${what} is as far ${way} as it goes`
+          : `tried to scroll ${what} ${way}, but it stayed where it was`,
+      verified: by > 0 || atEnd,
+      ...(more[way] !== undefined && { more }),
+      ...observed,
     }
   }
 
@@ -1452,6 +1555,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
   return {
     where,
     commands: {
+      scroll,
       press_key: pressKey,
       click,
       type,

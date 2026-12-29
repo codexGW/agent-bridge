@@ -155,6 +155,14 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
     const left = leaving.get(tabId) ?? -Infinity
     return doc?.since >= left ? { left: doc.since, parsed: doc.parsed } : { left }
   }
+  // Whether a tab's page may get frames. In a minimized window it gets none, or hardly any.
+  // Elsewhere one that isn't selected does once it is warmed up, as here, for some seconds.
+  async function drawn(tabId) {
+    const { active, windowId } = await browser.tabs.get(tabId)
+    const { state } = await browser.windows.get(windowId)
+    if (!active) browser.tabs.warmup(tabId).catch(() => {})
+    return state !== 'minimized'
+  }
   const errorOf = (tabId) => documents.get(tabId)?.error
   const shown = (tabId) => (errorOf(tabId) ? { loaded: false, error: errorOf(tabId) } : { loaded: true })
 
@@ -332,6 +340,7 @@ export function createTabCommands(browser, { waitForDialog = (_id, task) => task
     userOn,
     load,
     pageOf,
+    drawn,
     shown,
     // The current tab first, then the most recently used: at most limit of
     // them (of those matching query, with one).

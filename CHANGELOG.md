@@ -6,6 +6,9 @@
   on the page or none does any more, until an element is gone, or until the
   page isn't as last shown. It answers about 10 ms after the change on most
   pages, and other calls for the tab go ahead meanwhile.
+- Scroll with the new `scroll` tool: a page or an area of it by most of a
+  screenful or to its end, or an element into view. With `snapshot: "diff"`
+  what a feed loads there comes in the same reply, from background tabs too.
 
 ## 1.2.0
 

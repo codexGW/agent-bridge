@@ -269,6 +269,56 @@ test('a document that is still being parsed is read once it has been, or is 3 se
   assert.equal(await start(), true)
 })
 
+test('a scroll is over once the page has heard of it, or has been told of it a second later', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
+  // The page, which hears of a scroll when the test says so.
+  const document = new EventTarget()
+  const root = {
+    ...{ scrollTop: 0, scrollTopMax: 1500, scrollHeight: 2000, clientHeight: 500 },
+    ...{ scrollLeft: 0, scrollLeftMax: 0, scrollWidth: 800, clientWidth: 800, getRootNode: () => document },
+    scrollBy: ({ top }) => (root.scrollTop += top),
+  }
+  const heard = []
+  document.addEventListener('scroll', (e) => heard.push([Date.now(), e.bubbles]))
+  const { listeners, runtime, inject } = isolated({
+    document: Object.assign(document, { scrollingElement: root, documentElement: root }),
+    ...{ Event, Set, getComputedStyle: () => ({ overflowY: 'visible' }), innerWidth: 800, innerHeight: 500 },
+    performance: { now: () => Date.now() },
+    ...{ setTimeout: (...args) => setTimeout(...args), clearTimeout: (id) => clearTimeout(id) },
+  })
+  inject()
+  let result
+  const scroll = async (args) => {
+    result = undefined
+    heard.length = 0
+    listeners[0]({ op: 'scroll', args: { way: 'down', ...args } }, runtime).then((r) => (result = r.value))
+    await new Promise(setImmediate)
+  }
+  await scroll({ drawn: true })
+  t.mock.timers.tick(900)
+  await new Promise(setImmediate)
+  assert.equal(result, undefined)
+  document.dispatchEvent(new Event('scroll'))
+  await new Promise(setImmediate)
+  assert.deepEqual({ ...result }, { which: 'page', by: 450, told: true })
+  t.mock.timers.tick(5000)
+  assert.equal(heard.length, 1)
+
+  await scroll({ drawn: true })
+  t.mock.timers.tick(999)
+  assert.equal(heard.length, 0)
+  t.mock.timers.tick(1)
+  await new Promise(setImmediate)
+  assert.deepEqual([result.told, heard], [false, [[6900, true]]])
+
+  await scroll({ drawn: false })
+  assert.deepEqual([result.told, heard], [false, [[6900, true]]])
+  // One that goes nowhere is over at once.
+  root.scrollBy = () => {}
+  await scroll({ drawn: true })
+  assert.deepEqual([{ ...result }, heard], [{ which: 'page', by: 0, told: true }, []])
+})
+
 test('a page tells when its half second is over, and its next frame came if that takes no second more', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   for (const [frame, drawnAt, over] of [

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Scrolls</title>
+<style>
+  /* The document takes over what its body says, which itself doesn't scroll then. */
+  html, body { height: 100%; margin: 0 }
+  body { overflow: auto; scroll-behavior: smooth }
+  html { scroll-behavior: smooth }
+  .app body { overflow: hidden }
+  p { height: 30px; margin: 0; flex: none }
+  .box { height: 120px; width: 300px; overflow: auto; border: 1px solid; scroll-behavior: smooth }
+  .fill { height: 100%; width: 100%; box-sizing: border-box; border: 0; display: block }
+</style></head>
+<body>
+<!-- The parts that ?show names, in that order, and ?app: the document itself doesn't scroll. -->
+<template id="boxes">
+  <h1>Boxes</h1>
+  <div id="list" class="box" role="list" aria-label="List"></div>
+  <div id="chat" class="box" role="log" aria-label="Chat" style="display:flex;flex-direction:column-reverse"></div>
+  <div id="wide" class="box" dir="rtl" role="group" aria-label="Wide"><button style="width:2000px">Stretched</button></div>
+  <div class="box" style="overflow:hidden"><button style="height:400px">In a cut box</button></div>
+  <div class="box"><button>In a box that fits</button></div>
+  <div id="host"></div>
+</template>
+<template id="feed"><section aria-label="Feed"></section><div id="end">The end</div></template>
+<template id="pane"><main class="box fill"><section aria-label="Feed"></section><div id="end">The end</div></main></template>
+<template id="deep"><div id="filled" class="fill"></div></template>
+<template id="frame"><iframe class="fill" title="Inner" src="{{CROSS}}/pages/scrolls.html?show=feed"></iframe></template>
+<template id="around">
+  <div class="box fill"><iframe title="Tall" src="{{CROSS}}/page?title=Tall" style="height:3000px;width:100%;border:0"></iframe></div>
+</template>
+<template id="last">
+  <button id="hidden" style="display:none" tabindex="0">Hidden</button>
+  <div style="position:relative;height:60px;width:200px">
+    <button>Covered</button><div style="position:absolute;inset:0;background:#ccc"></div>
+  </div>
+  <p></p>
+  <button>Far down</button>
+</template>
+<script>
+  const params = new URLSearchParams(location.search)
+  const $ = (id) => document.getElementById(id)
+  if (params.has('app')) document.documentElement.className = 'app'
+  for (const part of params.get('show').split(' ')) document.body.append($(part).content.cloneNode(true))
+  const rows = (to, count, name) => {
+    for (let i = 0; i < count; i++) {
+      const row = document.createElement('p')
+      row.textContent = `${name} ${to.childElementCount + 1}`
+      to.append(row)
+    }
+  }
+  const heard = [] // each scroll event the page got: where, and whether the browser sent it
+  const hears = (area, name, el = document.scrollingElement) =>
+    area.addEventListener('scroll', (e) => heard.push([name, e.isTrusted, Math.round(el.scrollTop)]))
+  hears(window, 'page')
+  if ($('list')) {
+    rows($('list'), 20, 'Item')
+    rows($('chat'), 20, 'Message')
+    for (const el of [$('list'), $('chat'), $('wide')]) hears(el, el.id, el)
+  }
+  const host = $('host') ?? $('filled')
+  if (host) {
+    const box = document.createElement('div')
+    box.className = host.className || 'box'
+    box.style.overflow = 'auto'
+    box.role = 'list'
+    box.ariaLabel = 'In the shadow'
+    const button = document.createElement('button')
+    button.textContent = 'Beside it'
+    const root = host.attachShadow({ mode: 'closed' })
+    root.append(document.querySelector('style').cloneNode(true), box, button)
+    rows(box, 60, 'Shadow item')
+    hears(box, 'shadow', box)
+  }
+  // Thirty more rows each time its end comes into view, three times.
+  const feed = document.querySelector('section')
+  if (feed) {
+    rows(feed, 60, 'Row')
+    if (feed.closest('main')) hears(feed.closest('main'), 'pane', feed.closest('main'))
+    let more = 3
+    const loads = new IntersectionObserver(([end]) => {
+      if (end.isIntersecting && more-- > 0) fetch('/data.json').then(() => rows(feed, 30, 'Row'))
+    })
+    loads.observe($('end'))
+  }
+</script>
+</body></html>

@@ -1,7 +1,7 @@
 # Agent Bridge
 
 Agent Bridge connects an MCP client to your signed-in Zen browser on Linux
-with X11. **Version 1.3.0** provides 17 tools for working with tabs, reading
+with X11. **Version 1.3.0** provides 18 tools for working with tabs, reading
 and interacting with pages, inspecting requests and calling Firefox APIs.
 The add-on talks to a local native host. There are no runtime npm dependencies.
 
@@ -78,6 +78,7 @@ add-on and MCP client entry separately.
 | `snapshot` | Reads text, roles, names, states and element refs, including frames. Set `interactive` for headings and what can be acted on, `ref` for one subtree or `diff` to compare with the previous read. Links on the tab's own site have addresses such as `/path` or `#part`. `urls: false` leaves addresses out. |
 | `wait` | Waits until one of the texts in `text` shows on the page, or with `gone: true` until none does. Without `text`, until the page or the `ref` isn't as its last snapshot showed it. Gives up after `seconds` (20 by default, 45 at most). |
 | `screenshot` | Returns an image and a note. Capture the visible area, set `fullPage` or give one element's `ref`. Choose JPEG (default) or PNG. |
+| `scroll` | Scrolls the page `to` a side (`up`, `down`, `left`, `right`) by most of a screenful or all the way (`top`, `bottom`). With a `ref`, the area around that element scrolls, and without `to` the element comes into view. `more` gives the pixels left on each side. |
 | `click` | Clicks with the left, middle or right button. Use `real: true` for trusted X11 events. Set `modifiers`, `count: 2` for a left double click or `force` to target a covered element directly. |
 | `type` | Replaces text in a field or editor. Set `clear: false` to insert at the caret or `submit: true` to send Enter. |
 | `select_option` | Chooses a native option by value or label. Pass `options` for multiple selections. |
@@ -110,8 +111,9 @@ the page before retrying. The `dialogCheck` note explains when dialog
 inspection was unavailable.
 
 An action can return the page along with its result, which saves a call. Pass
-`snapshot` to `open_tab`, `navigate`, `click`, `type`, `select_option`,
-`set_checked`, `upload_file`, `press_key`, `handle_dialog` or `evaluate`:
+`snapshot` to `open_tab`, `navigate`, `wait`, `scroll`, `click`, `type`,
+`select_option`, `set_checked`, `upload_file`, `press_key`, `handle_dialog` or
+`evaluate`:
 
 - `diff` returns what changed since the last snapshot of the whole page, its
   text included. The next `diff` goes on from there, whichever tool returns
@@ -130,6 +132,13 @@ Use `wait` for what takes longer than that, such as a report that a server has
 to put together. It answers
 [within moments of the change](docs/how-it-works.md#waiting-for-a-text-or-a-change),
 and other calls for the tab go ahead meanwhile.
+
+A snapshot has the whole page, wherever it is scrolled to. Use `scroll` for
+what a page loads only as it comes into view, such as the rest of a feed:
+`to: "bottom"` with `snapshot: "diff"` returns what was added. Use it also
+before a screenshot of the visible area. Firefox draws nothing in a minimized
+window, so there a page [may load nothing](docs/how-it-works.md#scrolling) as
+it is scrolled.
 
 For `evaluate`, enable the optional user scripts permission under
 `about:addons` → Agent Bridge → Permissions. `browser_api` can change browser
