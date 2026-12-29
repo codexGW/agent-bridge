@@ -200,7 +200,7 @@ function rowLine(r) {
 
 export async function networkRequests(
   { tabId, urlPattern, failedOnly = false, limit, clear = false, headers = false },
-  { userOn },
+  { userOn, signal },
 ) {
   let re = null
   if (typeof urlPattern === 'string') {
@@ -219,6 +219,7 @@ export async function networkRequests(
     head.push(`The user ${await userOn(tabId)}.`, `Tab ${tabId}: ${tab.title}`, `URL: ${tab.url}`)
   }
   await starting
+  signal?.throwIfAborted() // clear would drop requests that nobody gets to see
   const from = since ?? { at: Date.now() }
   head.push(
     `Captured since ${day(from.at)}, when ${from.lost ? "the add-on's background restarted: the requests it had kept were lost" : "Agent Bridge started or was turned on: requests from before then aren't known"}.`,

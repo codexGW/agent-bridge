@@ -239,7 +239,7 @@ export const dialogs = createDialogs()
 // ---------- handle_dialog ----------
 export async function handleDialog(
   { tabId, accept, promptText, dialogId, activate = true },
-  { userOn, wanted, where },
+  { userOn, wanted, signal, where },
 ) {
   if (typeof accept !== 'boolean')
     throw failure("accept must be true (press the dialog's default button) or false (dismiss it)")
@@ -298,7 +298,7 @@ export async function handleDialog(
     // keys take their turn with press_key's.
     r = typing
       ? await oneKeyboard(
-          async () => (front = await typeIntoPrompt(tabId, d, text, activate, answer)).answered,
+          async () => (front = await typeIntoPrompt(tabId, d, text, activate, answer, signal)).answered,
           wanted,
         )
       : await answer()
@@ -347,10 +347,11 @@ export async function handleDialog(
 // new text typed over it (Backspace for none), each key sent only while the
 // tab is still its window's selected tab and the field has the focus, and
 // checked again after; then OK, once the field reads back exactly the text.
-async function typeIntoPrompt(tabId, d, text, activate, answer) {
+async function typeIntoPrompt(tabId, d, text, activate, answer, signal) {
   const front = await toFront(tabId, activate, 'nothing was typed or pressed')
   const stop = (message, code) => Object.assign(failure(message, code), { typed: true })
   try {
+    signal?.throwIfAborted()
     await host('focusField', { dialog: d.id })
     const send = async (op, args, what) => {
       const before = await moved(front)
@@ -364,6 +365,7 @@ async function typeIntoPrompt(tabId, d, text, activate, answer) {
           `the prompt's field lost the keyboard focus before ${what} was typed, so it wasn't, and nothing was pressed.`,
           ERRORS.FOCUS_ELSEWHERE,
         )
+      signal?.throwIfAborted()
       const sent = await host(op, { mark: front.mark, ...args })
       if (sent.focused === false)
         throw stop(
@@ -385,6 +387,7 @@ async function typeIntoPrompt(tabId, d, text, activate, answer) {
       const detail = e.typed ? e.message : `${e.message}. Nothing more was typed, and nothing was pressed.`
       throw stop(`Control+A was already sent to select the field's text; ${detail}`, e.code)
     }
+    signal?.throwIfAborted()
     front.answered = await answer()
     return front
   } finally {

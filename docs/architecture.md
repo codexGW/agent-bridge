@@ -89,9 +89,10 @@ Layer 4 rechecks the current document and receiver before sending steps.
 Clicks and Enter submissions watch browser events and DOM changes for
 about 500 ms. A double click checks for navigation or new tabs after 50 ms.
 Uploads use `ask` and `answer` messages on the originating port. Each read
-returns up to 512 KiB in base64 with file metadata. A disconnect, timeout
-or changed file stops the transfer. Evaluation uses `userScripts.execute`
-in the target document's MAIN world with a 30-second wait.
+returns up to 512 KiB in base64 with file metadata. A disconnect, timeout,
+cancellation or changed file stops the transfer. Evaluation uses
+`userScripts.execute` in the target document's MAIN world with a 30-second
+wait.
 
 Layer 5 bypasses the page queues and dialog checks. While enabled, passive
 `webRequest` listeners retain up to 500 rows and about 4 MiB per tab, keeping
@@ -103,13 +104,13 @@ preserve the method receiver and describe non-JSON values with `$type`.
 ## Desktop operations
 
 The background binds the native port to `desktop.js`. Layer 1 serializes
-keys, prompt typing and real clicks. It rechecks the connection and deadline
-when each turn arrives. A temporary random title prefix and browser PID
-identify the X window. Tab selection events catch switches even when the
-original tab is selected again. Layer 3 maps the element through scaled and
-clipped frames into screen pixels. Layer 4 checks trusted events at that point
-and compares modifier flags. The receiver disarms on request, on pagehide or
-after 15 seconds. Browser menu events are tracked separately.
+keys, prompt typing and real clicks. It rechecks the connection, deadline
+and cancellation when each turn arrives. A temporary random title prefix and
+browser PID identify the X window. Tab selection events catch switches even
+when the original tab is selected again. Layer 3 maps the element through
+scaled and clipped frames into screen pixels. Layer 4 checks trusted events
+at that point and compares modifier flags. The receiver disarms on request,
+on pagehide or after 15 seconds. Browser menu events are tracked separately.
 
 The host uses `xdotool` to find the marked window, activate it when needed
 and check focus before and after each key or prompt text request.
@@ -131,6 +132,14 @@ afresh even during the one-minute backoff after an unavailable result.
 
 ## Key decisions
 
+- **Closing a socket cancels its call.** The host sends `cancel` with the id
+  of a call it relayed and has not answered. Layer 6 aborts that call's
+  signal, as it does for every running call when the connection ends. The
+  lower layers check the signal right before each step that changes
+  something. Nobody receives the refusal. If the extension hears of it before
+  a snapshot or `network_requests` finishes, the diff baseline and the history
+  stay as they were. An extension that doesn't know `cancel` ignores the
+  message, so the protocol number is unchanged.
 - **One protocol number.** The native port exchanges `hello` and `ready`
   with `PROTOCOL_VERSION` (initially `1`). The host checks the same integer
   on every socket request before dispatch. A mismatch returns

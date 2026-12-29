@@ -84,12 +84,32 @@ integration(
     a.send(request)
     const lost = await host.read()
     a.socket.destroy()
+    assert.deepEqual(await host.read(), { type: 'cancel', id: lost.id })
     host.send({ id: lost.id, result: 'ignored' })
     b.send(request)
     host.send({ id: (await host.read()).id, result: 'alive' })
     assert.equal((await b.read()).result, 'alive')
   },
 )
+
+integration('a closed client cancels its call only if that was sent and not answered', async (t) => {
+  const f = fixture(t)
+  const host = f.host()
+  const [early, done, late] = [await f.client(), await f.client(), await f.client()]
+  early.send(request)
+  early.socket.end()
+  await once(early.socket, 'close')
+  await handshake(host)
+  done.send(request)
+  host.send({ id: (await host.read()).id, result: 'answered' })
+  assert.equal((await done.read()).result, 'answered')
+  done.socket.destroy()
+  late.send(request)
+  const { id, method } = await host.read()
+  assert.equal(method, request.method)
+  late.socket.destroy()
+  assert.deepEqual(await host.read(), { type: 'cancel', id })
+})
 
 for (const msg of [
   { ...hello, version: '9.0', protocol: 77 },
