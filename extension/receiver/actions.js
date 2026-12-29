@@ -268,29 +268,26 @@
       for (let n = el, i = 0; n && i < 5000; n = parentOf(n), i++) places.push([n, n.scrollLeft, n.scrollTop])
       scroll()
       let by = 0
-      let told = true
-      const hears = []
+      const moved = []
       for (const [n, x, y] of places) {
         const far = Math.abs(n.scrollLeft - x) + Math.abs(n.scrollTop - y)
-        if (!far) continue
+        if (far) moved.push(n === page() ? document : n)
         by = Math.max(by, far)
-        const to = n === page() ? document : n
-        const tell = () => {
-          told = false
-          to.dispatchEvent(new Event('scroll', { bubbles: to === document }))
-        }
-        if (!drawn) tell()
-        else
-          hears.push(
-            new Promise((done) => {
-              const timer = clock.setTimeout(tell, 1000)
-              const heard = () => done(clock.clearTimeout(timer))
-              to.addEventListener('scroll', heard, { once: true, capture: true })
-            }),
-          )
       }
-      await Promise.all(hears)
+      const told = !moved.length || (drawn && (await heard(moved)))
+      if (!told) for (const to of moved) to.dispatchEvent(new Event('scroll', { bubbles: to === document }))
       return { by: Math.round(by), told }
+    }
+    // Whether the page hears within a second that these have scrolled. A frame of it tells that
+    // too, as that comes after the events: a listener of the page's may keep them from this one.
+    function heard(moved) {
+      const once = { once: true, capture: true }
+      const events = moved.map((to) => new Promise((done) => to.addEventListener('scroll', done, once)))
+      return Promise.race([
+        Promise.all(events).then(() => true),
+        new Promise((done) => clock.requestAnimationFrame(() => done(true))),
+        new Promise((done) => clock.setTimeout(() => done(false), 1000)),
+      ])
     }
     // Has what is around an element scroll until a point of it is in view. scrollIntoView does
     // that for its middle, if it has a box of its own.
@@ -1459,7 +1456,10 @@
         while (area && !scrolls(area, across)) area = parentOf(area)
         if (!area) return { none: true }
         scrolled = area
-        const by = all ? 1e7 : 0.9 * (across ? area.clientWidth : area.clientHeight)
+        const [whole, shown] = across
+          ? [area.scrollWidth, area.clientWidth]
+          : [area.scrollHeight, area.clientHeight]
+        const by = all ? whole : 0.9 * shown
         const far = way === 'up' || way === 'left' ? -by : by
         const scroll = () => area.scrollBy({ [across ? 'left' : 'top']: far, behavior: 'instant' })
         const which = area === page() ? 'page' : area === el ? 'element' : 'around'

@@ -97,6 +97,18 @@ export async function scrolls({ t, m, site, ok }) {
     r.json?.done === `scrolled ${list} down by 108 px` && JSON.stringify(got) === '[["list",true,108]]',
     show(r, got),
   )
+  r = await scroll({ ref: refOf(page.page, 'list', 'Deaf'), to: 'down' })
+  ok(
+    'scroll: one whose events the page keeps to itself is over as soon',
+    r.json?.verified === true && r.json.note === undefined && r.json.more.up === 108 && r.ms < 600,
+    show(r),
+  )
+  r = await scroll({ ref: refOf(page.page, 'group', 'Huge'), to: 'bottom' })
+  ok(
+    'scroll: one of 16 million pixels goes to its end at once',
+    r.json?.more.down === 0 && r.json.more.up > 15_990_000,
+    show(r),
+  )
   const chat = refOf(page.page, 'log', 'Chat')
   r = await scroll({ ref: chat, to: 'down' })
   const top = await scroll({ ref: chat, to: 'top' })

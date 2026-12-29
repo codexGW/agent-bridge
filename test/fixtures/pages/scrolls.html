@@ -19,6 +19,8 @@
   <div id="wide" class="box" dir="rtl" role="group" aria-label="Wide"><button style="width:2000px">Stretched</button></div>
   <div class="box" style="overflow:hidden"><button style="height:400px">In a cut box</button></div>
   <div class="box"><button>In a box that fits</button></div>
+  <div id="deaf" class="box" role="list" aria-label="Deaf"></div>
+  <div class="box" role="group" aria-label="Huge"><div style="height:16000000px">Lots</div></div>
   <div id="host"></div>
 </template>
 <template id="feed"><section aria-label="Feed"></section><div id="end">The end</div></template>
@@ -56,6 +58,9 @@
     rows($('list'), 20, 'Item')
     rows($('chat'), 20, 'Message')
     for (const el of [$('list'), $('chat'), $('wide')]) hears(el, el.id, el)
+    // Nobody else hears that this one scrolls.
+    rows($('deaf'), 20, 'Line')
+    $('deaf').addEventListener('scroll', (e) => e.stopImmediatePropagation(), true)
   }
   const host = $('host') ?? $('filled')
   if (host) {

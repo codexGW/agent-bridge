@@ -280,9 +280,11 @@ test('a scroll is over once the page has heard of it, or has been told of it a s
   }
   const heard = []
   document.addEventListener('scroll', (e) => heard.push([Date.now(), e.bubbles]))
+  let draw
   const { listeners, runtime, inject } = isolated({
     document: Object.assign(document, { scrollingElement: root, documentElement: root }),
     ...{ Event, Set, getComputedStyle: () => ({ overflowY: 'visible' }), innerWidth: 800, innerHeight: 500 },
+    ...{ requestAnimationFrame: (fn) => (draw = fn), cancelAnimationFrame: () => {} },
     performance: { now: () => Date.now() },
     ...{ setTimeout: (...args) => setTimeout(...args), clearTimeout: (id) => clearTimeout(id) },
   })
@@ -303,6 +305,15 @@ test('a scroll is over once the page has heard of it, or has been told of it a s
   assert.deepEqual({ ...result }, { which: 'page', by: 450, told: true })
   t.mock.timers.tick(5000)
   assert.equal(heard.length, 1)
+  // One that a listener of the page's kept to itself was heard by the page's next frame.
+  document.addEventListener('scroll', (e) => e.stopImmediatePropagation(), { capture: true, once: true })
+  await scroll({ drawn: true })
+  document.dispatchEvent(new Event('scroll'))
+  await new Promise(setImmediate)
+  assert.equal(result, undefined)
+  draw()
+  await new Promise(setImmediate)
+  assert.deepEqual([result.told, heard.length], [true, 1])
 
   await scroll({ drawn: true })
   t.mock.timers.tick(999)
@@ -315,8 +326,10 @@ test('a scroll is over once the page has heard of it, or has been told of it a s
   assert.deepEqual([result.told, heard], [false, [[6900, true]]])
   // One that goes nowhere is over at once.
   root.scrollBy = () => {}
-  await scroll({ drawn: true })
-  assert.deepEqual([{ ...result }, heard], [{ which: 'page', by: 0, told: true }, []])
+  for (const drawn of [true, false]) {
+    await scroll({ drawn })
+    assert.deepEqual([{ ...result }, heard], [{ which: 'page', by: 0, told: true }, []])
+  }
 })
 
 test('a page tells when its half second is over, and its next frame came if that takes no second more', (t) => {
