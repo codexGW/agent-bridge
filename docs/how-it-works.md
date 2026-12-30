@@ -433,11 +433,11 @@ but one that watches for its end to come into view loads nothing.
 Firefox tells the add-on of every download, but not which tab began it. So
 `observed.downloads` lists all that began since the step, and `open_tab`,
 `navigate` and `evaluate` list those that began since the call. `type`,
-`select_option` and `upload_file` list any only with `snapshot` or `submit`, as
-they don't watch the page otherwise. Each has its `id`, the full path in
-`file`, its `state` (`in_progress`, `complete` or `interrupted`), the `bytes`
-so far, an `error` if it failed and its address. One that the user or another
-agent begins at the same moment is listed too.
+`select_option` and `upload_file` list any only if they watch the page, as with
+`snapshot` or `submit`. Each has its `id`, the full path in `file`, its `state`
+(`in_progress`, `complete` or `interrupted`), the `bytes` so far, an `error` if
+it failed and its address. One that the user or another agent begins at the
+same moment is listed too.
 
 An action waits for a download to end, for half a second at most as for
 anything else, so a small file is usually there with the answer, about 0.17

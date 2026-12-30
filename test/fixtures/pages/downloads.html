@@ -36,4 +36,8 @@
     document.body.append(Object.assign(document.createElement('button'), { textContent, onclick }))
 </script>
 <select aria-label="Format" onchange="save(made(this.value), 'chosen')"><option>CSV<option>PDF</select>
+<!-- These save one and go. -->
+<select aria-label="Once" onchange="save(made(this.value), 'once'); this.remove()"><option>CSV<option>PDF</select>
+<input aria-label="Typed" onchange="save(made(this.value), 'typed'); this.remove()">
+<input type="file" aria-label="Uploaded" onchange="save(made(this.files[0].name), 'uploaded'); this.remove()">
 <form method="post"><button formaction="/file?name=form.csv">Send</button></form>

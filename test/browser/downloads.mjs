@@ -140,6 +140,23 @@ export async function downloads({ t, m, site, ok }) {
     r.json?.verified === true && whole(file, 'back-chosen.csv', 'PDF'),
     r.text,
   )
+  for (const [tool, name, args, text] of [
+    ['select_option', 'Once', { option: 'PDF' }, 'PDF'],
+    ['type', 'Typed', { text: 'some text' }, 'some text'],
+    ['upload_file', 'Uploaded', { paths: [file.file] }, 'back-chosen.csv'],
+  ]) {
+    const ref = new RegExp(` "${name}" \\[ref=(e\\d+)\\]`).exec(listed)?.[1]
+    r = await m.call(tool, { ref, ...args, snapshot: 'full' })
+    ;[file] = onDisk(r.json?.downloads)
+    ok(
+      `downloads: ${tool} names what it saved, though the page took its element away for that`,
+      r.json?.verified === false &&
+        r.json.note.startsWith('Its element has left the page since') &&
+        whole(file, `back-${name.toLowerCase()}.csv`, text) &&
+        !r.page.includes(`"${name}"`),
+      r.text,
+    )
+  }
   r = await m.call('evaluate', { tabId: back, expression: "save(made('by code'), 'code')" })
   ;[file] = onDisk(r.json?.downloads)
   ok('downloads: evaluate names what its code saved', whole(file, 'back-code.csv', 'by code'), r.text)
