@@ -47,19 +47,42 @@ export const classes = {
   TreeWalker: like(calls({ nextNode: null })),
 }
 
+// The root of a shadow tree.
+export class ShadowRoot {}
+
+// What uBlock Origin does in a page as its two observers hear of a change, like its version
+// 1.78. Each looks at what is new with the next frame, or after 20 seconds if none comes.
+export function ublock({ timer, noTimer, frame }) {
+  function looks() {
+    let timed, framed
+    const over = () => (noTimer(timed), (timed = framed = undefined))
+    const now = () => ((framed ??= frame(over)), (timed ??= timer(over, 20_000)))
+    const soon = () => (timed ?? framed) || (timed = timer(() => ((timed = undefined), now()), 1))
+    return { now, soon }
+  }
+  const [first, second] = [looks(), looks()]
+  const known = new Set()
+  const isNew = ({ addedNodes, name }) => addedNodes.length || (name && !known.has(name) && known.add(name))
+  return [
+    (list) => list.some((r) => r.type === 'childList') && first.soon(),
+    (list) => list.some(isNew) && second.now(),
+  ]
+}
+
 // A page with the real script that watches it, on the test's clock. Its DOM changes when
 // told to. Its timers and frames are numbered one by one, as in a browser; a timer comes
 // after delay(ms), and the frames when it is drawn. alive: whether it is still there.
-// hidden: whether its tab isn't shown. say: what it tells the background. hears: what others
-// that watch the page do as they hear of a change, if the page came in with the add-on
-// there. cancelled: of each timer cancelled, how long it still had.
+// hidden: whether its tab isn't shown. say: what it tells the background. others: what else
+// watches the page, if that came in with the add-on there: gives what each does as it hears
+// of a change, or that and the root it watches. cancelled: of each timer cancelled, how long
+// it still had.
 export function watchedPage({
   delay = (ms) => ms,
   alive = () => true,
   hidden = () => false,
   say = () => {},
   shadowRootsIn = () => ({ roots: new Set(), complete: true }),
-  hears,
+  others,
 } = {}) {
   const timers = new Map()
   const cancelled = []
@@ -71,6 +94,7 @@ export function watchedPage({
   const world = createContext({
     document: Object.defineProperty({}, 'hidden', { get: hidden }),
     performance: { now: () => Date.now() },
+    ShadowRoot,
     setTimeout(fn, ms) {
       const real = setTimeout(() => alive() && fn(), delay(ms))
       timers.set(++timer, { real, due: Date.now() + ms })
@@ -97,9 +121,15 @@ export function watchedPage({
       takeRecords = () => []
     },
   })
-  if (hears) {
+  const asks = {
+    timer: world.setTimeout,
+    noTimer: world.clearTimeout,
+    frame: world.requestAnimationFrame,
+  }
+  if (others) {
     runInContext(starter, world)
-    new world.MutationObserver(hears).observe(world.document)
+    for (const [hears, root = world.document] of others(asks).map((other) => [other].flat()))
+      new world.MutationObserver(hears).observe(root)
   }
   runInContext(watcher, world)
   const el = { addEventListener() {}, removeEventListener() {} }
@@ -110,8 +140,7 @@ export function watchedPage({
     outline: { shadowRootsIn },
   })
   return {
-    timer: world.setTimeout,
-    frame: world.requestAnimationFrame,
+    ...asks,
     pulse: ops.pulse,
     drawn: ops.drawn,
     tell: ops.tell,
@@ -121,10 +150,12 @@ export function watchedPage({
     fire(type, more) {
       for (const l of [...listeners]) if (l.type === type) l.fn({ type, isTrusted: true, button: 0, ...more })
     },
-    // Observers hear of a change in the order they were made.
-    change(record = { type: 'childList' }, times = 1) {
-      const told = [...observers.values()].sort((a, b) => a.nth - b.nth)
-      for (const { fn } of told) fn(Array(times).fill(record))
+    // Those who watch the tree of that root hear of a change, in the order they were made:
+    // of new elements, unless the record says otherwise.
+    change({ root = world.document, ...more } = { addedNodes: [{}] }, times = 1) {
+      const record = { type: 'childList', addedNodes: [], target: { getRootNode: () => root }, ...more }
+      const told = [...observers.values()].filter(({ roots }) => roots.includes(root))
+      for (const { fn } of told.sort((a, b) => a.nth - b.nth)) fn(Array(times).fill(record))
     },
     cancelled,
     watched: () => [...observers.values()].flatMap(({ roots }) => roots),

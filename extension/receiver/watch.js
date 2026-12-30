@@ -119,6 +119,7 @@
       clearTimeout: (id) => target.clearTimeout(id),
       now: () => target.performance.now(),
       timers,
+      frames,
       asked: () => timers() + frames() - left,
       leaveOut: (n) => (left += n),
     }
@@ -137,55 +138,99 @@
       observe(mo, shadowRootsIn(document).roots)
     }
   }
+  // uBlock Origin looks through what changes in a page. What it asks for to do so isn't the
+  // page's. One of its two observers asks for a timer of 1 ms once elements came or went,
+  // and as that comes for a frame and another timer, and for no more until that frame has
+  // come. The second asks for a frame and a timer at new elements, classes and ids.
+  // Observers are told of a change in the order they were made, so both ask between the
+  // first of all and the last. The page's own may ask there too, so only what fits is left
+  // out: in a round of observers, and between two timers right before and after its own.
+  function createUBlock(clock) {
+    let seen = false // whether it was seen at work in this page
+    let looking // whether the first of its observers waits for its timer or frame, if known
+    let doubt = false // whether it is still to be told if what was asked for was its own
+    let round = null // while observers are told of a change: what had been asked for before
+    let between // what had been asked for right before its timer came
+    const count = () => [clock.timers(), clock.frames()]
+    const since = ([timers, frames]) => [clock.timers() - timers, clock.frames() - frames]
+    // It doesn't see into shadow trees.
+    const some = (list, does) => list.some((r) => does(r) && !(r.target.getRootNode() instanceof ShadowRoot))
+    const moved = (r) => r.type === 'childList'
+    const named = (r) => r.addedNodes.length || r.attributeName === 'class' || r.attributeName === 'id'
+    // It may have begun to wait with nobody watching. That is over once a timer and then a
+    // frame have come.
+    function lost() {
+      looking = null
+      clock.setTimeout(() => clock.requestAnimationFrame(() => (looking ??= false)), 1)
+    }
+    lost()
+    return {
+      lost,
+      unsure: () => doubt,
+      // The first observer is told of a change.
+      told(list) {
+        const looks = !looking && some(list, moved)
+        round = { before: count(), looks, named: some(list, named) }
+        if (looks) clock.setTimeout(() => (between = count()), 1)
+      },
+      // The last one is.
+      heard() {
+        if (!round) return
+        const { before, looks, named } = round
+        round = null
+        const [timers, frames] = since(before)
+        const reads = named && frames > 0
+        const its = looks + 2 * reads
+        const fits = timers === looks + reads && frames === +reads
+        if (fits) clock.leaveOut(its)
+        if (!looks) return
+        // If it was waiting already, it asked for less and the page made up for that. And
+        // one timer alone may be the page's, unless it was seen at work there.
+        doubt = looking === null || !(reads || seen)
+        looking = true
+        clock.setTimeout(() => {
+          const [timers, frames] = since(between)
+          if (timers === 1 && frames === 1) {
+            clock.leaveOut(2)
+            seen = true
+          } else if (fits) clock.leaveOut(-its)
+          doubt = false
+          clock.requestAnimationFrame(() => (looking = false))
+        }, 1)
+      },
+    }
+  }
   // How the page is getting on: what its DOM did, shadow trees included, open and closed,
   // and what it asked for. One observer watches the document and every shadow root a
   // bounded walk finds, until nobody has asked for 5 seconds.
   function createPulse(clock, shadowRootsIn) {
     const MAX_CHANGES = 10_000 // past that the page counts as busy
     const first = globalThis.__agentBridgeFirst // told of a change before all others, where it is
+    const ublock = createUBlock(clock)
     let watching = null // { mo, roots, complete, changes, last }
     let quit // the timer that ends it
     let asked = -1 // how much the page had asked for by the last pulse, which isn't known at first
-    let known // the same, when it was last looked at
-    let before = null // ...and when first was told of a change
-    let after = null // until others have asked for more in turn: { until }, the longest that takes
+    let known = clock.asked() // the same, from when it was first read on
     let framed = false // whether its frames are waited for
     let rested = 0 // when the last half second that is over began, by the add-on's clock
-    let due = null // { at }, when the page last asked for something, until half a second is over
+    let due = null // { at, early }, when the page last asked for something, until half a second is over
     function noted(list) {
-      if (before !== null) others()
+      ublock.heard()
       watching.changes += list.length
       // A style attribute alone may change all the time, as in an animation.
       if (list.some((r) => r.type !== 'attributes' || r.attributeName !== 'style'))
         watching.last = clock.now()
       if (watching.changes > MAX_CHANGES) unwatch()
     }
-    // Leaves out what others ask for as they hear of a change, as another add-on may that
-    // looks through what is new: a timer, and once that comes, more. Observers are told in
-    // the order they were made, so what is asked for between the first and this one, the
-    // last, isn't the page's, but for its own observers'. A timer that is due just after
-    // theirs tells what these asked for.
-    function others() {
-      const n = clock.asked() - before
-      before = null
-      if (n <= 0) return
-      clock.leaveOut(n)
-      if (!after) known = clock.asked()
-      const mark = (after = { until: after?.until ?? clock.now() + 50 })
-      clock.setTimeout(() => {
-        if (after !== mark) return // others heard of another change since
-        after = null
-        clock.leaveOut(clock.asked() - known)
-      }, 5)
-    }
     // With a new observer, as the last one would go on watching roots that left the page.
-    function start() {
+    function start(blocker) {
       stop()
       const mo = new MutationObserver(noted)
       watching = { mo, ...shadowRootsIn(document), changes: 0, last: clock.now() }
       observe(mo, watching.roots)
-      if (!first) return
-      first.told = () => (before = clock.asked())
+      if (!first || !blocker) return
+      if (clock.asked() > known) ublock.lost()
+      first.told = ublock.told
       observe(first.mo, watching.roots)
     }
     function unwatch() {
@@ -215,45 +260,43 @@
         else over()
       }, 500)
     }
-    // For a moment after others asked for something, what comes may be theirs.
-    const unsure = () => after !== null && clock.now() < after.until
-    // Whether the page asked for something since it was last looked at, as far as that is sure.
-    function asks(anew) {
-      const last = asked
-      if (anew || !unsure()) known = clock.asked()
-      asked = known
-      return asked > last
+    // Whether it is between two steps in a background tab, where each takes a second: what it
+    // asked for last hasn't come, and it either changed then or may still be at work on an
+    // answer that came early.
+    function midway() {
+      const changed = () => watching.changes > 0 && Math.abs(watching.last - due.at) < 100
+      return document.hidden && (ublock.unsure() || (due !== null && (due.early || changed())))
     }
-    // Whether it is on its way in a background tab, where each step takes a second: it changed
-    // as it last asked for something, and that hasn't come.
-    const midway = () =>
-      due !== null && document.hidden && watching.changes > 0 && Math.abs(watching.last - due.at) < 100
     // fresh: a step starts, and goesOn: of an action that had one before, whose timers count
     // too. rest: a half second begins, at that time by the add-on's clock, and frame: with the
-    // page's next frame, as in any that follows. end: tells of new shadow roots too.
+    // page's next frame, as in any that follows. end: tells of new shadow roots too. early:
+    // the page had one step at most since its server answered. blocker: whether uBlock Origin
+    // is in the browser.
     return function pulse({
       fresh = false,
       goesOn = false,
       rest: began = 0,
       frame = false,
       end = false,
+      early = false,
+      blocker = false,
     } = {}) {
-      if (fresh || !watching) start()
+      if (fresh || !watching) start(blocker)
       clock.clearTimeout(quit)
       quit = clock.setTimeout(stop, 5000)
       if (began) ((framed = frame), halfSecond(() => (rested = Math.max(rested, began))))
-      const anew = fresh && !goesOn
-      const more = asks(anew)
-      if (anew) due = null
-      else if (more) {
-        const half = (due = { at: clock.now() })
+      const last = asked
+      asked = known = clock.asked()
+      if (fresh && !goesOn) due = null
+      else if (asked > last) {
+        const half = (due = { at: clock.now(), early })
         halfSecond(() => half === due && (due = null))
       }
       return {
         changed: watching.changes > 0,
         quiet: watching.changes > MAX_CHANGES ? 0 : clock.now() - watching.last,
-        due: due !== null,
-        rested: unsure() ? 0 : rested,
+        due: due !== null || ublock.unsure(),
+        rested,
         midway: midway(),
         ...(end && { newRoot: newRoot() }),
       }

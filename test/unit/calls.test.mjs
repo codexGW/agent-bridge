@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
-import { answered, watchedPage } from './watched.mjs'
+import { answered, ublock, watchedPage } from './watched.mjs'
 
 // The clock moves only in settled(), so waits cost no time and always run alike.
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
@@ -90,9 +90,10 @@ const says = (type) =>
     { type, receiverId: 'receiver' },
     { id: browser.runtime.id, tab: { id: 10 } },
   )
-function newPage() {
+function newPage(others) {
   const hidden = () => !tabs[0].active || windows[0].state === 'minimized'
   const page = watchedPage({
+    others,
     delay: (ms) => Math.max(ms, hidden() ? 1000 : 0),
     hidden,
     alive: () => web === page,
@@ -101,6 +102,7 @@ function newPage() {
   return page
 }
 let web = newPage()
+let blocker = null // whether uBlock Origin is on, if it is in the browser
 
 const button = (name, id = 5) => ({ role: 'button', d: 0, id, name })
 const page = {
@@ -179,6 +181,12 @@ const browser = (globalThis.browser = {
     ['local', 'session'].map((area) => [area, { get: async (defaults) => defaults, set: async () => {} }]),
   ),
   sessions: { getWindowValue: async () => undefined, setWindowValue: async () => {} },
+  management: api({
+    async get(id) {
+      if (blocker === null || id !== 'uBlock0@raymondhill.net') throw Error(`No such addon ${id}`)
+      return { enabled: blocker }
+    },
+  }),
   windows: api({
     WINDOW_ID_NONE: -1,
     getAll: () => answer('windows', windows),
@@ -439,6 +447,8 @@ test('a call that has begun goes on past its deadline', async () => {
 
 // ---------- the page after an action ----------
 const later = (ms, then) => setTimeout(then, ms)
+// What the page does at once, and again from each timer that it asks for then.
+const endless = (does) => (does(), web.timer(() => endless(does), 0))
 // The button that is acted on, and another that tells the states of the page apart.
 const show = (name, more = []) => {
   page.snapshot = { records: [button('Upload'), button(name, 6), ...more] }
@@ -483,16 +493,21 @@ const saved = (id, more) => ({
 })
 // An action that sets this off, asked for the page as it changed since one showing
 // "Before": its result, and how long it took. back: its tab isn't selected. slow: how
-// long the step takes that sets it off. kind: of field.
-async function act(
-  setOff,
-  { method = 'click', step = 'pointerClick', kind, back, slow, ms, snapshot = 'diff', ...params } = {},
-) {
+// long the step takes that sets it off. kind: of field. others: what else watches the page
+// for changes, with uBlock Origin on, unless told. They are done with it by then, but for
+// what it does since the bridge last looked (since).
+async function act(setOff, options = {}) {
+  const { method = 'click', step = 'pointerClick', snapshot = 'diff', ...more } = options
+  const { kind, back, slow, ms, others, on = others ? true : null, since, ...params } = more
   page.preflight = { ...field, ...(kind && { kind }) }
   tabs[0].active = !back
-  web = newPage()
+  blocker = on
+  browser.management.onEnabled.fire()
+  web = newPage(others)
   show('Before')
   await look()
+  const pass = () => [1, 2, 3].forEach(() => (mock.timers.tick(1000), web.draw()))
+  if (others) (pass(), web.pulse({ blocker }), pass(), since?.())
   did = []
   warm = false
   during = (name) => {
@@ -519,11 +534,19 @@ const more = "The page wasn't done yet, so more may show up."
 const noted = ({ snapshot }) => snapshot.split('\n').filter((line) => [some, more].includes(line))
 const shows = ({ snapshot }) => /- button "(?!Upload|Before)(.*?)"/.exec(snapshot)?.[1]
 
+// An observer of the page's own that works on what it hears of.
+const works = ({ timer }) => [
+  () => page.snapshot.records[1]?.name === 'Working' && timer(() => show('After'), 300),
+]
+
+const looks = (attributeName) => web.change({ type: 'attributes', attributeName })
+
 // What an action sets off, when its page is shown, and what that shows.
 for (const [what, at, sees, setOff, options] of [
   ['nothing', 150, undefined, () => {}],
   ['a change', 150, 'After', () => show('After')],
   ['a change a bit later', 270, 'After', () => later(120, () => show('After'))],
+  ['a change of its classes a bit later', 270, undefined, () => later(120, () => looks('class'))],
   ['a timer that comes to nothing', 500, undefined, () => web.timer(() => {}, 100)],
   ['a timer that changes the page', 500, 'After', () => web.timer(() => show('After'), 300)],
   ['a timer that comes just in time', 500, 'After', () => web.timer(() => show('After'), 480)],
@@ -555,8 +578,7 @@ for (const [what, at, sees, setOff, options] of [
     500,
     'After',
     () => {
-      const move = () => web.change({ type: 'attributes', attributeName: 'style' })
-      for (let at = 0; at < 2000; at += 20) later(at, move)
+      for (let at = 0; at < 2000; at += 20) later(at, () => looks('style'))
       web.timer(() => show('After'), 300)
     },
   ],
@@ -565,8 +587,7 @@ for (const [what, at, sees, setOff, options] of [
     150,
     undefined,
     () => {
-      const move = () => web.change({ type: 'attributes', attributeName: 'style' })
-      for (let at = 0; at < 2000; at += 20) later(at, move)
+      for (let at = 0; at < 2000; at += 20) later(at, () => looks('style'))
     },
   ],
   [
@@ -693,7 +714,7 @@ for (const [what, at, sees, setOff, options] of [
     1000,
     'After',
     () => (show('Working'), web.timer(() => show('After'), 0)),
-    { back: true, frame: true },
+    { back: true },
   ],
   [
     'a held timer that asks the server',
@@ -704,26 +725,20 @@ for (const [what, at, sees, setOff, options] of [
         ask(0, 1000)
         later(1000, () => web.timer(() => show('After'), 0))
       }, 0),
-    { back: true, frame: true },
+    { back: true },
   ],
-  [
-    'a frame, in a background tab',
-    1000,
-    'After',
-    () => web.frame(() => show('After')),
-    { back: true, frame: true },
-  ],
+  ['a frame, in a background tab', 1000, 'After', () => web.frame(() => show('After')), { back: true }],
   // Each step takes a second there.
   [
     'two frames, one after the other, in a background tab',
     2050,
     'After',
     () => web.frame(() => (show('Working'), web.frame(() => show('After')))),
-    { back: true, frame: true },
+    { back: true },
   ],
   [
     'the first answer, long after two such steps',
-    7500,
+    8000,
     'After',
     () =>
       web.frame(() => {
@@ -734,19 +749,137 @@ for (const [what, at, sees, setOff, options] of [
           later(5000, () => web.timer(() => show('After'), 0))
         })
       }),
-    { back: true, frame: true },
+    { back: true },
   ],
-  // It gets one more second, however long it goes on.
+  // If the first shows nothing, that another one follows can be told only of an answer.
+  [
+    'two frames, of which the first changes nothing, in a background tab',
+    1000,
+    undefined,
+    () => web.frame(() => web.frame(() => show('After'))),
+    { back: true },
+  ],
+  [
+    'an early answer that is worked on in two timers, of which the first changes nothing',
+    2150,
+    'After',
+    () => {
+      web.timer(() => {}, 0)
+      ask(0, 90)
+      later(90, () => web.timer(() => web.timer(() => show('After'), 0), 0))
+    },
+    { back: true },
+  ],
+  // Its half second ends only after the second frame was asked for, as timers have their own time.
+  [
+    'an early answer that is worked on in two frames, of which the first changes nothing',
+    2150,
+    'After',
+    () => {
+      ask(0, 600)
+      later(600, () => web.frame(() => web.frame(() => show('After'))))
+    },
+    { back: true },
+  ],
+  // ...that came early. After a later one the page is read once its half second is over.
+  [
+    'a late answer that is worked on in two timers, of which the first changes nothing',
+    2650,
+    undefined,
+    () => {
+      ask(0, 1600)
+      later(1600, () => web.timer(() => web.timer(() => show('After'), 0), 0))
+    },
+    { back: true },
+  ],
+  // Content that is there but hidden may be shown last.
+  [
+    'content that is shown in the second step, after its classes changed',
+    2050,
+    'After',
+    () => {
+      show('Hidden')
+      web.frame(() => (looks('class'), web.frame(() => show('After'))))
+    },
+    { back: true },
+  ],
+  // It gets one more second in all, however long it goes on.
   [
     'changes and timers without end, in a background tab',
     2000,
     'After',
-    () => {
-      const step = () => (show('After'), web.timer(step, 0))
-      step()
-    },
-    { back: true, frame: true, note: more },
+    () => endless(() => show('After')),
+    { back: true, note: more },
   ],
+  [
+    'changes and timers without end, and an answer, in a background tab',
+    2650,
+    'After',
+    () => {
+      endless(() => show('After'))
+      ask(1100, 1600)
+    },
+    { back: true, note: more },
+  ],
+  // What uBlock Origin asks for as the page changes isn't waited for. In a background tab it
+  // may take a second until it is known to be that.
+  ['a change that uBlock Origin looks at', 150, 'After', () => show('After'), { others: ublock }],
+  [
+    'a change that uBlock Origin looks at, in a background tab',
+    150,
+    'After',
+    () => show('After'),
+    { others: ublock, back: true },
+  ],
+  [
+    '...if it may have been waiting already',
+    1000,
+    'After',
+    () => show('After'),
+    { others: ublock, back: true, since: () => web.timer(() => {}, 0) },
+  ],
+  [
+    '...if it was, and an observer of the page asks for a timer',
+    1000,
+    'After',
+    () => show('Working'),
+    {
+      others: (page) => [...works(page), ...ublock(page)],
+      ...{ back: true, since: () => web.change({ type: 'childList' }) },
+    },
+  ],
+  // What the page asks for as it does so is, even if one of its own observers asks.
+  [
+    'a change that uBlock Origin looks at, and a timer that the page asks for right then',
+    500,
+    'After',
+    () => {
+      show('Working')
+      later(1, () => web.timer(() => show('After'), 300))
+    },
+    { others: ublock },
+  ],
+  ...[
+    ['a change that an observer of its own works on', null, works],
+    ['...with uBlock Origin on', true, (page) => [...works(page), ...ublock(page)]],
+    ['...with uBlock Origin on, but not in that page', true, works],
+    ['...with uBlock Origin turned off', false, works],
+  ].map(([what, on, others]) => [what, 500, 'After', () => show('Working'), { on, others }]),
+  [
+    'a second step that an observer of its own works on, in a background tab with uBlock Origin on',
+    2000,
+    'After',
+    () => web.frame(() => show('Working')),
+    { others: works, back: true },
+  ],
+  // An observer that asks as uBlock Origin's do is the page's own without that.
+  ...[null, false].map((on) => [
+    `a change that is looked at as by uBlock Origin, which is ${on === null ? 'not there' : 'off'}`,
+    500,
+    'After',
+    () => show('After'),
+    { others: ublock, on },
+  ]),
   // Other pages.
   [
     'a new page',
@@ -878,13 +1011,12 @@ for (const [what, at, sees, setOff, options] of [
   ],
 ])
   test(`an action's page is shown once what it set off is done: ${what}`, async () => {
-    const { note, frame, most = 1, ...rest } = options ?? {}
+    const { note, most = 1, ...rest } = options ?? {}
     const { result, took, looks } = await act(setOff, rest)
     assert.equal(shows(result), sees)
     // Reading a page costs it time, so that isn't tried without need.
     assert.ok(looks <= most, `${looks} looks`)
-    // The next frame of a tab that isn't selected can take another second.
-    assert.ok(took >= at && took <= at + 100 + (frame ? 1000 : 0), `${took} ms`)
+    assert.ok(took >= at && took <= at + 100, `${took} ms`)
     // Where the tab and the user are is told once, above the page.
     assert.match(result.snapshot, /^The user is on .*\nTab 10: Tab 10\nURL: /)
     assert.deepEqual(Object.keys(result), ['tabId', 'done', 'verified', 'note', 'observed', 'snapshot'])
@@ -2344,6 +2476,29 @@ test('the keyboard is free for the next call once a key, real click or hover has
     await settled(second)
     const waited = at['key b'] - at[step]
     assert.ok(waited >= 500 && waited <= 700, `${method}: ${waited} ms`)
+  }
+  during = null
+})
+
+test('a page that never rests has the keyboard for no longer, whatever is told of its changes', async () => {
+  page.hasFocus = true
+  blocker = true
+  browser.management.onEnabled.fire()
+  const own = ({ timer }) => [() => timer(() => {}, 1)]
+  for (const others of [own, ublock, (page) => [...own(page), ...ublock(page)]]) {
+    web = newPage(others)
+    let first, second, next
+    during = (name) => {
+      if (name === 'key b') next = Date.now()
+      if (name !== 'key a') return
+      first = Date.now()
+      second = send('press_key', { tabId: 20, key: 'b' })
+      for (let at = 0; at < 4000; at += 7) later(at, () => web.change())
+    }
+    await settled(send('press_key', { tabId: 10, key: 'a' }))
+    await settled(second)
+    assert.ok(next - first >= 500 && next - first <= 700, `${others}: ${next - first} ms`)
+    mock.timers.tick(4000)
   }
   during = null
 })

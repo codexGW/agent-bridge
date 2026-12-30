@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Works</title></head>
+<body>
+<!-- What the page does once its box is checked is told by ?by. In each way but the last it
+     takes the check back a moment later, from a timer. -->
+<label><input id="box" type="checkbox"> Approve</label>
+<p id="out"></p>
+<script>
+  const box = document.getElementById('box')
+  const out = document.getElementById('out')
+  const show = (text) => out.replaceChildren(Object.assign(document.createElement('b'), { textContent: text }))
+  const refuse = () => ((box.checked = false), show('Refused'))
+  const later = () => setTimeout(refuse, 300)
+  const none = () => {}
+  // Each makes ready what it needs, and gives what runs as the box is checked.
+  const ways = {
+    itself: () => later,
+    promise: () => () => Promise.resolve().then(later),
+    message() {
+      const { port1, port2 } = new MessageChannel()
+      port1.onmessage = later
+      return () => port2.postMessage(null)
+    },
+    // The page's own observers hear of the change.
+    observer: () => (new MutationObserver(() => box.checked && later()).observe(out, { childList: true }), none),
+    shadow() {
+      const part = document.createElement('i')
+      document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'closed' }).append(part)
+      new MutationObserver(later).observe(part, { attributes: true })
+      return () => (part.title = 'Saving')
+    },
+    // The answer is worked on in two steps, of which the first shows nothing.
+    answer: () => async () => {
+      setTimeout(none)
+      await fetch('/slow?ms=90')
+      setTimeout(() => setTimeout(refuse, 30), 30)
+    },
+    // It changes all the time for some seconds, and an observer asks for a timer each time.
+    busy() {
+      new MutationObserver(() => setTimeout(none, 1)).observe(out, { childList: true })
+      return () => {
+        const end = performance.now() + 4000
+        const go = () => performance.now() < end && (show('Busy'), setTimeout(go, 7))
+        go()
+      }
+    },
+  }
+  const does = ways[new URLSearchParams(location.search).get('by')]()
+  box.onchange = () => (show('Saving'), does())
+</script>
+</body></html>

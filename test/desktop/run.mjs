@@ -336,29 +336,34 @@ try {
   )
   // A click whose page opens a dialog from a timer just after it, which takes about a
   // second in a background tab. The page goes on answering under the dialog, but its
-  // timers stand still, so only the dialog can end the watch.
+  // timers stand still, so only the dialog can end the watch. The click itself asks for
+  // that timer, or an observer that hears of what it changed.
   const soon = await dialogsTab('later', true)
   for (const [tab, where] of [
     [soon, 'the selected tab'],
     [timed, 'a background tab'],
   ])
-    for (const more of [{}, { snapshot: 'diff' }]) {
-      t0 = Date.now()
-      r = await m.call('click', { ref: tab.R('Ask later'), ...more })
-      const ms = Date.now() - t0
-      const answered = await m.call('handle_dialog', { tabId: tab.tabId, accept: true })
-      ok(
-        `a click whose page opens a dialog just after it, in ${where}: reported in the click's result${more.snapshot ? ', which leaves out the page' : ''}`,
-        !r.isError &&
-          r.json.dialog?.message === 'Later?' &&
-          r.json.observed &&
-          !!r.json.snapshotSkipped === !!more.snapshot &&
-          ms < 3000 &&
-          answered.json?.dialogClosed &&
-          JSON.stringify((await results(tab.ctx)).at(-1)) === '["later",true]',
-        `${ms} ms\n${r.text}\n${answered.text}`,
-      )
-    }
+    for (const [button, message, kind] of [
+      ['Ask later', 'Later?', 'later'],
+      ['Show, then ask', 'Shown?', 'shown'],
+    ])
+      for (const more of [{}, { snapshot: 'diff' }]) {
+        t0 = Date.now()
+        r = await m.call('click', { ref: tab.R(button), ...more })
+        const ms = Date.now() - t0
+        const answered = await m.call('handle_dialog', { tabId: tab.tabId, accept: true })
+        ok(
+          `a click whose page opens a dialog just after it, in ${where} (${button}): reported in the click's result${more.snapshot ? ', which leaves out the page' : ''}`,
+          !r.isError &&
+            r.json.dialog?.message === message &&
+            r.json.observed &&
+            !!r.json.snapshotSkipped === !!more.snapshot &&
+            ms < 3000 &&
+            answered.json?.dialogClosed &&
+            JSON.stringify((await results(tab.ctx)).at(-1)) === `["${kind}",true]`,
+          `${ms} ms\n${r.text}\n${answered.text}`,
+        )
+      }
 
   // One that the page opens later still is waited for only with the page.
   for (const [tab, where] of [

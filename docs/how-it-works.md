@@ -148,7 +148,7 @@ the frame tree and targets a particular `documentId` in
 
 Another script, `first.js`, runs in every page and frame before the page's own.
 It makes one mutation observer, which watches nothing until an action does.
-That tells [what other add-ons ask for](#when-a-page-is-done).
+That tells [what uBlock Origin asks for](#when-a-page-is-done).
 
 One ordered file list gives the entry script its dependencies before it
 runs. No asynchronous `import()` needs to finish before the first message.
@@ -328,16 +328,24 @@ after the server's last answer, the page is done even if it goes on changing or
 asking for timers, as one with an animation does. What a longer timer brings
 shows up in a later snapshot.
 
-What other add-ons ask for as the page changes is left out too. uBlock Origin,
-for one, looks through new elements a moment after each change, and every such
-click would wait half a second for that. Firefox tells mutation observers of a
-change in the order they were made. `first.js` makes one before all others and
-`watch.js` one after them, so the observers in between asked for whatever was
-asked for from the one to the other. What their timers ask for in turn comes
-within five milliseconds. The page's own observers can't be told apart from
-those of add-ons, so their timers aren't waited for either. A page that was
-open before the add-on was installed or updated has no such first observer
-until it is loaded again.
+What uBlock Origin asks for as the page changes is left out too. It looks
+through new elements a moment after each change, and every such click would
+wait half a second for that. It asks for timers and frames in a fixed pattern:
+some as the mutation observers are told of the change, and some a millisecond
+later. Firefox tells observers in the order they were made. `first.js` makes
+one before all others and `watch.js` one after them, so that what the observers
+in between ask for can be counted. Only what fits the pattern exactly is left
+out, and only while uBlock Origin is on. If the page asks for something of its
+own there, all of it is waited for. So is what other add-ons ask for.
+
+Two things follow from that. Sometimes only the part a millisecond later tells
+whose the first was: when that is a lone timer, until uBlock Origin was seen at
+work in the page, and when the page asked for something while nobody looked.
+Until then it counts as the page's, which can take a second or two in a
+background tab. And an observer of the page's own that asks for just one timer
+and one frame can't be told apart from uBlock Origin's. A page that was open
+before Agent Bridge was installed or updated has no such first observer until
+it is loaded again, so there it all counts as the page's.
 
 Firefox runs a background tab's timers once a second and its frames less and
 less often, so half a second of such a page's time can take one and a half.
@@ -349,13 +357,16 @@ has no effect, so no frame is awaited there and a page that draws in frames can
 lag behind.
 
 An effect that takes a page two steps, such as a frame after another, takes two
-seconds in a background tab. So a page there gets another half second if it
-changed as it last asked for a timer or a frame, and that hasn't come. If it is
-still on its way after that, the header says that it wasn't done. A busy page
-that gets to only one timer a time could take much longer, so after three
-seconds it is read as it is. A few pages, such as YouTube, also wait for the
-browser to be idle, which takes a background tab 10 seconds or more. Select the
-tab for those, or take a snapshot later.
+seconds in a background tab. So a page there gets another half second, once for
+each action, if the first ends between two steps: what it last asked for hasn't
+come, and it either changed as it asked or asked within 1.5 seconds of the
+action, once its server had answered. If it is still on its way after that, the
+header says that it wasn't done. A first step that shows nothing and has no
+such answer to work on can't be told from any other timer, so what follows it
+is missing from the reply. A busy page that gets to only one timer a time could
+take much longer, so after three seconds it is read as it is. A few pages, such
+as YouTube, also wait for the browser to be idle, which takes a background tab
+10 seconds or more. Select the tab for those, or take a snapshot later.
 
 A new page counts from when its document has been parsed. Its own requests are
 waited for, but not its timers, which almost every page has, nor its pictures

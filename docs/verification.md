@@ -74,22 +74,26 @@ in a frame or after the server has answered. One of them takes a checkbox back
 and another rewrites a field, which the result must tell. An editor that shows
 a text in ways of its own must have the lines counted that it shows. On a page
 with more than 10,000 elements this must leave earlier refs working. With an
-add-on that looks through new elements as content blockers do, a click must
-take no longer. In a background tab a timer must come on time, and an effect
-that takes two frames must be in the reply, with that add-on too. Pages and
-frames whose end comes late or never must be read within their limits, and at
-once on a second look. The wait checks change a page in the selected tab and in
-the background: a text across elements, in a shadow tree, in a frame, in one
-inside a button and at the end of a long log, a spinner that goes and a field's
-value. They measure how long after the change the answer comes. A click sent
-during a wait must go ahead. The scroll checks compare each result with the
-scroll events and positions that the page saw, in the selected tab, in the
-background and in a minimized window. They scroll areas in shadow trees and
-frames, from right to left and from the bottom up, and a feed that loads more
-at its end. The click position checks compare what each result says with the
-element and the point that got the events: links that wrap or have no box,
-cards and rows around a control, checkboxes under or without a box beside their
-labels, what moves, changes or goes as the pointer comes, a frame that is
+add-on that asks for timers and frames as uBlock Origin does, a click must take
+no longer. A checkbox that the page takes back a moment later must be told with
+and without that add-on, in the selected tab and in the background, whatever
+asks for the timer: the page itself, a promise, a message, an observer, one in
+a shadow tree or an answer that is worked on in two steps. A page that never
+rests must be watched for half a second and no longer. In a background tab a
+timer must come on time, and an effect that takes two frames must be in the
+reply. Pages and frames whose end comes late or never must be read within their
+limits, and at once on a second look. The wait checks change a page in the
+selected tab and in the background: a text across elements, in a shadow tree,
+in a frame, in one inside a button and at the end of a long log, a spinner that
+goes and a field's value. They measure how long after the change the answer
+comes. A click sent during a wait must go ahead. The scroll checks compare each
+result with the scroll events and positions that the page saw, in the selected
+tab, in the background and in a minimized window. They scroll areas in shadow
+trees and frames, from right to left and from the bottom up, and a feed that
+loads more at its end. The click position checks compare what each result says
+with the element and the point that got the events: links that wrap or have no
+box, cards and rows around a control, checkboxes under or without a box beside
+their labels, what moves, changes or goes as the pointer comes, a frame that is
 covered then or from the start, one that is zoomed, and points of a canvas. The
 pointer checks open menus and tips with `hover` and compare what the page hears
 with a mouse's events, which the desktop suite sends for real. The download

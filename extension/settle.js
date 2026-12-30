@@ -13,8 +13,19 @@ const HALF_MS = 500 // the longest a watch goes on, or a new page is waited for 
 const LONG_MS = 3_000 // ...while something is due, and while that page still asks its server
 export const SETTLE_MS = 10_000 // the longest a page is waited for in all
 const READ_MS = 1_000 // what is left of a call's time to read it then
+const STEP_MS = 1_500 // by then a page in a background tab had a step, and hardly two
+const UBLOCK = 'uBlock0@raymondhill.net'
 
 export function createFollow(browser, pages, { pageOf, went, drawn, downloads }, dialogs) {
+  // Whether uBlock Origin is on. What it asks a page for isn't waited for.
+  let blocker = false
+  async function look() {
+    blocker = !!(await browser.management.get(UBLOCK).catch(() => null))?.enabled
+  }
+  for (const event of ['onInstalled', 'onUninstalled', 'onEnabled', 'onDisabled'])
+    browser.management[event].addListener(look)
+  look()
+
   // Follows a tab from just before an action on. look: reads its page after the action,
   // which is over only once that is done. done: when what is waited for began, if that is
   // no action. signal, deadline: the call's, which has a minute if it came with none.
@@ -33,7 +44,7 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
     let before = null // the page is told of a step: a promise
     let resting = -Infinity // when the page's half second last began
     let rests = 0 // how often it has, for the action and for answers
-    let further = false // whether the last time was as the page was midway
+    let further = false // whether it had another one, as it was midway
     let was = { due: false, rested: 0 } // what the page last said
     let loading = since // when the tab was last seen loading
     let current = null // when the tab left for the page it shows, if that is a new one
@@ -49,7 +60,8 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
     // tab, it is between two steps.
     async function pulse(args = {}) {
       const asked = (recs ??= [await pages.topReceiver(tabId)])
-      const all = await Promise.all(asked.map((rec) => pages.ask(rec, 'pulse', args)))
+      const told = { ...args, blocker, early: rests > 1 && Date.now() - done < STEP_MS }
+      const all = await Promise.all(asked.map((rec) => pages.ask(rec, 'pulse', told)))
       if (asked === acted) changed ||= all.some((s) => s.changed)
       const last = was
       was = { due: all.some((s) => s.due), rested: Math.min(...all.map((s) => s.rested)) }
@@ -65,8 +77,8 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
     async function rest(more = false) {
       const frame = await drawn(tabId)
       resting = Date.now()
-      if (!more) rests++
-      further = more
+      if (more) further = true
+      else rests++
       return pulse({ rest: resting, frame })
     }
     // Asks it again. An answer that came since its half second began gets it a new one. A page

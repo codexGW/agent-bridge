@@ -68,7 +68,7 @@ document. No page resource or module loader is needed.
 `receiver/first.js` is the manifest's one content script. It runs in every page
 and frame before the page's scripts and makes an observer that is told of a
 change before all others. `watch.js` has it watch during an action, which tells
-what other add-ons ask for from what the page does.
+what uBlock Origin asks for from what the page does.
 
 Layer 0 associates each public ref with the tab, frame, document, receiver
 and local id. It reserves blocks of 4,096 numbers in local extension storage

@@ -2,20 +2,19 @@
 
 ## 1.4.1
 
-- Get the page back sooner from a click that asks the server. The half second
-  that the page has to show the answer begins with that now. It began only once
-  the click's own was over, up to a second later in a background tab.
-- Don't wait for what other add-ons do as the page changes. With uBlock Origin
-  in the browser, a click that adds something to the page took up to half a
-  second longer, and up to 2.4 seconds in a background tab. A small script runs
-  in every page for this now. Load a page again that was open before the
-  update.
+- Get the page back up to half a second sooner from a click that asks the
+  server. The half second that the page has to show the answer begins with that
+  now, not once the click's own is over.
+- Don't wait for what uBlock Origin does as the page changes. With it in the
+  browser, a click that adds something to the page took up to half a second
+  longer, and up to 2.4 seconds in a background tab. A small script runs in
+  every page for this now. Load a page again that was open before the update.
 - Get what a page in a background tab shows from a timer up to half a second
   sooner. The bridge's own looks at the page put its timers off.
 - Get what a click in a background tab shows only in a second step, such as an
   animation frame after another. Firefox runs one a second there, so the reply
-  came too soon for it. A page that is still between two steps gets a second
-  more now. If it is after that too, the header says that it wasn't done.
+  often came too soon for it. A page that is between two steps gets a second
+  more now. If it still is after that, the header says that it wasn't done.
 - Read a busy page in a background tab after three seconds, not ten, if it
   doesn't get to its timers. The header then says that it wasn't done.
 

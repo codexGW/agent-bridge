@@ -488,6 +488,10 @@ test('background requires ready, expires queued work and drops the old generatio
   const tab = await api.tabs.get(10)
   tab.url = 'https://example.org/'
   api.tabs.update = async () => tab
+  api.management = {
+    get: async () => ({ enabled: false }),
+    ...{ onInstalled: event(), onUninstalled: event(), onEnabled: event(), onDisabled: event() },
+  }
   api.action = {
     onClicked: event(),
     setTitle() {},

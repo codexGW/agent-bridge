@@ -5,6 +5,6 @@
   'use strict'
   if (globalThis.__agentBridgeFirst) return
   const first = { told: null }
-  first.mo = new MutationObserver(() => first.told())
+  first.mo = new MutationObserver((list) => first.told(list))
   Object.defineProperty(globalThis, '__agentBridgeFirst', { value: first })
 })()
