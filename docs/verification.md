@@ -95,9 +95,16 @@ from a link, a form, a frame, a new tab or a script, one that takes long, one
 that breaks off and an answer with nothing to show. The network suite compares
 rows with loopback requests, including redirects, streams, a WebSocket
 handshake and service worker traffic. It stops the test browser's extension
-process by PID to verify restart loss reporting. The API suite checks browser
-state, downloaded bytes and clipboard text. Run on the isolated test machine;
-local unit tests do not establish these Zen results.
+process by PID to verify restart loss reporting. The bodies suite compares
+every response that a page gets, byte for byte, and what the server got with
+what the tool shows: compressed, cached and redirected ones, streams, forms, a
+sign-in, a download and a service worker's. It turns bodies off, then the
+bridge, and reloads the add-on while a response is on its way, and the page
+must get the rest. With bodies on and off it compares what a page is told of
+responses that break off, lack CORS headers, are wrongly packed or damaged, or
+come once a script has signed in. The API suite checks browser state,
+downloaded bytes and clipboard text. Run on the isolated test machine; local
+unit tests do not establish these Zen results.
 
 Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
 Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,
@@ -133,12 +140,12 @@ can handle activation and minimized windows differently.
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
-Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.3.0.xpi`.
-Expect 20 entries in total, including `manifest.json`, two icons and the
+Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.4.0.xpi`.
+Expect 21 entries in total, including `manifest.json`, two icons and the
 background, tabs, protocol, refs, desktop, dialogs, downloads, pages, actions,
-settle, wait, network and API modules. Under `receiver/` expect `outline.js`,
-`actions.js`, `watch.js` and `entry.js`. Keep machine-specific logs outside
-Git.
+settle, wait, network, bodies and API modules. Under `receiver/` expect
+`outline.js`, `actions.js`, `watch.js` and `entry.js`. Keep machine-specific
+logs outside Git.
 
 ## 5. Cleanup
 
@@ -157,4 +164,4 @@ browser processes, settings and profile files untouched.
 | 2 | Page reading | Frame outlines, references and screenshot fixtures |
 | 3 | Actions, network and browser APIs | Page events, receipts, request logs and browser state |
 | 4 | Desktop | Isolated X11 input and AT-SPI dialog tests |
-| 5 | Integration and release | 20-file XPI, automated suites and [all 19 tools on Cinnamon/Muffin](release-check.md) |
+| 5 | Integration and release | 21-file XPI, automated suites and [all 19 tools on Cinnamon/Muffin](release-check.md) |

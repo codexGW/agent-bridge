@@ -1,4 +1,4 @@
-# Manual release check for Agent Bridge 1.3.0
+# Manual release check for Agent Bridge 1.4.0
 
 Run this after the [automated suites](verification.md). Use a real X11
 desktop with Cinnamon and Muffin, a disposable account and Zen profile,
@@ -157,6 +157,11 @@ get fresh refs. Compare the results with the actual page and browser UI.
   `network_requests` for redirects, `urlPattern: "net/json"` for fetches
   and `failedOnly: true` for the 404. Check `headers: true` against
   `X-Agent-Test`. Use `clear: true` and verify finished requests disappear.
+- [ ] Call `network_requests` for that tab with `bodies: true`, reload the page
+  and call again, then with `limit: 50` as well. The form line of
+  `/receipt?posted` must have `posted-body-text`, and the JSON of `net/json`
+  and the page's own HTML must be there. Call with `bodies: false`, reload once
+  more and check that `bodies: true` shows none.
 - [ ] Call `browser_api` with `method: "tabs"`, then `method: "tabs.get"`
   and `args` containing the numeric test tab id. Compare the title, URL
   and window id with `list_tabs`.

@@ -372,7 +372,7 @@ export const TOOLS = [
     name: 'network_requests',
     description:
       "List the requests a tab made, oldest first, from the browser's own record: method, status, type, timing, address and redirects, one line each. " +
-      "Capture runs while the add-on is on. Each tab keeps up to 500 recent requests (about 4 MiB) until closed or unloaded. Bodies and WebSocket messages aren't kept. A request that ended a moment ago may not show yet.",
+      "Capture runs while the add-on is on. Each tab keeps up to 500 recent requests (about 4 MiB) until closed or unloaded. To see what requests send and get back, call once with bodies: true, make them, and call again. WebSocket messages aren't kept. A request that ended a moment ago may not show yet.",
     inputSchema: schema(
       {
         tabId: {
@@ -389,7 +389,8 @@ export const TOOLS = [
           type: 'integer',
           minimum: 1,
           maximum: 500,
-          description: 'Show the newest this many matching requests (default 50, or 10 with headers)',
+          description:
+            'Show the newest this many matching requests (default 50, or 10 with headers or bodies)',
         },
         clear: {
           type: 'boolean',
@@ -399,6 +400,17 @@ export const TOOLS = [
           type: 'boolean',
           description:
             'Add every request and response header, values whole, cookies and tokens included (default false)',
+        },
+        bodies: {
+          type: 'boolean',
+          description:
+            "Add what requests sent and what came back, from the first call with this on: of documents, frames, fetches and XHR, as far as it is text, up to 1 MiB each, passwords included. The tab's responses then pass through the add-on until 15 minutes after the last call with it, and meanwhile scripts aren't told if one breaks off or is damaged in its first MiB. false ends that",
+        },
+        maxChars: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 1_000_000,
+          description: 'With bodies: show up to this many characters of each (default 2000)',
         },
       },
       ['tabId'],

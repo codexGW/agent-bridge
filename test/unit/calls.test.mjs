@@ -398,6 +398,9 @@ test('a cancelled snapshot does not count as the last one, nor does a cancelled 
   assert.equal(await run('network_requests', { clear: true }, 'windows'), undefined)
   assert.match(await run('network_requests', { clear: true }), /Kept for this tab: 1 request/)
   assert.match(await run('network_requests'), /No requests kept/)
+  // With bodies: true it goes by this name, which an older add-on doesn't know.
+  assert.match(await run('network_bodies', { bodies: true }), /Bodies are kept for this tab from now on/)
+  assert.match(await run('network_requests', { bodies: false }), /No bodies are kept/)
 })
 
 test('a call whose turn at the keyboard comes after its deadline sends nothing', async () => {

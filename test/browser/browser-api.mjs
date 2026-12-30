@@ -36,11 +36,14 @@ export async function browserApi({ t, m, site, ok }) {
     sorted(held.optional) === sorted(manifest.optional_permissions),
     `${sorted(held.optional)}\n${sorted(manifest.optional_permissions)}`,
   )
+  // bodies.js uses these two to keep a copy. bodies.mjs compares what pages get with and without.
   ok(
-    '...none that block or change requests',
-    !held.permissions.some((p) =>
-      /^webRequest(Blocking|AuthProvider|FilterResponse)|^declarativeNetRequest/.test(p),
-    ),
+    '...of those that could block or change requests only the two that bodies need',
+    sorted(
+      held.permissions.filter((p) =>
+        /^webRequest(Blocking|AuthProvider|FilterResponse)|^declarativeNetRequest/.test(p),
+      ),
+    ) === 'webRequestBlocking, webRequestFilterResponse',
     sorted(held.permissions),
   )
   r = await api('permissions.getAll', [])

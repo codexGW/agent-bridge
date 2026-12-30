@@ -106,9 +106,19 @@ function relay(method, params, signal) {
   })
 }
 
-const block = (text) => ({ type: 'text', text })
+// Text that was cut in the middle of an emoji has half a character at its end, for which a strict
+// JSON parser refuses all of a reply.
+const block = (text) => ({ type: 'text', text: text.toWellFormed() })
 const text = (text, isError = false) => ({ content: [block(text)], ...(isError && { isError }) })
 const json = (value) => JSON.stringify(value, null, 2)
+
+// What an older add-on would leave out without a word (it would click the centre, type without
+// keys or show no bodies) goes by a name of its own, which that add-on doesn't know.
+const commandFor = (name, args) =>
+  (name === 'click' && args.at && 'click_at') ||
+  (name === 'type' && args.real && 'type_real') ||
+  (name === 'network_requests' && args.bodies && 'network_bodies') ||
+  name
 
 async function callTool({ name, arguments: args = {} }, signal) {
   const tool = TOOLS.find((tool) => tool.name === name)
@@ -132,10 +142,7 @@ async function callTool({ name, arguments: args = {} }, signal) {
     return text(`${ERRORS.INVALID_REQUEST}: Invalid arguments for ${name}: ${error.message}`, true)
   }
   try {
-    // An older add-on, which would click the centre or type without keys, doesn't know these.
-    const method =
-      name === 'click' && args.at ? 'click_at' : name === 'type' && args.real ? 'type_real' : name
-    const result = await relay(method, args, signal)
+    const result = await relay(commandFor(name, args), args, signal)
     if (typeof result?.data === 'string' && typeof result.mimeType === 'string')
       return {
         content: [

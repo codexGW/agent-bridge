@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.4.0
+
+- See what requests send and get back with `bodies: true` on
+  `network_requests`: form fields, what scripts send, and the text of
+  documents, frames, fetches and XHR, up to 1 MiB of each. `maxChars` sets how
+  much of each is shown. Bodies are kept from the first such call on, for its
+  tab alone, until 15 minutes after the last one or until `bodies: false`.
+  Meanwhile that tab's responses pass through the add-on, which takes about 0.2
+  ms for each, and a script isn't told if its response breaks off or is damaged
+  in its first MiB. The result shows the first of these. Other tabs go on as
+  before.
+- The add-on has two more permissions for this, `webRequestBlocking` and
+  `webRequestFilterResponse`. Firefox doesn't ask about them when it updates.
+- A request that Firefox signs in for is one row in `network_requests`, which
+  says so. It used to stay in flight there for good, next to a second row with
+  the answer.
+- Get replies in which a text was cut in the middle of an emoji, such as a long
+  name in a snapshot. A client that reads JSON strictly refused all of such a
+  reply.
+
 ## 1.3.0
 
 - Wait for something with the new `wait` tool: until one of several texts shows
