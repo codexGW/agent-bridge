@@ -1,6 +1,6 @@
 # How Agent Bridge works
 
-Agent Bridge 1.4.0 connects an MCP client to a running Zen session on Linux
+Agent Bridge 1.4.1 connects an MCP client to a running Zen session on Linux
 with X11. The extension owns browser state. A Node.js native host handles
 local files and desktop operations. Each client starts its own Node.js MCP
 server. Both Node processes use only built-in modules at runtime.
@@ -145,6 +145,10 @@ the frame tree and targets a particular `documentId` in
    pointer event recorder used during real clicks.
 4. `entry.js` creates or reuses a receiver, gives the operations a common
    element registry and dispatches messages from the background.
+
+Another script, `first.js`, runs in every page and frame before the page's own.
+It makes one mutation observer, which watches nothing until an action does.
+That tells [what uBlock Origin asks for](#when-a-page-is-done).
 
 One ordered file list gives the entry script its dependencies before it
 runs. No asynchronous `import()` needs to finish before the first message.
@@ -324,14 +328,48 @@ after the server's last answer, the page is done even if it goes on changing or
 asking for timers, as one with an animation does. What a longer timer brings
 shows up in a later snapshot.
 
+What uBlock Origin asks for as the page changes is left out too. A moment after
+each change it looks through what is new, such as elements and classes, and
+every such click would wait half a second for that. It asks for timers and
+frames in a fixed pattern: some as the mutation observers are told of the
+change, and some a millisecond later. Firefox tells observers in the order they
+were made. `first.js` makes one before all others and `watch.js` one after
+them, so that what the observers in between ask for can be counted. Only what
+fits the pattern exactly is left out, at a change that uBlock Origin looks at,
+and only while it is on. If the page asks for something of its own there, all
+of it is waited for. So is what other add-ons ask for, and what uBlock Origin
+does in other ways, as when a page adds a hundred things or more one by one.
+
+Two things follow from that. Sometimes only the part a millisecond later tells
+whose the first was: when that is a lone timer, until uBlock Origin was seen at
+work in the page, and when the page asked for something while nobody looked.
+Until then it counts as the page's, which can take a second or two in a
+background tab. And an observer of the page's own that asks for just one timer
+and one frame at such a change can't always be told apart from uBlock Origin's.
+What it does then may be missing from the reply. A page that was open before
+Agent Bridge was installed or updated has no such first observer until it is
+loaded again, so there it all counts as the page's.
+
 Firefox runs a background tab's timers once a second and its frames less and
-less often, so half a second of such a page's time takes one or two. The
+less often, so half a second of such a page's time can take one and a half.
+Each time that the next timer due is cancelled there, all of them wait for
+another second, so the one that is asked for only to count is far off. The
 extension warms the tab up first, as Firefox does for one under the mouse
 pointer, which brings frames back to one a second. In a minimized window that
-has no effect, so no frame is awaited there and a page that draws in frames
-can lag behind. A few pages, such as YouTube, also wait for the browser to be
-idle, which takes a background tab 10 seconds or more. Select the tab for
-those, or take a snapshot later.
+has no effect, so no frame is awaited there and a page that draws in frames can
+lag behind.
+
+An effect that takes a page two steps, such as a frame after another, takes two
+seconds in a background tab. So a page there gets another half second, once for
+each action, if the first ends between two steps: what it last asked for hasn't
+come, and it either changed as it asked or asked within 1.5 seconds of the
+action, once its server had answered. If it is still on its way after that, the
+header says that it wasn't done. A first step that shows nothing and has no
+such answer to work on can't be told from any other timer, so what follows it
+is missing from the reply. A busy page that gets to only one timer a time could
+take much longer, so after three seconds it is read as it is. A few pages, such
+as YouTube, also wait for the browser to be idle, which takes a background tab
+10 seconds or more. Select the tab for those, or take a snapshot later.
 
 A new page counts from when its document has been parsed. Its own requests are
 waited for, but not its timers, which almost every page has, nor its pictures

@@ -13,8 +13,19 @@ const HALF_MS = 500 // the longest a watch goes on, or a new page is waited for 
 const LONG_MS = 3_000 // ...while something is due, and while that page still asks its server
 export const SETTLE_MS = 10_000 // the longest a page is waited for in all
 const READ_MS = 1_000 // what is left of a call's time to read it then
+const STEP_MS = 1_500 // by then a page in a background tab had a step, and hardly two
+const UBLOCK = 'uBlock0@raymondhill.net'
 
 export function createFollow(browser, pages, { pageOf, went, drawn, downloads }, dialogs) {
+  // Whether uBlock Origin is on. What it asks a page for isn't waited for.
+  let blocker = false
+  async function look() {
+    blocker = !!(await browser.management.get(UBLOCK).catch(() => null))?.enabled
+  }
+  for (const event of ['onInstalled', 'onUninstalled', 'onEnabled', 'onDisabled'])
+    browser.management[event].addListener(look)
+  look()
+
   // Follows a tab from just before an action on. look: reads its page after the action,
   // which is over only once that is done. done: when what is waited for began, if that is
   // no action. signal, deadline: the call's, which has a minute if it came with none.
@@ -32,8 +43,9 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
     let started // when the first step that is watched did
     let before = null // the page is told of a step: a promise
     let resting = -Infinity // when the page's half second last began
-    let rests = 0 // how often it has
-    let was = { due: false, rested: false } // what the page last said
+    let rests = 0 // how often it has, for the action and for answers
+    let further = false // whether it had another one, as it was midway
+    let was = { due: false, rested: 0 } // what the page last said
     let loading = since // when the tab was last seen loading
     let current = null // when the tab left for the page it shows, if that is a new one
     let looked = -Infinity // when the page was last read
@@ -42,28 +54,40 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
     let end // when it has had its time
     let failed = 0
 
-    // How the page is getting on. due: something it asked for may be. rested: it has had
-    // its half second. Either is over only at the second look, as a request or navigation
-    // from its last timer may be told of a moment later.
+    // How the page is getting on. due: something it asked for may be. rested: when the last
+    // half second that is over began. Either tells so only at the second look, as a request
+    // or navigation from its last timer may be told of a moment later. midway: in a background
+    // tab, it is between two steps.
     async function pulse(args = {}) {
       const asked = (recs ??= [await pages.topReceiver(tabId)])
-      const all = await Promise.all(asked.map((rec) => pages.ask(rec, 'pulse', args)))
+      // It may be at work on an answer, with nothing to show for that yet.
+      const early = lastAnswer(tabId, since) >= since && Date.now() - done < STEP_MS
+      const told = { ...args, blocker, early }
+      const all = await Promise.all(asked.map((rec) => pages.ask(rec, 'pulse', told)))
       if (asked === acted) changed ||= all.some((s) => s.changed)
       const last = was
-      was = { due: all.some((s) => s.due), rested: all.every((s) => s.rested) }
+      was = { due: all.some((s) => s.due), rested: Math.min(...all.map((s) => s.rested)) }
       return {
         quiet: Math.min(...all.map((s) => s.quiet)),
         due: was.due || last.due,
-        rested: was.rested && last.rested,
+        rested: Math.min(was.rested, last.rested),
+        midway: all.some((s) => s.midway),
         newRoot: all.some((s) => s.newRoot) || (all.some((s) => s.newRoot === null) ? null : false),
       }
     }
-    // Begins its half second.
-    async function rest() {
+    // Begins its half second. more: another one, as it is midway.
+    async function rest(more = false) {
       const frame = await drawn(tabId)
       resting = Date.now()
-      rests++
-      return pulse({ rest: true, frame })
+      if (more) further = true
+      else rests++
+      return pulse({ rest: resting, frame })
+    }
+    // Asks it again. An answer that came since its half second began gets it a new one. A page
+    // that keeps asking its server gets no more of those in the end.
+    function renew(answer) {
+      const answered = answer <= Date.now() && answer > resting
+      return answered && (rests < 2 || Date.now() < done + SETTLE_MS / 2) ? rest() : pulse()
     }
     // The same of the page the step is on: null from when it can't be asked.
     const ask = (asking) => asking().catch(() => (acted = null))
@@ -107,13 +131,14 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
     // which takes in what a held timer starts, such as a dialog.
     async function watch(until) {
       let s = acted && (await ask(rest))
+      const first = resting
       for (;;) {
         until.throwIfAborted()
         const { left, parsed } = pageOf(tabId)
         if (seen.closed || (left >= started && parsed)) return
         const now = Date.now()
         // A page that the tab is leaving has nothing more to do.
-        const due = s?.due && !s.rested && left < started
+        const due = s?.due && s.rested < first && left < started
         if (now - done >= (due ? LONG_MS : HALF_MS)) return
         const begun = downloads.since(started)
         const last = Math.max(done, shown, lastAnswer(tabId, started), ...begun.map((d) => d.at))
@@ -127,7 +152,8 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
           begun.some((d) => !d.over)
         if (calm >= CALM_MS && !due && !opening && !(await coming(started).catch(() => false))) return
         await pause(calm)
-        if (s) s = await ask(pulse)
+        // Where the page is read next, what an answer sets off is waited for from now on.
+        if (s) s = await ask(() => (look ? renew(lastAnswer(tabId, since)) : pulse()))
       }
     }
 
@@ -153,13 +179,17 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
           } else if (!(await coming(since))) {
             const answer = Math.max(done, lastAnswer(tabId, since))
             const awaited = answer > Date.now()
-            const answered = !awaited && answer > resting
-            // A page that keeps asking its server gets no further half second in the end.
-            const more = answered && (rests < 2 || Date.now() < done + SETTLE_MS / 2)
-            const s = await (more ? rest() : pulse())
-            calm = Math.min(s.quiet, Date.now() - Math.max(answer, looked))
+            const s = await renew(answer)
+            const now = Date.now()
+            calm = Math.min(s.quiet, now - Math.max(answer, looked))
             if (calm >= CALM_MS && !s.due) return {}
-            if (s.rested && !awaited && (calm >= CALM_MS || !answered)) return { late: answered }
+            // A busy page in a background tab may get to only one of its timers a second.
+            const rested = s.rested >= resting
+            if (!awaited && (rested || now - resting >= LONG_MS)) {
+              const more = answer > resting // which came too late for a half second of its own
+              if (s.midway && rested && !further) await rest(true)
+              else if (calm >= CALM_MS || !more) return { late: more || s.midway || !rested }
+            }
           }
         } catch (e) {
           if (!again(e)) throw e

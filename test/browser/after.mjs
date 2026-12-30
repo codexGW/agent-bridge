@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { until } from '../harness.mjs'
 
+const LOOKS = path.resolve(import.meta.dirname, '../fixtures/addon')
 const refOf = (text, role, name) => new RegExp(`- ${role} "${name}"[^\\n]*?\\[ref=(e\\d+)\\]`).exec(text)?.[1]
 
 export async function after({ t, m, site, ok }) {
@@ -223,6 +224,116 @@ export async function after({ t, m, site, ok }) {
       /^Firefox doesn't let add-ons into the page/.test(r.json.snapshotSkipped) &&
       r.page === undefined,
     r.text,
+  )
+
+  // Firefox runs a background tab's timers once a second, and later if the next one due is
+  // cancelled again and again.
+  const held = await m.call('open_tab', { url: site.url('/pages/after.html'), snapshot: 'interactive' })
+  const came = []
+  for (let i = 0; i < 3; i++) {
+    r = await m.call('click', { ref: refOf(held.page, 'button', 'Show in 450 ms'), snapshot: 'diff' })
+    came.push(+/\+ .*text: Came after (\d+) ms/.exec(r.page)?.[1])
+  }
+  ok(
+    "click: looking at a page in the background doesn't put its timers off",
+    Math.min(...came) < 1300,
+    `${came}\n${r.text}`,
+  )
+  // Each frame takes a second there.
+  r = await m.call('click', { ref: refOf(held.page, 'button', 'Show in steps'), snapshot: 'diff' })
+  await m.call('close_tab', { tabId: held.json.tabId })
+  ok(
+    '...and what takes it two steps is told',
+    r.page.includes('text: Step one') && r.page.includes('text: Step two'),
+    r.text,
+  )
+
+  // The page takes a check back a moment later. It may ask for the timer that does so in any
+  // way, whether or not uBlock Origin is there too, which asks for some of its own then.
+  const approve = async (by, active) => {
+    const { page, json } = await m.call('open_tab', {
+      url: site.url(`/pages/works.html?by=${by}`),
+      active,
+      snapshot: 'interactive',
+    })
+    const ref = refOf(page, 'checkbox', 'Approve')
+    const r = await m.call('set_checked', { ref, checked: true, snapshot: 'diff' })
+    await m.call('close_tab', { tabId: json.tabId })
+    return { r, what: `${by}, ${active ? 'selected' : 'in the background'}` }
+  }
+  async function works() {
+    const ways = 'itself promise message observer text name back shadow answer soon'.split(' ')
+    const all = await Promise.all(ways.map((by) => approve(by, false)))
+    for (const by of ways) all.push(await approve(by, true))
+    const missed = all.filter(({ r }) => r.json?.verified !== false || !r.page.includes('text: Refused'))
+    const busy = await approve('busy', true)
+    return {
+      missed: missed.map(({ r, what }) => `${what}: ${r.text}`),
+      busy: busy.r.json?.observed.watchedMs,
+    }
+  }
+  const alone = await works()
+
+  // An add-on that asks for the timers and frames that uBlock Origin asks for. If those
+  // counted, a click would take the half second, in the background a whole one.
+  const extensionData = { type: 'path', path: LOOKS }
+  const { extension } = await t.bidi.send('webExtension.install', { extensionData })
+  // In a tab that the bridge hasn't looked at, as it asks for timers of its own then.
+  const context = await t.open(site.url('/pages/after.html?theirs'))
+  const theirs = await t.evaluate(
+    context,
+    `(async () => {
+    const next = () => {
+      const [timer, frame] = [setTimeout(() => {}), requestAnimationFrame(() => {})]
+      clearTimeout(timer)
+      cancelAnimationFrame(frame)
+      return [timer, frame]
+    }
+    const before = next()
+    document.getElementById('list').append(document.createElement('li'))
+    await new Promise((over) => setTimeout(over, 20))
+    const [timers, frames] = next().map((id, i) => id - before[i] - 1)
+    return [timers - 1, frames].join()
+  })()`,
+  )
+  await t.bidi.send('browsingContext.close', { context })
+  const others = []
+  for (const active of [true, false])
+    for (const [name, query = ''] of [['Show now'], ['Change the part'], ['Show now', '?off']]) {
+      const url = site.url(`/pages/after.html${query}`)
+      r = await m.call('open_tab', { url, active, snapshot: 'interactive' })
+      const { tabId } = r.json
+      const ref = refOf(r.page, 'button', name)
+      const took = []
+      for (let i = 0; i < 3; i++) took.push((await m.call('click', { ref })).json.observed.watchedMs)
+      const steps = await m.call('click', { ref: refOf(r.page, 'button', 'Show in steps'), snapshot: 'diff' })
+      others.push({ active, name, query, took, shown: steps.page.match(/Step \w+/g) })
+      await m.call('close_tab', { tabId })
+    }
+  const together = await works()
+  await t.bidi.send('webExtension.uninstall', { extension })
+  ok('setup: the add-on asks for as much as uBlock Origin at new elements', theirs === '3,2', theirs)
+  // A lone timer is known as its own once that has come, which in the background takes up to
+  // a second, but only the first time in a page. Where it is turned off it asks for nothing.
+  ok(
+    'click: what uBlock Origin asks for as the page changes is not waited for',
+    others.every(({ took }) => took.sort((a, b) => a - b)[1] < 400),
+    JSON.stringify(others),
+  )
+  ok(
+    '...but what the page itself asks for still is, step by step',
+    others.every(({ shown }) => `${shown}` === 'Step one,Step two'),
+    JSON.stringify(others),
+  )
+  ok(
+    '...in whatever way it asks, as without uBlock Origin',
+    !alone.missed.length && !together.missed.length,
+    `alone:\n${alone.missed.join('\n')}\ntogether:\n${together.missed.join('\n')}`,
+  )
+  ok(
+    'a page that changes all the time and asks for timers as it does is watched for half a second',
+    [alone, together].every(({ busy }) => busy >= 500 && busy < 1500),
+    `${alone.busy} and ${together.busy} ms`,
   )
 
   r = await vain

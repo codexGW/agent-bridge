@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import fs from 'node:fs'
 import path from 'node:path'
+import { setImmediate as tick } from 'node:timers/promises'
 import { gestureOf, editableMatches, replacedExactly, createActions } from '../../extension/actions.js'
 import { createDialogs } from '../../extension/dialogs.js'
 import { createFollow } from '../../extension/settle.js'
@@ -141,6 +142,15 @@ test('evaluate targets the ref document in MAIN, waits for a result and reports 
       onCreated: event,
       get: async (id) => ({ id, url: 'https://example.org/' + id, title: 'Page' }),
     },
+    management: {
+      get: async () => ({ enabled: false }),
+      ...Object.fromEntries(
+        ['onInstalled', 'onUninstalled', 'onEnabled', 'onDisabled'].map((name) => [
+          name,
+          { addListener() {} },
+        ]),
+      ),
+    },
     userScripts: {
       async execute(options) {
         assert.deepEqual(options, {
@@ -178,6 +188,36 @@ test('evaluate targets the ref document in MAIN, waits for a result and reports 
   assert.match(r.cut, /50002 characters/)
   going.stop()
   assert.equal(listeners.size, 0)
+})
+
+test('a page is told whether uBlock Origin is on, from the start and as that changes', async () => {
+  const heard = {}
+  const event = (name) => ({ addListener: (fn) => (heard[name] = fn), removeListener() {} })
+  const events = (more = {}) => new Proxy(more, { get: (has, name) => has[name] ?? event(name) })
+  let addon = { enabled: true }
+  const management = events({
+    async get(id) {
+      assert.equal(id, 'uBlock0@raymondhill.net')
+      if (!addon) throw Error(`No such addon ${id}`)
+      return addon
+    },
+  })
+  let told
+  const pages = { ask: async (_rec, _op, { blocker }) => ((told = blocker), {}) }
+  const going = createFollow({ webNavigation: events(), tabs: events(), management }, pages, {}, {})(7)
+  for (const [name, now, on] of [
+    [null, addon, true],
+    ['onDisabled', { enabled: false }, false],
+    ['onEnabled', { enabled: true }, true],
+    ['onUninstalled', null, false],
+    ['onInstalled', { enabled: true }, true],
+  ]) {
+    addon = now
+    if (name) heard[name]()
+    await tick()
+    await going.start([{}])
+    assert.equal(told, on, name)
+  }
 })
 
 const where = async (tabId) => ({ user: 'on ' + tabId })

@@ -19,12 +19,14 @@ export async function bodies({ t, m, site, ok }) {
   const inPage = (expression) => t.evaluate(context, expression)
   const ask = async (more) =>
     (await m.call('network_requests', { tabId, bodies: true, limit: 50, ...more })).text
+  // The address of the request that a row is about. One that was sent on names the next too.
+  const addressOf = (line) => ROW.test(line) && line.split(' -> ')[0].split(' ').at(-1)
   // What a result shows below the row of each request, by its address: the newest one's.
   const shown = (text) => {
     const found = {}
     let at
     for (const line of text.split('\n\n').slice(1).join('\n\n').split('\n')) {
-      const next = ROW.test(line) && line.split(' -> ')[0].split(' ').at(-1)
+      const next = addressOf(line)
       if (next) found[(at = next)] = []
       else found[at].push(line)
     }
@@ -35,9 +37,8 @@ export async function bodies({ t, m, site, ok }) {
     let text
     await until(async () => {
       text = await ask(more)
-      return text
-        .split('\n')
-        .some((l) => ROW.test(l) && l.includes(` ${u(path)}`) && !l.includes('in flight'))
+      const rows = text.split('\n').filter((l) => addressOf(l) === u(path))
+      return rows.length && !rows.some((l) => l.includes('in flight'))
     }, 5000)
     return shown(text)
   }

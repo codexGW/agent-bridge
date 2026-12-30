@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Looks through what is new, as uBlock Origin does",
+  "version": "1",
+  "browser_specific_settings": { "gecko": { "id": "uBlock0@raymondhill.net" } },
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "exclude_globs": ["*?off"],
+      "run_at": "document_start",
+      "js": ["content.js"]
+    }
+  ],
+  "host_permissions": ["<all_urls>"]
+}

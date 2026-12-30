@@ -126,7 +126,7 @@ for (const msg of [
     const fatal = await host.read()
     assert.equal(fatal.type, 'fatal')
     assert.equal(fatal.code, ERRORS.VERSION_MISMATCH)
-    for (const term of [msg.version, '1.4.0', msg.protocol ?? 'legacy', 'Reinstall', 'restart']) {
+    for (const term of [msg.version, '1.4.1', msg.protocol ?? 'legacy', 'Reinstall', 'restart']) {
       assert.ok(fatal.message.includes(term))
     }
     assert.equal((await client.read()).error.code, ERRORS.VERSION_MISMATCH)
@@ -191,7 +191,7 @@ integration(
     for (const protocolVersion of ['2025-06-18', '2025-03-26', '2024-11-05', 'future']) {
       const init = await rpc('initialize', { protocolVersion })
       assert.equal(init.protocolVersion, protocolVersion === 'future' ? '2025-06-18' : protocolVersion)
-      assert.equal(init.serverInfo.version, '1.4.0')
+      assert.equal(init.serverInfo.version, '1.4.1')
       assert.ok(init.instructions)
     }
     assert.deepEqual(await rpc('ping'), {})
@@ -420,7 +420,7 @@ integration("MCP returns an action's result, then the page it asked for as text 
   const result = { tabId: 1, done: 'clicked e1' }
   const outline = 'Tab 1: Page\n\n- button "Go" [ref=e1]'
   const older =
-    "the add-on in Zen is older than this server (1.4.0) and can't return the page; use the snapshot tool until it is updated"
+    "the add-on in Zen is older than this server (1.4.1) and can't return the page; use the snapshot tool until it is updated"
   const text = (text) => ({ type: 'text', text })
   // Half an emoji, which a cut leaves and a page may hold: a strict client takes no reply with one.
   const cut = (half) => `Tab 1: Page 🦄\n\n- button "So ${half}…" [ref=e1]`

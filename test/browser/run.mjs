@@ -54,7 +54,7 @@ async function currentAt(url) {
 }
 
 async function installation() {
-  assert.deepEqual(await t.addon(), { version: '1.4.0', isActive: true, unsigned: true })
+  assert.deepEqual(await t.addon(), { version: '1.4.1', isActive: true, unsigned: true })
   assert.ok(await until(async () => (await t.button())?.inNavbar))
   const mismatch = await t.raw({ id: 8, protocol: protocol + 1, method: 'list_tabs', params: {} })
   assert.equal(mismatch.id, 8)

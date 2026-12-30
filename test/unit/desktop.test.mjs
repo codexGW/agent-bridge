@@ -39,6 +39,10 @@ const browser = (globalThis.browser = {
       ),
   },
   windows: { getAll: async () => state.windows },
+  management: {
+    get: async () => ({ enabled: false }),
+    ...{ onInstalled: event(), onUninstalled: event(), onEnabled: event(), onDisabled: event() },
+  },
 })
 trackDialogChanges(browser.tabs)
 // ---------- press_key's key names (host/keys.mjs) ----------

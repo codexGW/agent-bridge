@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { createContext, runInContext } from 'node:vm'
 
-const watcher = readFileSync(new URL('../../extension/receiver/watch.js', import.meta.url), 'utf8')
+const [starter, watcher] = ['first', 'watch'].map((name) =>
+  readFileSync(new URL(`../../extension/receiver/${name}.js`, import.meta.url), 'utf8'),
+)
 
 // An answer as the page's scripts give it: the records of an outline as text.
 export const answered = (value) =>
@@ -45,33 +47,73 @@ export const classes = {
   TreeWalker: like(calls({ nextNode: null })),
 }
 
+// What came into the page: an element, unless said otherwise.
+export const node = (more) => ({ nodeType: 1, localName: 'p', parentElement: {}, ...more })
+
+// What uBlock Origin does in a page as its two observers hear of a change, like its version
+// 1.78. Each looks at what is new with the next frame, or after 20 seconds if none comes.
+// had: the classes and ids that the page had before, all of which it has met.
+export function ublock({ timer, noTimer, frame }, had = []) {
+  function looks() {
+    let timed, framed
+    const over = () => (noTimer(timed), (timed = framed = undefined))
+    const now = () => ((framed ??= frame(over)), (timed ??= timer(over, 20_000)))
+    const soon = () => (timed ?? framed) || (timed = timer(() => ((timed = undefined), now()), 1))
+    return { now, soon }
+  }
+  const [first, second] = [looks(), looks()]
+  const skipped = new Set(['br', 'head', 'link', 'meta', 'script', 'style'])
+  const met = new Set(had)
+  const isNew = (name) => !met.has(name) && met.add(name)
+  // An id is one name, and only a space parts two classes.
+  const names = (kind, value) => (kind === 'id' ? [value.trim()] : value.split(' '))
+  const named = ({ target, attributeName: kind }) =>
+    (kind === 'class' || kind === 'id') &&
+    names(kind, target.getAttribute(kind) ?? '')
+      .map((name) => name.trimEnd())
+      .filter((name) => name && isNew(`${kind} ${name}`)).length
+  const read = (n) => n.nodeType === 1 && n.parentElement !== null && !skipped.has(n.localName)
+  return [
+    (list) => list.some((r) => r.type === 'childList') && first.soon(),
+    (list) => list.filter((r) => r.addedNodes.some(read) || named(r)).length && second.now(),
+  ]
+}
+
 // A page with the real script that watches it, on the test's clock. Its DOM changes when
 // told to. Its timers and frames are numbered one by one, as in a browser; a timer comes
-// after delay(ms), and the frames when it is drawn. alive: whether it is still there. say:
-// what it tells the background.
+// after delay(ms), and the frames when it is drawn. alive: whether it is still there.
+// hidden: whether its tab isn't shown. say: what it tells the background. others: what else
+// watches the page, if that came in with the add-on there: gives what each does as it hears
+// of a change, or that and the root it watches. cancelled: of each timer cancelled, how long
+// it still had.
 export function watchedPage({
   delay = (ms) => ms,
   alive = () => true,
+  hidden = () => false,
   say = () => {},
   shadowRootsIn = () => ({ roots: new Set(), complete: true }),
+  others,
 } = {}) {
   const timers = new Map()
+  const cancelled = []
   const frames = new Map()
   let [timer, frame] = [0, 0]
+  let made = 0
   const observers = new Map() // those that look: what they call, and the roots they watch
   const listeners = new Set() // of the window
   const world = createContext({
-    document: {},
+    document: Object.defineProperty({}, 'hidden', { get: hidden }),
     performance: { now: () => Date.now() },
     setTimeout(fn, ms) {
-      const id = ++timer
-      timers.set(
-        id,
-        setTimeout(() => alive() && fn(), delay(ms)),
-      )
-      return id
+      const real = setTimeout(() => alive() && fn(), delay(ms))
+      timers.set(++timer, { real, due: Date.now() + ms })
+      return timer
     },
-    clearTimeout: (id) => clearTimeout(timers.get(id)),
+    clearTimeout(id) {
+      const { real, due } = timers.get(id) ?? {}
+      if (due > Date.now()) cancelled.push(due - Date.now())
+      clearTimeout(real)
+    },
     requestAnimationFrame: (fn) => (frames.set(++frame, fn), frame),
     cancelAnimationFrame: (id) => frames.delete(id),
     addEventListener: (type, fn) => listeners.add({ type, fn }),
@@ -80,13 +122,24 @@ export function watchedPage({
     },
     MutationObserver: class {
       constructor(fn) {
-        this.observe = (root) =>
-          observers.set(this, { fn, roots: [...(observers.get(this)?.roots ?? []), root] })
+        const nth = ++made
+        this.observe = (root, { attributeFilter: only, attributeOldValue: old } = {}) =>
+          observers.set(this, { nth, fn, only, old, roots: [...(observers.get(this)?.roots ?? []), root] })
       }
       disconnect = () => observers.delete(this)
       takeRecords = () => []
     },
   })
+  const asks = {
+    timer: world.setTimeout,
+    noTimer: world.clearTimeout,
+    frame: world.requestAnimationFrame,
+  }
+  if (others) {
+    runInContext(starter, world)
+    for (const [hears, root = world.document] of others(asks).map((other) => [other].flat()))
+      new world.MutationObserver(hears).observe(root)
+  }
   runInContext(watcher, world)
   const el = { addEventListener() {}, removeEventListener() {} }
   const ops = world.__agentBridgeWatch({
@@ -96,8 +149,7 @@ export function watchedPage({
     outline: { shadowRootsIn },
   })
   return {
-    timer: world.setTimeout,
-    frame: world.requestAnimationFrame,
+    ...asks,
     pulse: ops.pulse,
     drawn: ops.drawn,
     tell: ops.tell,
@@ -107,9 +159,22 @@ export function watchedPage({
     fire(type, more) {
       for (const l of [...listeners]) if (l.type === type) l.fn({ type, isTrusted: true, button: 0, ...more })
     },
-    change(record = { type: 'childList' }, times = 1) {
-      for (const { fn } of [...observers.values()]) fn(Array(times).fill(record))
+    // Those who watch the tree of that root hear of changes, in the order they were made: of
+    // a new element, unless the records say otherwise. value: what an attribute has now.
+    change(changes = { addedNodes: [node()] }, times = 1) {
+      const all = Array(times).fill(changes).flat()
+      const { root = world.document } = all[0]
+      const records = all.map(({ value = null, ...more }) => ({
+        ...{ type: 'childList', addedNodes: [], target: { getAttribute: () => value } },
+        ...more,
+      }))
+      const told = [...observers.values()].filter(({ roots }) => roots.includes(root))
+      for (const { fn, only, old } of told.sort((a, b) => a.nth - b.nth)) {
+        const its = records.filter((r) => r.type !== 'attributes' || !only || only.includes(r.attributeName))
+        if (its.length) fn(its.map((r) => (old ? r : { ...r, oldValue: null })))
+      }
     },
+    cancelled,
     watched: () => [...observers.values()].flatMap(({ roots }) => roots),
     draw() {
       const due = [...frames.values()]
