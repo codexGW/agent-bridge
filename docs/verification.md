@@ -73,11 +73,14 @@ its page, on a fixture whose controls show their effect at once, from a timer,
 in a frame or after the server has answered. One of them takes a checkbox back
 and another rewrites a field, which the result must tell. An editor that shows
 a text in ways of its own must have the lines counted that it shows. On a page
-with more than 10,000 elements this must leave earlier refs working. With an
-add-on that asks for timers and frames as uBlock Origin does, a click must take
-no longer, also in a page where that is turned off. A checkbox that the page
-takes back a moment later must be told with and without that add-on, in the
-selected tab and in the background, whatever asks for the timer: the page
+with more than 10,000 elements this must leave earlier refs working. With two
+add-ons that ask for timers and frames as uBlock Origin and Bitwarden do,
+clicks and scrolls must take no longer, whether both, one or none of them is at
+work in the page: clicks that change a text, add an element, change a shadow
+tree, open a popover or a dialog or scroll to their button first. What the page
+asks for itself as it scrolls must still be waited for. A checkbox that the
+page takes back a moment later must be told with and without those add-ons, in
+the selected tab and in the background, whatever asks for the timer: the page
 itself, a promise, a message, an observer, one that asks for a frame too as a
 text or a class changes, one in a shadow tree, or an answer that is worked on
 in two steps, also if it comes while the page is still at work on the click. A
@@ -149,7 +152,7 @@ can handle activation and minimized windows differently.
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
-Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.4.1.xpi`.
+Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.4.2.xpi`.
 Expect 22 entries in total, including `manifest.json`, two icons and the
 background, tabs, protocol, refs, desktop, dialogs, downloads, pages, actions,
 settle, wait, network, bodies and API modules. Under `receiver/` expect

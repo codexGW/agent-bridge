@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.2
+
+- Don't wait for what Bitwarden does as a page changes or scrolls, or opens a
+  popover or a dialog. While someone was signed in to it, most clicks and
+  scrolls took up to half a second longer, and up to a second in a background
+  tab. What it does as a form field comes into view is still waited for.
+- Get back from the first click in a page in a background tab up to a second
+  sooner, with uBlock Origin in the browser. What it waits for is known by then
+  now, unless the click only changes a text.
+- Don't wait for what a page does as it is scrolled to get to what is clicked.
+
 ## 1.4.1
 
 - Get the page back up to half a second sooner from a click that asks the

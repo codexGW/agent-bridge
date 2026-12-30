@@ -1,6 +1,6 @@
 # How Agent Bridge works
 
-Agent Bridge 1.4.1 connects an MCP client to a running Zen session on Linux
+Agent Bridge 1.4.2 connects an MCP client to a running Zen session on Linux
 with X11. The extension owns browser state. A Node.js native host handles
 local files and desktop operations. Each client starts its own Node.js MCP
 server. Both Node processes use only built-in modules at runtime.
@@ -141,14 +141,15 @@ the frame tree and targets a particular `documentId` in
 1. `outline.js` provides the DOM and ARIA walk, shadow and slot handling,
    viewport measurements and box geometry.
 2. `actions.js` provides checks, individual action steps and state reads.
-3. `watch.js` provides short-lived mutation observation and the trusted
-   pointer event recorder used during real clicks.
+3. `watch.js` provides mutation observation, from when a page is first read
+   until a minute has passed without a call for it, and the trusted pointer
+   event recorder used during real clicks.
 4. `entry.js` creates or reuses a receiver, gives the operations a common
    element registry and dispatches messages from the background.
 
 Another script, `first.js`, runs in every page and frame before the page's own.
-It makes one mutation observer, which watches nothing until an action does.
-That tells [what uBlock Origin asks for](#when-a-page-is-done).
+It makes one mutation observer, which watches nothing until `watch.js` does.
+That tells [what uBlock Origin and Bitwarden ask for](#when-a-page-is-done).
 
 One ordered file list gives the entry script its dependencies before it
 runs. No asynchronous `import()` needs to finish before the first message.
@@ -282,7 +283,9 @@ element scrolls until the point is in view. A point that is outside of the
 element or covered is refused.
 
 What the pointer gets to already isn't scrolled. An open menu can close as the
-page moves under the pointer.
+page moves under the pointer. After a scroll the click waits until the page has
+heard of it, for 50 ms at most. What the page asks for then isn't taken for
+what the click sets off.
 
 The areas of an image map are listed as links, but have no box to click in. A
 click by `ref` needs `force`. A real click on their image with `at` gets to the
@@ -328,27 +331,34 @@ after the server's last answer, the page is done even if it goes on changing or
 asking for timers, as one with an animation does. What a longer timer brings
 shows up in a later snapshot.
 
-What uBlock Origin asks for as the page changes is left out too. A moment after
-each change it looks through what is new, such as elements and classes, and
-every such click would wait half a second for that. It asks for timers and
-frames in a fixed pattern: some as the mutation observers are told of the
-change, and some a millisecond later. Firefox tells observers in the order they
-were made. `first.js` makes one before all others and `watch.js` one after
-them, so that what the observers in between ask for can be counted. Only what
-fits the pattern exactly is left out, at a change that uBlock Origin looks at,
-and only while it is on. If the page asks for something of its own there, all
-of it is waited for. So is what other add-ons ask for, and what uBlock Origin
-does in other ways, as when a page adds a hundred things or more one by one.
+What uBlock Origin and Bitwarden ask for is left out too, while they are on.
+Both look through a page as it changes, and nearly every click would wait half
+a second for that, or a whole one in a background tab. They ask for timers and
+frames in fixed patterns: some as the mutation observers are told of a change,
+and uBlock Origin some more a millisecond later. Firefox tells observers in the
+order they were made. `first.js` makes one before all others and `watch.js` one
+after them, so that what the observers in between ask for can be counted.
+Bitwarden also asks for timers as something scrolls, as a popover or a dialog
+opens and as a mouse button is released, which is counted right around its
+listeners. Only what fits the patterns is left out, at something that the two
+look at. What the page asks for itself there is waited for. So is what other
+add-ons ask for, and what these two do in other ways: uBlock Origin as a page
+adds a hundred things or more one by one, and Bitwarden for each form field
+that it could fill in, as that comes into view.
 
-Two things follow from that. Sometimes only the part a millisecond later tells
+Bitwarden does this only while someone is signed in, on https pages and at
+`localhost`. It puts functions of its own in place of the browser's for
+passkeys there, which shows that it is at work.
+
+Some things follow from that. Sometimes only the part a millisecond later tells
 whose the first was: when that is a lone timer, until uBlock Origin was seen at
-work in the page, and when the page asked for something while nobody looked.
-Until then it counts as the page's, which can take a second or two in a
-background tab. And an observer of the page's own that asks for just one timer
-and one frame at such a change can't always be told apart from uBlock Origin's.
-What it does then may be missing from the reply. A page that was open before
-Agent Bridge was installed or updated has no such first observer until it is
-loaded again, so there it all counts as the page's.
+work in the page, and for a moment after the page is first read, or read again
+after a minute without a call. Until then it counts as the page's, which can
+take a second or two in a background tab. And what an observer or a listener of
+the page's own asks for can't always be told apart, if it is no more than the
+two would have asked for there. What that does may be missing from the reply. A
+page that was open before Agent Bridge was installed or updated has no such
+first observer until it is loaded again, so there it all counts as the page's.
 
 Firefox runs a background tab's timers once a second and its frames less and
 less often, so half a second of such a page's time can take one and a half.
