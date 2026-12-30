@@ -333,37 +333,60 @@ try {
     r.json?.dialogClosed && JSON.stringify(await results(timed.ctx)) === '[["timer",false]]',
     r.text,
   )
-  // A click whose page opens a dialog from a timer just after it. In the
-  // selected tab the timer runs within the click's half-second watch, so the
-  // result carries the dialog.
+  // A click whose page opens a dialog from a timer just after it, which takes about a
+  // second in a background tab. The page goes on answering under the dialog, but its
+  // timers stand still, so only the dialog can end the watch.
   const soon = await dialogsTab('later', true)
-  r = await m.call('click', { ref: soon.R('Ask later') })
+  for (const [tab, where] of [
+    [soon, 'the selected tab'],
+    [timed, 'a background tab'],
+  ])
+    for (const more of [{}, { snapshot: 'diff' }]) {
+      t0 = Date.now()
+      r = await m.call('click', { ref: tab.R('Ask later'), ...more })
+      const ms = Date.now() - t0
+      const answered = await m.call('handle_dialog', { tabId: tab.tabId, accept: true })
+      ok(
+        `a click whose page opens a dialog just after it, in ${where}: reported in the click's result${more.snapshot ? ', which leaves out the page' : ''}`,
+        !r.isError &&
+          r.json.dialog?.message === 'Later?' &&
+          r.json.observed &&
+          !!r.json.snapshotSkipped === !!more.snapshot &&
+          ms < 3000 &&
+          answered.json?.dialogClosed &&
+          JSON.stringify((await results(tab.ctx)).at(-1)) === '["later",true]',
+        `${ms} ms\n${r.text}\n${answered.text}`,
+      )
+    }
+
+  // One that the page opens later still is waited for only with the page.
+  for (const [tab, where] of [
+    [soon, 'the selected tab'],
+    [timed, 'a background tab'],
+  ]) {
+    r = await m.call('click', { ref: tab.R('Save, then ask'), snapshot: 'diff' })
+    const answered = await m.call('handle_dialog', { tabId: tab.tabId, accept: true })
+    ok(
+      `a click whose page opens a dialog once its server has answered, in ${where}: the result says how to answer it instead of showing the page`,
+      !r.isError &&
+        r.json.dialog?.message === 'Saved?' &&
+        /call handle_dialog/.test(r.json.next) &&
+        r.json.observed.domChanged === true &&
+        /^a dialog is open/.test(r.json.snapshotSkipped) &&
+        answered.json?.dialogClosed,
+      `${r.text}\n${answered.text}`,
+    )
+  }
+  const loading = await m.call('open_tab', { url: dialogsUrl('picture') })
+  t0 = Date.now()
+  r = await m.call('screenshot', { tabId: loading.json.tabId })
   ok(
-    "a click whose page opens a dialog just after it, in the selected tab: reported in the click's result",
-    !r.isError && r.json.dialog?.message === 'Later?' && r.json.observed,
-    r.text,
+    'screenshot of a page that is still loading, under a dialog: answers with that, not once it has loaded',
+    code(r) === 'DIALOG_OPEN' && /"message":"Still loading"/.test(r.text) && Date.now() - t0 < 3000,
+    `${Date.now() - t0} ms\n${loading.text}\n${r.text}`,
   )
-  await m.call('handle_dialog', { tabId: soon.tabId, accept: true })
-  ok(
-    '...answered',
-    JSON.stringify((await results(soon.ctx)).at(-1)) === '["later",true]',
-    JSON.stringify(await results(soon.ctx)),
-  )
-  // In a background tab Firefox holds the page's timer to about a second.
-  // Nothing has been seen after half a second, so the watch goes on until
-  // the page's own timer ends it, and the result carries the dialog there too.
-  r = await m.call('click', { ref: timed.R('Ask later') })
-  ok(
-    "a click whose page opens a dialog just after it, in a background tab: reported in the click's result",
-    !r.isError && r.json.dialog?.message === 'Later?' && r.json.observed,
-    r.text,
-  )
-  await m.call('handle_dialog', { tabId: timed.tabId, accept: true })
-  ok(
-    '...answered',
-    JSON.stringify((await results(timed.ctx)).at(-1)) === '["later",true]',
-    JSON.stringify(await results(timed.ctx)),
-  )
+  await m.call('handle_dialog', { tabId: loading.json.tabId, accept: true })
+  await m.call('close_tab', { tabId: loading.json.tabId })
 
   // ---------- a navigation that only changes the fragment ----------
   const hashTab = await dialogsTab('hashalert', true)
@@ -691,10 +714,11 @@ try {
     r.json?.dialogClosed && JSON.stringify((await results(stuck.ctx)).at(-1)) === '["confirm",true]',
     r.text,
   )
-  // While the dialogs can't be listed, the check around commands leaves them
-  // for a while: with the session's accessibility registry stopped, one
-  // command waits for the helper, the next doesn't.
-  // (It detaches from the session that starts it: it is told by its
+  // A helper finds the browser through the session's accessibility registry, and
+  // asks only the browser from then on. While the dialogs can't be listed, the
+  // check around commands leaves them for a while: with the registry stopped and
+  // a new helper, one command waits for that, the next doesn't.
+  // (The registry detaches from the session that starts it: it is told by its
   // environment, which names this test's session bus or runtime folder.)
   const ours = (pid) => {
     try {
@@ -717,6 +741,11 @@ try {
   if (!registry) throw Error('No unique registry in the test session')
   process.kill(registry, 'SIGSTOP')
   try {
+    r = await m.call('handle_dialog', { tabId: stuck.tabId, accept: true })
+    ok('a helper that has found the browser needs no registry', code(r) === 'NO_DIALOG', r.text)
+    hp = helperPid()
+    process.kill(hp, 'SIGKILL')
+    ok('setup: that helper is gone', await until(() => !fs.existsSync(`/proc/${hp}`), 5000))
     t0 = Date.now()
     r = await m.call('snapshot', { tabId: stuck.tabId })
     const firstMs = Date.now() - t0
@@ -1447,6 +1476,11 @@ try {
     !r.isError && pressed(await rc.events(), 'far') && (await inPage(rc.ctx, 'scrollY')) > 500,
     `${r.text}\n${JSON.stringify(await rc.events())}`,
   )
+  ok(
+    "...it isn't held up by the timer that Firefox itself asks for on any real click",
+    r.json.observed.watchedMs < 450,
+    `${r.json.observed.watchedMs} ms`,
+  )
   for (const zoom of [1.5, 0.67]) {
     await m.call('browser_api', { method: 'tabs.setZoom', args: [rc.tabId, zoom] })
     await inPage(rc.ctx, 'scrollTo(0, 0), window.events = [], true')
@@ -1696,6 +1730,127 @@ try {
       pressed(await rb.events(), 'copy'),
     `${r.text}\n${JSON.stringify(await rb.events())}`,
   )
+  // Zen puts a bar of its own over a local page, but only as its tab is first shown: that
+  // moves the page as the click is on its way.
+  const lost = []
+  for (let i = 0; i < 12; i++) {
+    const { tabId } = (await m.call('open_tab', { url: site.url(`/pages/real.html?first${i}`) })).json
+    const ref = refOf((await m.call('snapshot', { tabId })).text, 'button', 'Copy')
+    r = await m.call('click', { ref, real: true })
+    if (!r.json?.received?.includes('click')) lost.push(r.text)
+    await m.call('browser_api', { method: 'tabs.update', args: [rb.tabId, { active: true }] })
+    await m.call('close_tab', { tabId })
+  }
+  ok(
+    '...and so did the same button in each of 12 more tabs, clicked as soon as it was opened',
+    !lost.length,
+    lost.join('\n'),
+  )
+  // What a page does as the pointer comes over an element, before its press.
+  {
+    t.xdo(['mousemove', '1', '1']) // the real one is over none
+    const { page, json } = await m.call('open_tab', {
+      url: site.url('/pages/pointer.html'),
+      active: true,
+      snapshot: 'full',
+    })
+    const realOn = (name, role = 'button') =>
+      m.call('click', { ref: refOf(page, role, name), real: true, snapshot: 'diff' })
+    for (const [name, shows, what] of [
+      [
+        'Covered for a moment',
+        'Clicked Covered for a moment',
+        'covers it for a moment: it is clicked after that',
+      ],
+      ['Moves away', 'Clicked Moves away', 'moves it away: it is clicked where it is by then'],
+      ['Works on the hover', 'Hovered', 'does something a moment later: its page shows that too'],
+      ['Works on the release', 'Released', 'listens for the release only once it is pressed: that shows too'],
+    ]) {
+      r = await realOn(name)
+      ok(
+        `a real click on an element whose page then ${what}`,
+        /^clicked/.test(r.json?.done) &&
+          r.page.includes(`text: ${shows}\n`) &&
+          !r.page.includes('text: Clicked Over'),
+        r.text,
+      )
+    }
+    for (const name of ['Covered for good', 'Half covered']) {
+      r = await realOn(name)
+      const after = (await m.call('snapshot', { tabId: json.tabId })).text
+      ok(
+        `a real click on an element that its page then covers for good is refused, and what covers it gets no press: ${name}`,
+        r.isError &&
+          code(r) === 'NOT_REACHED' &&
+          /as the pointer came over it, that changed what is there: something else covers it \(a <button>\)/.test(
+            r.text,
+          ) &&
+          !after.includes('text: Clicked Over'),
+        `${r.text}\n${after}`,
+      )
+    }
+    await realOn('Inside', 'textbox')
+    r = await m.call('press_key', { tabId: json.tabId, key: 'a', snapshot: 'diff' })
+    ok(
+      'press_key: what a frame that has the focus does a moment later shows in the page too',
+      r.json?.observed.domChanged === true && r.page.includes('text: Got a'),
+      r.text,
+    )
+    // The page around the element's frame does it.
+    r = await realOn('Moves its frame')
+    ok(
+      'a real click on an element whose frame is then moved: it is clicked where it is by then',
+      /^clicked/.test(r.json?.done) && r.page.includes('Clicked Moves its frame'),
+      r.text,
+    )
+    r = await realOn('Slides its frame')
+    const slid = (await m.call('snapshot', { tabId: json.tabId })).text
+    ok(
+      'a real click on an element whose frame is then moved by less than a pixel, from under what covers the one it had: it is clicked where it is by then, and what covers that gets no press',
+      /^clicked/.test(r.json?.done) &&
+        slid.includes('Clicked in the frame') &&
+        !slid.includes('Clicked Over its middle'),
+      `${r.text}\n${slid}`,
+    )
+    for (const [name, what] of [
+      ['Slides and shows another', 'is moved by less than a pixel, and is not a whole number of them wide'],
+      ['Shows another', 'is of another site, which has the pointer at whole pixels only'],
+    ]) {
+      r = await realOn(name)
+      const after = (await m.call('snapshot', { tabId: json.tabId })).text
+      ok(
+        `a real click is refused if something else then is within a pixel of its point, and that gets no press, in a frame that ${what}`,
+        r.isError &&
+          code(r) === 'NOT_REACHED' &&
+          /that changed what is there: something else covers it \(a <button>\)/.test(r.text) &&
+          !/Clicked (Over|Shows)/.test(after),
+        `${r.text}\n${after}`,
+      )
+    }
+    r = await realOn('Far right')
+    ok(
+      'a real click gets to the far end of a frame that CSS zooms',
+      /^clicked/.test(r.json?.done) && r.page.includes('Clicked far right'),
+      r.text,
+    )
+    r = await realOn('Covers its frame')
+    const around = (await m.call('snapshot', { tabId: json.tabId })).text
+    ok(
+      'a real click on an element whose frame is then covered is refused, and what covers it gets no press',
+      r.isError &&
+        code(r) === 'NOT_REACHED' &&
+        /in the page around its frame, something else covers it \(a <button>\)/.test(r.text) &&
+        !around.includes('Clicked Over the frame'),
+      `${r.text}\n${around}`,
+    )
+    r = await realOn('Covers its frame')
+    ok(
+      '...and is refused at once when that is asked for again',
+      r.isError && /wasn't clicked: in the page around its frame, something else covers it/.test(r.text),
+      r.text,
+    )
+    await m.call('close_tab', { tabId: json.tabId })
+  }
   const quiet = await t.mcp(['--no-activate'])
   const rq = await realTab('no-activate')
   r = await quiet.call('click', { ref: rq.R('Copy'), real: true })

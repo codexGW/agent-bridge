@@ -34,9 +34,10 @@ discrepancies and combined click and cleanup errors. Regression tests cover
 lost dialog answers, interrupted prompt typing, corrupt X11 journals and
 document or tab removal while reserving refs. The cancellation tests cancel
 calls at every simulated wait and check that they take no further step.
-The same simulation checks what an action's own page waits for, when it is
-left out and that one read for a cancelled call, or too late, does not count
-as the last one shown.
+The same simulation, whose page runs the real `watch.js`, checks when a page
+counts as done, how long that takes, that the result covers all of that time,
+when an action's page is left out and that one read for a cancelled call, or
+too late, does not count as the last one shown.
 Stage new files first so the tracked-file hygiene check includes them.
 To also guard against private host or machine names locally without committing
 them, point `AGENT_BRIDGE_HYGIENE_TERMS` at a private line-separated wordlist
@@ -54,43 +55,48 @@ including one cancelled before its turn and one cancelled between two steps.
 It turns the bridge off, restarts Zen and checks recovery after a socket conflict.
 
 The reading suite serves loopback fixtures under distinct hostnames. Only the
-temporary profile maps `busy.test` to loopback and grants local file access
-for the permission test. Check outlines against marked elements, including
-closed shadows, slots, strict CSP and nested frames. Interactive snapshots
-must list exactly the marked elements, whatever their role, and the bodies of
-the two editable frames. A row, a calendar day and a list item must take a
-click by ref, and those bodies must take text. Verify diff resets, stale refs,
-cache restoration, discarded tabs, timeout wording and restart numbering. The
-suite decodes PNG pixels and checks JPEG dimensions, clipping, scaled frames,
-zoom and privileged page restrictions. Local unit tests do not establish these
-Zen results.
+temporary profile maps `busy.test` to loopback and grants local file access for
+the permission test. Check outlines against marked elements, including closed
+shadows, slots, strict CSP, nested frames and fields in `<math>` or `<svg>`.
+Interactive snapshots must list exactly the marked elements, whatever their
+role, and the bodies of the two editable frames. A row, a calendar day and a
+list item must take a click by ref, and those bodies must take text. Verify
+diff resets, stale refs, cache restoration, discarded tabs, timeout wording and
+restart numbering. The suite decodes PNG pixels and checks JPEG dimensions,
+clipping, scaled frames, zoom and privileged page restrictions. Local unit
+tests do not establish these Zen results.
 
-The action suites compare reported results with page event logs, field
-values and multipart receipts. They grant user scripts only in the disposable
-profile after verifying the permission error. Every kind of action is also
-asked for its page, on a fixture whose controls show their effect at once,
-from a timer, in a frame or after the server has answered. On a page with more
-than 10,000 elements this must leave earlier refs working. The network suite
-compares rows with loopback requests, including redirects, streams, a
-WebSocket handshake and service worker traffic. It stops the test browser's
-extension process by PID to verify restart loss reporting. The API suite
-checks browser state, downloaded bytes and clipboard text. Run on the
-isolated test machine; local unit tests do not establish these Zen results.
+The action suites compare reported results with page event logs, field values
+and multipart receipts. They grant user scripts only in the disposable profile
+after verifying the permission error. Every kind of action is also asked for
+its page, on a fixture whose controls show their effect at once, from a timer,
+in a frame or after the server has answered. One of them takes a checkbox back
+and another rewrites a field, which the result must tell. On a page with more
+than 10,000 elements this must leave earlier refs working. Pages and frames
+whose end comes late or never must be read within their limits, and at once on
+a second look. The network suite compares rows with loopback requests,
+including redirects, streams, a WebSocket handshake and service worker traffic.
+It stops the test browser's extension process by PID to verify restart loss
+reporting. The API suite checks browser state, downloaded bytes and clipboard
+text. Run on the isolated test machine; local unit tests do not establish these
+Zen results.
 
 Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
 Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,
 xdotool, xprop, xev, xmodmap, xmessage, ps and ss. The harness uses a private
-display and session bus. Compare returned dialog ids and button labels with
-the browser, including a background confirm with 35 extra tabs. The suite
-checks the actual answer and closure, prompt readback, beforeunload, print,
+display and session bus. Compare returned dialog ids and button labels with the
+browser, including a background confirm with 35 extra tabs. The suite checks
+the actual answer and closure, prompt readback, beforeunload, print,
 authentication, hung helpers, keyboard focus, spare keys and trusted clicks
-across frames, zoom levels and minimized windows. It asks for the page with a
+across frames, zoom levels, minimized windows and tabs opened a moment ago.
+Elements that their page moves or covers as the pointer comes over them must be
+clicked where they are by then, or not at all. It asks for the page with a
 click that opens a dialog, with a key and with a dialog's answer, also in a
-minimized window. Expect `DESKTOP PASSED`.
-The throwaway profile disables Zen's developer callout and Glance shortcut
-so the test controls stay visible and Shift+Click opens a window. The
-`xdotool` and Python fixtures share a log and can pause a window command
-or a key or text request to test focus changes and ordering.
+minimized window. Expect `DESKTOP PASSED`. The throwaway profile disables Zen's
+developer callout and Glance shortcut so the test controls stay visible and
+Shift+Click opens a window. The `xdotool` and Python fixtures share a log and
+can pause a window command or a key or text request to test focus changes and
+ordering.
 
 ### Real desktop qualification
 
@@ -104,10 +110,10 @@ can handle activation and minimized windows differently.
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
-Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.1.0.xpi`.
-Expect 17 entries in total, including `manifest.json`, two icons and the
-background, tabs, protocol, refs, desktop, dialogs, pages, actions, network
-and API modules. Under `receiver/` expect `outline.js`, `actions.js`,
+Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.2.0.xpi`.
+Expect 18 entries in total, including `manifest.json`, two icons and the
+background, tabs, protocol, refs, desktop, dialogs, pages, actions, settle,
+network and API modules. Under `receiver/` expect `outline.js`, `actions.js`,
 `watch.js` and `entry.js`.
 Keep machine-specific logs outside Git.
 
@@ -128,4 +134,4 @@ browser processes, settings and profile files untouched.
 | 2 | Page reading | Frame outlines, references and screenshot fixtures |
 | 3 | Actions, network and browser APIs | Page events, receipts, request logs and browser state |
 | 4 | Desktop | Isolated X11 input and AT-SPI dialog tests |
-| 5 | Integration and release | 17-file XPI, automated suites and [all 16 tools on Cinnamon/Muffin](release-check.md) |
+| 5 | Integration and release | 18-file XPI, automated suites and [all 16 tools on Cinnamon/Muffin](release-check.md) |

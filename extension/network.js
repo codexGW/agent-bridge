@@ -16,19 +16,20 @@ const failure = (message, code) => Object.assign(new Error(message), code ? { co
 
 const tabs = new Map() // tabId -> { rows (oldest first), bytes, dropped }
 const open = new Map() // requestId -> its row while it is in flight
-// Closed tabs: their requests' events can come a moment after onRemoved, and
-// must not bring their rows back. The newest 1,000 closed ids are remembered
-// (Firefox doesn't reuse a tab id within a session).
+// Closed tabs, and unloaded ones until they are loaded again: events of their
+// requests can come a moment later (for their icon, say), and must not bring their
+// rows back. The newest 1,000 ids are remembered (Firefox doesn't reuse a tab id
+// within a session).
 export const MAX_CLOSED = 1000
 const closed = new Set()
 
 // The requests of the last minute whose answer a page may show (data, a script, a
 // style sheet or a frame), for a call that waits for it. Kept apart from the rows,
-// which have a bound and can be cleared. requestId -> { tabId, start, at (when the
-// answer came, or is taken to have) }
+// which have a bound and can be cleared. requestId -> { tabId, own (the page itself
+// asked, not a frame in it), start, at (when the answer came, or is taken to have) }
 const answers = new Map()
 const SHOWN = ['xmlhttprequest', 'script', 'stylesheet', 'sub_frame']
-function expect({ requestId, tabId, type, timeStamp: start }) {
+function expect({ requestId, tabId, type, frameId, parentFrameId, timeStamp: start }) {
   if (!SHOWN.includes(type)) return
   // The oldest come first, and a call is over within a minute.
   for (const [id, a] of answers) {
@@ -36,7 +37,8 @@ function expect({ requestId, tabId, type, timeStamp: start }) {
     answers.delete(id)
   }
   answers.delete(requestId) // a redirect's next hop comes last
-  answers.set(requestId, { tabId, start, at: Infinity })
+  const own = frameId === 0 || (type === 'sub_frame' && parentFrameId === 0)
+  answers.set(requestId, { tabId, own, start, at: Infinity })
 }
 
 // Adds n bytes to a row, then drops the tab's oldest rows past the bound.
@@ -124,10 +126,12 @@ const onDone = (d) => end(d, {})
 const onFailed = (d) => end(d, { error: d.error || 'failed' })
 
 // When a tab got the last answer its page may show, of those asked for since then:
-// Infinity while one is awaited, -Infinity if there are none.
-export function lastAnswer(tabId, since) {
+// Infinity while one is awaited, -Infinity if there are none. own: only what the page
+// itself asked for, its frames included.
+export function lastAnswer(tabId, since, { own = false } = {}) {
   let last = -Infinity
-  for (const a of answers.values()) if (a.tabId === tabId && a.start >= since) last = Math.max(last, a.at)
+  for (const a of answers.values())
+    if (a.tabId === tabId && a.start >= since && (a.own || !own)) last = Math.max(last, a.at)
   return last
 }
 
@@ -141,7 +145,7 @@ function onRemoved(tabId) {
   if (closed.size > MAX_CLOSED) closed.delete(closed.values().next().value) // the oldest
   forget(tabId)
 }
-const onUpdated = (tabId, info) => info.discarded && forget(tabId)
+const onUpdated = (tabId, { discarded }) => (discarded ? onRemoved(tabId) : closed.delete(tabId))
 
 // ---------- on and off ----------
 // With a listener at onResponseStarted, Firefox reports every responseSize

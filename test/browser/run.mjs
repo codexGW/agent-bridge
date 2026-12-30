@@ -48,7 +48,7 @@ async function currentAt(url) {
 }
 
 async function installation() {
-  assert.deepEqual(await t.addon(), { version: '1.1.0', isActive: true, unsigned: true })
+  assert.deepEqual(await t.addon(), { version: '1.2.0', isActive: true, unsigned: true })
   assert.ok(await until(async () => (await t.button())?.inNavbar))
   const mismatch = await t.raw({ id: 8, protocol: protocol + 1, method: 'list_tabs', params: {} })
   assert.equal(mismatch.id, 8)
@@ -88,13 +88,8 @@ async function tabs() {
   await refused('handle_dialog', { tabId: active.tabId, accept: true }, /^NO_ACCESSIBILITY: .*accessibility/)
   const closed = await call('close_tab', { tabId: active.tabId })
   const after = await call('list_tabs')
-  assert.match(closed.dialogCheck, /Dialogs can't be read just now .*handle_dialog asks afresh/)
-  assert.deepEqual(closed, {
-    tabId: active.tabId,
-    gone: true,
-    user: `is on tab ${current(after)} now`,
-    dialogCheck: closed.dialogCheck,
-  })
+  // With the tab gone, no dialog of it can be left.
+  assert.deepEqual(closed, { tabId: active.tabId, gone: true, user: `is on tab ${current(after)} now` })
   assert.ok(!(await t.windows()).flat().includes(page('Selected')))
   assert.ok(tabLines(after)[0].includes(' ' + (await t.selectedUrl()) + ' '))
   console.log('ok  current first, MRU, query, limit, background, active, invalid URL and close')
@@ -115,6 +110,24 @@ async function navigation(tabId) {
     assert.ok((await t.windows()).flat().includes(fragment.url))
   }
   assert.equal(site.hits.filter((path) => path === '/page?title=Destination').length, 1)
+  // As a snapshot shows a link of the tab's own page or site.
+  for (const [shown, full] of [
+    ['#there', url + '#there'],
+    ['/page?title=Short', page('Short')],
+  ]) {
+    const short = await navigate(shown)
+    assert.ok(short.loaded)
+    assert.equal(short.url, full)
+  }
+  // On a page whose picture takes long, neither a part of it nor the same one again does.
+  const picture = await navigate(site.url('/pages/after.html?picture=6000'))
+  for (let i = 0; i < 2; i++) {
+    const start = Date.now()
+    const part = await navigate('#part')
+    assert.deepEqual([part.loaded, part.loading], [true, true])
+    assert.equal(part.url, picture.url + '#part')
+    assert.ok(Date.now() - start < 1500)
+  }
   const end = page('Redirected')
   const redirect = await navigate(site.url('/redirect?to=' + encodeURIComponent(end)))
   assert.equal(redirect.loaded, true)

@@ -246,12 +246,15 @@ async function keyCheck({ key }) {
 }
 
 // The browser's X window whose title starts with the mark. Firefox gives
-// the window its new title a moment after the add-on sets it.
+// the window its new title a moment after the add-on sets it. Every action
+// marks its window anew, so for its later requests the window is known.
+let marked = {} // the window last found: { mark, wid }
 async function markedWindow(mark) {
   if (typeof mark !== 'string' || !MARK_RE.test(mark))
     return { ok: false, code: ERRORS.BAD_REQUEST, error: 'bad window mark' }
   const why = await keysUnavailable()
   if (why) return { ok: false, code: ERRORS.NO_KEYS, error: why }
+  if (marked.mark === mark) return { ok: true, wid: marked.wid }
   const pattern = '^' + mark.replace(/[[\]]/g, '\\$&')
   for (let i = 0; i < 40; i++) {
     // --all: the browser's window, and with that title (by default xdotool
@@ -268,7 +271,10 @@ async function markedWindow(mark) {
         code: ERRORS.NO_WINDOW,
         error: "more than one browser window has the tab's window mark",
       }
-    if (named.length === 1) return { ok: true, wid: named[0] }
+    if (named.length === 1) {
+      marked = { mark, wid: named[0] }
+      return { ok: true, wid: marked.wid }
+    }
     await new Promise((r) => setTimeout(r, 50))
   }
   return {

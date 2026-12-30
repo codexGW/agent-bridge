@@ -126,7 +126,7 @@ for (const msg of [
     const fatal = await host.read()
     assert.equal(fatal.type, 'fatal')
     assert.equal(fatal.code, ERRORS.VERSION_MISMATCH)
-    for (const term of [msg.version, '1.1.0', msg.protocol ?? 'legacy', 'Reinstall', 'restart']) {
+    for (const term of [msg.version, '1.2.0', msg.protocol ?? 'legacy', 'Reinstall', 'restart']) {
       assert.ok(fatal.message.includes(term))
     }
     assert.equal((await client.read()).error.code, ERRORS.VERSION_MISMATCH)
@@ -191,7 +191,7 @@ integration(
     for (const protocolVersion of ['2025-06-18', '2025-03-26', '2024-11-05', 'future']) {
       const init = await rpc('initialize', { protocolVersion })
       assert.equal(init.protocolVersion, protocolVersion === 'future' ? '2025-06-18' : protocolVersion)
-      assert.equal(init.serverInfo.version, '1.1.0')
+      assert.equal(init.serverInfo.version, '1.2.0')
       assert.ok(init.instructions)
     }
     assert.deepEqual(await rpc('ping'), {})
@@ -395,7 +395,7 @@ integration("MCP returns an action's result, then the page it asked for as text 
   const result = { tabId: 1, done: 'clicked e1' }
   const outline = 'Tab 1: Page\n\n- button "Go" [ref=e1]'
   const older =
-    "the add-on in Zen is older than this server (1.1.0) and can't return the page; use the snapshot tool until it is updated"
+    "the add-on in Zen is older than this server (1.2.0) and can't return the page; use the snapshot tool until it is updated"
   const text = (text) => ({ type: 'text', text })
   for (const [more, ...content] of [
     [{ snapshot: outline }, text(JSON.stringify(result, null, 2)), text(outline)],
@@ -410,6 +410,42 @@ integration("MCP returns an action's result, then the page it asked for as text 
     host.send({ id: (await host.read()).id, result: { ...result, ...more } })
     assert.deepEqual((await m.read()).result, { content })
   }
+})
+
+integration('host looks for the window of an action once, whatever it sends there', async (t) => {
+  // Stand-ins: each search finds a window of its own, titled with the mark looked for, and
+  // the helper answers with what it was asked. No display.
+  const f = fixture(t, undefined, { localBin: true, env: { DISPLAY: ':none' } })
+  const standIn = (name, code) =>
+    writeFileSync(join(f.homeDir, name), `#!/usr/bin/env node\n${code}`, { mode: 0o755 })
+  standIn(
+    'xdotool',
+    `const fs = require('node:fs')
+const log = require('node:os').homedir() + '/searches'
+const [command, ...args] = process.argv.slice(2)
+if (command === 'search') fs.appendFileSync(log, args.at(-1).replace(/[\\\\^]/g, '') + '\\n')
+const found = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\\n').slice(0, -1) : []
+console.log(command === 'getwindowname' ? found.at(-1) + 'Zen' : found.length)`,
+  )
+  standIn(
+    'python3',
+    `require('node:readline').createInterface({ input: process.stdin })
+  .on('line', (line) => console.log(JSON.stringify({ ...JSON.parse(line), ok: true })))`,
+  )
+  const host = f.host()
+  await handshake(host)
+  const got = []
+  for (const [mark, action, at] of [
+    ['[aaaaaaaaaaaa] ', 'hover', { x: 1, y: 2 }],
+    ['[aaaaaaaaaaaa] ', 'press', { x: 1, y: 2 }],
+    ['[aaaaaaaaaaaa] ', 'unhover'],
+    ['[bbbbbbbbbbbb] ', 'hover', { x: 1, y: 2 }],
+  ]) {
+    host.send({ type: 'ask', id: got.length, op: 'pointer', mark, action, ...at })
+    const { result } = await host.read()
+    got.push(`${result.action} ${result.wid}`)
+  }
+  assert.deepEqual(got, ['hover 1', 'press 1', 'unhover 1', 'hover 2'])
 })
 
 test(

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { setImmediate as tick } from 'node:timers/promises'
 import { createContext, runInContext } from 'node:vm'
 import { createDialogs, dialogs } from '../../extension/dialogs.js'
 import { capLines, createPages, diffLines } from '../../extension/pages.js'
 import { createRefs, RefError } from '../../extension/refs.js'
+import { answered, classes, watchedPage } from './watched.mjs'
 
 function storage(initial = {}) {
   return {
@@ -173,7 +173,8 @@ test('ambiguous dialogs warn on read and timeout, and a later definite match sto
   await assert.rejects(waiting, { code: 'DIALOG_OPEN' })
 })
 
-test('ordered classic scripts reuse one isolated receiver and accept only background reads', async () => {
+// The isolated world of a page, with the scripts that are put there in their order.
+function isolated(more) {
   const listeners = []
   const events = {}
   const sent = []
@@ -185,6 +186,7 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
     },
   }
   const world = createContext({
+    ...classes,
     browser: { runtime },
     crypto,
     document: { documentElement: { scrollWidth: 800 } },
@@ -192,6 +194,7 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
     addEventListener: (type, handler) => {
       events[type] = handler
     },
+    ...more,
   })
   function inject() {
     for (const file of ['outline', 'actions', 'watch', 'entry']) {
@@ -203,6 +206,11 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
       if (file === 'entry') return result
     }
   }
+  return { listeners, events, sent, runtime, world, inject }
+}
+
+test('ordered classic scripts reuse one isolated receiver and accept only background reads', async () => {
+  const { listeners, events, sent, runtime, world, inject } = isolated()
   const first = inject()
   assert.ok(Object.isFrozen(world.__agentBridgeOutline))
   assert.equal(Object.getOwnPropertyDescriptor(world, '__agentBridgeOutline').enumerable, false)
@@ -222,7 +230,7 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
   assert.equal((await read(msg, runtime)).value.pageWidth, 800)
   assert.equal((await read({ op: 'rect', args: { id: 1 } }, runtime)).value.stale, true)
   assert.equal((await read({ op: 'preflight', args: { id: 1 } }, runtime)).value.stale, true)
-  assert.equal((await read({ op: 'settleNow' }, runtime)).value, true)
+  assert.equal((await read({ op: 'realDisarm' }, runtime)).value, null)
   assert.match((await read({ op: 'step', args: { name: 'constructor' } }, runtime)).error, /unknown step/)
   assert.match((await read({ op: 'constructor' }, runtime)).error, /unknown operation/)
   events.pagehide({ persisted: true })
@@ -234,29 +242,215 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
   assert.ok(sent.every((x) => x.receiverId === first.receiverId))
 })
 
-test('a page gets its time and a frame, unless that takes more than another second', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const file = new URL('../../extension/receiver/watch.js', import.meta.url)
-  for (const [frame, drawnAt, end, drawnAgo] of [
-    [true, 100, 500, 400],
-    [true, 900, 900, 0],
-    [true, null, 1500, 0],
-    [false, 900, 500, 0],
-  ]) {
-    let now = 0
-    let ago = null
-    const requestAnimationFrame = (draw) => drawnAt && setTimeout(draw, drawnAt)
-    const world = createContext({ setTimeout, requestAnimationFrame, performance: { now: () => now } })
-    runInContext(readFileSync(file, 'utf8'), world)
-    const { rest } = world.__agentBridgeWatch({ outline: {} })
-    rest({ ms: 500, frame }).then((ms) => (ago = ms))
-    while (ago === null && now < 3000) {
-      now += 100
-      t.mock.timers.tick(100)
-      await tick()
-    }
-    assert.deepEqual([now, ago], [end, drawnAgo])
+test('a document that is still being parsed is read once it has been, or is 3 seconds old', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
+  const { listeners, events, runtime, inject } = isolated({
+    document: { readyState: 'loading' },
+    performance: { now: () => Date.now() },
+    setTimeout: (...args) => setTimeout(...args),
+  })
+  inject()
+  let read
+  const isRead = async () => (await new Promise(setImmediate), read)
+  const start = () => {
+    read = false
+    listeners[0]({ op: 'snapshot', args: { rootId: 1 } }, runtime).then(() => (read = true))
+    return isRead()
   }
+  t.mock.timers.tick(1000)
+  assert.equal(await start(), false)
+  events.DOMContentLoaded()
+  assert.equal(await isRead(), true)
+  assert.equal(await start(), false)
+  t.mock.timers.tick(1900)
+  assert.equal(await isRead(), false)
+  t.mock.timers.tick(100)
+  assert.equal(await isRead(), true)
+  assert.equal(await start(), true)
+})
+
+test('a page tells when its half second is over, and its next frame came if that takes no second more', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  for (const [frame, drawnAt, over] of [
+    [true, 100, 500],
+    [true, 900, 900],
+    [true, null, 1500],
+    [false, null, 500],
+  ]) {
+    const page = watchedPage()
+    const start = Date.now()
+    assert.equal(page.pulse({ rest: true, frame }).rested, false)
+    for (let at = 100; at <= over; at += 100) {
+      t.mock.timers.tick(100)
+      if (at === drawnAt) page.draw()
+      assert.equal(page.pulse().rested, at === over, `${Date.now() - start} ms`)
+    }
+    // It begins anew when told to, and is none of a new action's.
+    assert.equal(page.pulse({ rest: true }).rested, false)
+    t.mock.timers.tick(500)
+    assert.equal(page.pulse().rested, true)
+    assert.equal(page.pulse({ fresh: true }).rested, false)
+  }
+})
+
+test('a page tells whether it changed, when it last did and whether what it asked for may be due', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const page = watchedPage()
+  const told = (args) => {
+    const { changed, quiet, due } = page.pulse(args)
+    return [changed, quiet, due]
+  }
+  const wait = (ms) => t.mock.timers.tick(ms)
+  // What it asked for before anyone looked isn't known.
+  assert.deepEqual(told(), [false, 0, true])
+  wait(499)
+  assert.deepEqual(told(), [false, 499, true])
+  wait(1)
+  assert.deepEqual(told(), [false, 500, false])
+  // What it does before an action is none of that.
+  page.change()
+  page.timer(() => {}, 1000)
+  assert.deepEqual(told({ fresh: true }), [false, 0, false])
+  page.change()
+  page.timer(() => {}, 1000)
+  wait(100)
+  assert.deepEqual(told(), [true, 100, true])
+  // Style alone may change all the time.
+  page.change({ type: 'attributes', attributeName: 'style' })
+  wait(100)
+  assert.deepEqual(told(), [true, 200, true])
+  // Half a second after it last asked for something, nothing counts as due.
+  page.frame(() => {})
+  wait(100)
+  told()
+  wait(499)
+  assert.deepEqual(told(), [true, 799, true])
+  wait(1)
+  assert.deepEqual(told(), [true, 800, false])
+  assert.deepEqual(told({ fresh: true }), [false, 0, false])
+  page.change({ type: 'attributes', attributeName: 'class' })
+  wait(50)
+  assert.deepEqual(told(), [true, 50, false])
+  // A page that changes without end is busy, and not watched for more of that.
+  page.change(undefined, 10_000)
+  assert.equal(page.watched().length, 0)
+  wait(1000)
+  assert.deepEqual(told(), [true, 0, false])
+  assert.deepEqual(told({ fresh: true }), [false, 0, false])
+  assert.equal(page.watched().length, 1)
+  // A later step of the same action finds what the one before asked for still due.
+  page.change()
+  page.timer(() => {}, 1000)
+  assert.deepEqual(told({ fresh: true, goesOn: true }), [false, 0, true])
+  wait(500)
+  assert.deepEqual(told({ fresh: true, goesOn: true }), [false, 0, false])
+  // Nor is one that nobody has asked about for 5 seconds.
+  wait(4900)
+  told()
+  wait(4900)
+  assert.equal(page.watched().length, 1)
+  wait(100)
+  assert.equal(page.watched().length, 0)
+  page.timer(() => {}, 0)
+  assert.deepEqual(told(), [false, 0, true])
+  assert.equal(page.watched().length, 1)
+})
+
+test('a page has been drawn once its second frame from now has come', async () => {
+  const page = watchedPage()
+  let drawn = false
+  page.drawn().then(() => (drawn = true))
+  for (const by of [false, true]) {
+    page.draw()
+    await new Promise(setImmediate)
+    assert.equal(drawn, by)
+  }
+})
+
+test("a timer that Firefox asks for as it makes a click of a real button's release isn't the page's", (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const page = watchedPage()
+  const timer = () => page.timer(() => {}, 100)
+  const frame = () => page.frame(() => {})
+  const none = () => {}
+  // before: what the page does before the release. on: ...as it hears of it. after: ...of the click.
+  const click = ({ real = true, stopped, button, before = none, on = none, after = none } = {}) => {
+    const event = { isTrusted: real, button }
+    page.pulse({ fresh: true })
+    before()
+    if (!stopped) page.fire('mouseup', event)
+    on()
+    timer()
+    page.fire('click', event)
+    after()
+    return page.pulse().due
+  }
+  page.realArm()
+  assert.equal(click({ button: 0 }), false)
+  assert.equal(click({ button: 0 }), false)
+  // The page's own still are, whenever it asks for them.
+  for (const when of ['before', 'on', 'after'])
+    for (const own of [timer, frame])
+      assert.equal(click({ button: 0, [when]: own }), true, `${when} ${own.name}`)
+  // Only a real left button has one that isn't.
+  assert.equal(click({ button: 0, real: false }), true)
+  assert.equal(click({ button: 2 }), true)
+  // Nor is it taken for one that a script's own click has, on its way to the real one.
+  assert.equal(click({ button: 0, on: () => page.fire('click', { isTrusted: false }) }), false)
+  // A click may come without one.
+  for (const own of [none, timer, frame]) {
+    page.pulse({ fresh: true })
+    page.fire('mouseup')
+    page.fire('click')
+    own()
+    assert.equal(page.pulse().due, own !== none)
+  }
+  // Where the page keeps the release from the window, that can't be told.
+  page.realDisarm()
+  page.realArm()
+  assert.equal(click({ button: 0, stopped: true }), true)
+  page.realDisarm()
+  assert.equal(click({ button: 0 }), true)
+})
+
+test('a shadow root attached since the start is told of, or that there may be one', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  // Elements by tree, some with a shadow root: a tree of its own, open or closed.
+  const page = { elements: [] }
+  const world = createContext({
+    ...classes,
+    NodeFilter: { SHOW_ELEMENT: 1 },
+    document: {
+      createTreeWalker({ elements }, what) {
+        assert.equal(what, 1)
+        let n = 0
+        return { nextNode: () => elements[n++] ?? null }
+      },
+    },
+  })
+  runInContext(readFileSync(new URL('../../extension/receiver/outline.js', import.meta.url), 'utf8'), world)
+  const { shadowRootsIn } = world.__agentBridgeOutline
+  const watched = watchedPage({ shadowRootsIn: () => shadowRootsIn(page) })
+  const newRoot = () => watched.pulse({ end: true }).newRoot
+  const [outer, inner] = [{ elements: [] }, { elements: [] }]
+  const last = {}
+  page.elements.push({}, { openOrClosedShadowRoot: outer }, {})
+  outer.elements.push(last)
+  assert.equal('newRoot' in watched.pulse({ fresh: true }), false)
+  assert.equal(newRoot(), false)
+  last.openOrClosedShadowRoot = inner
+  assert.equal(newRoot(), true)
+  watched.pulse({ fresh: true })
+  assert.equal(newRoot(), false)
+  // Each is watched while it is there.
+  assert.deepEqual(watched.watched().slice(1), [outer, inner])
+  outer.elements.pop()
+  watched.pulse({ fresh: true })
+  assert.deepEqual(watched.watched().slice(1), [outer])
+  // More than are looked for.
+  outer.elements.push(...Array.from({ length: 2001 }, () => ({ openOrClosedShadowRoot: { elements: [] } })))
+  watched.pulse({ fresh: true })
+  assert.equal(newRoot(), null)
 })
 
 test('frame reads target exact documents, honor ref ownership, and discard incomplete baselines', async () => {
@@ -288,12 +482,13 @@ test('frame reads target exact documents, honor ref ownership, and discard incom
         assert.equal(args.maxNodes, target.frameId ? 99999 : 100000)
         assert.deepEqual(target, target.frameId ? { frameId: 2, documentId: 'child' } : top)
         const record = target.frameId ? { role: 'button', name: 'Click' } : { role: 'Iframe', frame: 2 }
-        return { value: { records: [{ ...record, id: 1, d: 1 }], stats: { visited: 1, ms: 1 }, truncated } }
+        const records = [{ ...record, id: 1, d: 1 }]
+        return { value: answered({ records, stats: { visited: 1, ms: 1 }, truncated }) }
       },
     },
   })
-  const snapshot = () =>
-    pages.snapshot({ tabId: 1, diff: true }, { userOn: async () => 'is here', maybe: 'warning' })
+  const context = { userOn: async () => 'is here', maybe: 'warning', onShown: (keep) => keep() }
+  const snapshot = () => pages.snapshot({ tabId: 1, diff: true }, context)
   const first = await snapshot()
   assert.match(first, /warning[\s\S]+Iframe \[ref=e1\]\n {4}- button "Click" \[ref=e2\]/)
   assert.deepEqual(
@@ -301,6 +496,7 @@ test('frame reads target exact documents, honor ref ownership, and discard incom
     ['doc', 'child'].map((documentId) => ({
       target: { tabId: 1, documentIds: [documentId] },
       files: ['receiver/outline.js', 'receiver/actions.js', 'receiver/watch.js', 'receiver/entry.js'],
+      injectImmediately: true,
     })),
   )
   assert.equal(await pages.tabFor({ ref: 'e2' }, async () => 4), 1)
@@ -330,7 +526,7 @@ function shownPage() {
         const { documentId } = page
         page.documentId = page.next ?? documentId
         return [
-          { documentId, frameId: 0 },
+          { documentId, frameId: 0, url: page.url },
           ...page.around
             .filter((x) => x.frame)
             .map(({ frame }) => ({
@@ -354,16 +550,17 @@ function shownPage() {
       async sendMessage(id, { args }, { frameId }) {
         page.asked++
         const other = page.answer?.(args, frameId)
-        if (other) return other
-        if (frameId) return { value: { records: [{ role: 'button', name: 'Inside', id: 1, d: 1 }] } }
+        if (other) return { ...other, value: answered(other.value) }
+        if (frameId)
+          return { value: answered({ records: [{ role: 'button', name: 'Inside', id: 1, d: 1 }] }) }
         const button = { role: 'button', name: 'Save', id: 1, d: 0, states: page.states }
         const around = page.around.map((x) => (args.fewRefs ? { ...x, id: x.few } : x))
         const shown = args.interactive ? page.around.filter((x) => x.few) : around
-        return { value: { records: [button, ...shown], truncated: page.truncated } }
+        return { value: answered({ records: [button, ...shown], truncated: page.truncated }) }
       },
     },
   })
-  const context = { userOn: async () => 'is here' }
+  const context = { userOn: async () => 'is here', onShown: (keep) => keep() }
   // What is shown, after the header.
   const body = async (text) => (await text).split('\n\n').slice(1).join('\n\n')
   return {
@@ -630,24 +827,63 @@ test('after a list of changes a diff goes on from that, however it is asked for'
 
 test('a tab closed by the time its page is shown leaves nothing to compare with', async () => {
   const { context, show, look, after, close } = shownPage()
-  const { userOn } = context
+  const { onShown } = context
   const whole = /^- button "Save" \[ref=e\d+\]\n- text: Ready$/
   show('Ready')
   for (const last of [look, () => after('diff')])
     for (const next of [() => look({ diff: true }), () => after('diff')]) {
       await look()
-      context.userOn = async () => (close(), 'is elsewhere')
+      context.onShown = (keep) => (close(), keep())
       await last()
-      context.userOn = userOn
+      context.onShown = onShown
       assert.match(await next(), whole)
     }
   close()
   assert.match(await after('diff'), whole)
 })
 
+test('a page shown without link addresses goes on so, and is compared only with the like', async () => {
+  const { page, look, after } = shownPage()
+  page.answer = ({ urls, tabUrl }) => {
+    assert.equal(tabUrl, page.url)
+    return {
+      value: { records: [{ role: 'link', name: page.name, id: 1, d: 0, url: urls ? '/a' : undefined }] },
+    }
+  }
+  page.url = 'https://a.example/'
+  page.name = 'One'
+  assert.equal(await look({ urls: false }), '- link "One" [ref=e1]')
+  page.name = 'Two'
+  assert.equal(await after('diff'), '+ - link "Two" [ref=e1]\n- - link "One" [ref=e1]')
+  assert.equal(await look(), '- link "Two" [ref=e1] url=/a')
+  assert.match(await look({ urls: false, diff: true }), /^- link "Two" \[ref=e1\]$/)
+  assert.equal(await look({ urls: false, diff: true }), same)
+  // After a list of changes too.
+  page.name = 'Three'
+  assert.equal(await after('diff'), '+ - link "Three" [ref=e1]\n- - link "Two" [ref=e1]')
+  page.name = 'Four'
+  assert.equal(await look({ diff: true }), '- link "Four" [ref=e1] url=/a')
+  assert.equal(await after('interactive'), '- link "Four" [ref=e1] url=/a')
+  assert.equal(await look({ urls: false, interactive: true }), '- link "Four" [ref=e1]')
+  // So is another page, which has no list of changes.
+  page.documentId = 'other'
+  assert.equal(await after('diff'), '- link "Four" [ref=e2]')
+})
+
+test('a new page is shown once there is something on it', async () => {
+  const { page, pages, context, show } = shownPage()
+  const fresh = (how) => pages.snapshotAfter(1, how, { ...context, fresh: true })
+  page.around = []
+  show()
+  for (const how of ['diff', 'interactive', 'full']) assert.equal(await fresh(how), undefined, how)
+  show('New')
+  assert.match(await fresh('full'), /- text: New$/)
+})
+
 test('outline enforces node, time, UTF-8 and work budgets and reports the actual limit', () => {
   const root = { nodeType: 1, localName: 'html', tagName: 'HTML' }
   const world = createContext({
+    ...classes,
     document: { documentElement: root, title: 'Page' },
     TextEncoder,
     performance: { now: () => ++clock },
@@ -658,7 +894,10 @@ test('outline enforces node, time, UTF-8 and work budgets and reports the actual
     root.firstChild = { nodeType: 3, data: '🌄'.repeat(60), nextSibling: root.firstChild }
   }
   runInContext(readFileSync(new URL('../../extension/receiver/outline.js', import.meta.url), 'utf8'), world)
-  const walk = (opts) => world.__agentBridgeOutline.snapshot({}, opts)
+  const walk = (opts) => {
+    const { records, ...rest } = world.__agentBridgeOutline.snapshot({}, opts)
+    return { ...rest, records: JSON.parse(records) }
+  }
   assert.equal(walk({}).records.length, 301)
   assert.match(walk({ maxNodes: 3 }).truncated, /3 nodes/)
   assert.match(walk({ cpuMs: 0 }).truncated, /0 ms/)
@@ -668,6 +907,140 @@ test('outline enforces node, time, UTF-8 and work budgets and reports the actual
   const small = walk({ maxBytes: 250 })
   assert.match(small.truncated, /MiB of outline/)
   assert.equal(small.records.length, 1)
+})
+
+test('a name is looked for within the work and the time of its snapshot', () => {
+  const HTML = 'http://www.w3.org/1999/xhtml'
+  const root = { nodeType: 1, localName: 'html', namespaceURI: HTML }
+  let now = 0
+  const world = createContext({
+    ...classes,
+    TextEncoder,
+    document: { documentElement: root, title: 'Page' },
+    performance: { now: () => now },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+  })
+  runInContext(readFileSync(new URL('../../extension/receiver/outline.js', import.meta.url), 'utf8'), world)
+  const element = (localName, attributes, more) => ({
+    ...{ nodeType: 1, localName, namespaceURI: HTML, parentElement: root, tabIndex: 0 },
+    hasAttribute: (name) => name in attributes,
+    getAttribute: (name) => attributes[name] ?? null,
+    matches: (selector) => Object.keys(attributes).some((name) => selector.includes(`[${name}]`)),
+    getRootNode: () => world.document,
+    ...more,
+  })
+  const names = (elements, options) => {
+    elements.forEach((el, i) => (el.nextSibling = elements[i + 1] ?? null))
+    root.firstChild = elements[0]
+    const { records, truncated } = world.__agentBridgeOutline.snapshot({ localIdOf: () => 1 }, options)
+    const [, ...shown] = JSON.parse(records)
+    return { names: shown.map((rec) => rec.name), truncated }
+  }
+  // Many buttons named by what one slot holds, which a browser lists anew each time.
+  let listed = 0
+  const held = Array.from({ length: 5000 }, () => ({ nodeType: 3, data: 'Save it now' }))
+  const slot = element('slot', {}, { assignedNodes: () => (listed++, held) })
+  const host = element('div', {}, { openOrClosedShadowRoot: { firstChild: slot } })
+  world.document.getElementById = () => host
+  const buttons = () => Array.from({ length: 50 }, () => element('button', { 'aria-labelledby': 'host' }))
+  for (const nth of [1, 2]) {
+    const { names: all, truncated } = names(buttons())
+    assert.deepEqual([all.length, new Set(all).size, truncated], [50, 1, null])
+    assert.match(all[0], /^Save it now Save it now /)
+    assert.equal(listed, nth, 'once for each snapshot, as it may hold others by the next')
+  }
+  // A field whose label is the last of many.
+  let read = 0
+  const labels = Array.from({ length: 5000 }, (_, i) =>
+    element(
+      'label',
+      {
+        get for() {
+          return (read++, i < 4999 ? `other${i}` : 'field')
+        },
+      },
+      { firstChild: { nodeType: 3, data: 'Last' } },
+    ),
+  )
+  world.document.querySelectorAll = (selector) => (assert.equal(selector, 'label[for]'), labels)
+  const field = () => [element('meter', { id: 'field' })]
+  assert.deepEqual(names(field()), { names: ['Last'], truncated: null })
+  read = 0
+  const { names: unnamed, truncated } = names(field(), { maxWork: 1000 })
+  assert.deepEqual(unnamed, [''])
+  assert.match(truncated, /stopped at their work budget/)
+  assert.ok(read <= 1000, `${read} labels`)
+  // Its time ends in the middle of them.
+  read = 0
+  world.performance.now = () => read
+  const late = names(field(), { cpuMs: 1500 })
+  assert.deepEqual(late.names, [''])
+  assert.match(late.truncated, /stopped at their time budget/)
+  assert.ok(read < 3000, `${read} labels`)
+})
+
+test("links are shown from where they leave the tab's own address, or without theirs", () => {
+  const root = { nodeType: 1, localName: 'html', tagName: 'HTML' }
+  const world = createContext({
+    ...classes,
+    URL,
+    TextEncoder,
+    document: { documentElement: root, title: 'Page', baseURI: 'https://a.example/docs/page?x=1' },
+    performance: { now: () => 0 },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+  })
+  runInContext(readFileSync(new URL('../../extension/receiver/outline.js', import.meta.url), 'utf8'), world)
+  // Firefox has the full address of HTML's links, but not of an SVG's.
+  let html
+  const shown = (href, options) => {
+    const attributes = { href, 'aria-label': 'Link' }
+    const full = URL.canParse(href, world.document.baseURI) ? new URL(href, world.document.baseURI) : null
+    root.firstChild = {
+      ...{ nodeType: 1, localName: 'a', tagName: 'A', parentElement: root, tabIndex: 0 },
+      ...(html && {
+        ...{ namespaceURI: 'http://www.w3.org/1999/xhtml', isContentEditable: false },
+        ...{ href: full?.href ?? href, protocol: full?.protocol ?? ':' },
+      }),
+      hasAttribute: (name) => name in attributes,
+      getAttribute: (name) => attributes[name] ?? null,
+      matches: (selector) => selector.includes('[aria-label]'),
+      getRootNode: () => world.document,
+    }
+    const { records } = world.__agentBridgeOutline.snapshot({ localIdOf: () => 1 }, options)
+    const [, link] = JSON.parse(records)
+    assert.equal(link.role, 'link')
+    return link.url
+  }
+  const tabUrl = 'https://me@a.example/docs/page?x=1#top'
+  const long = 'x'.repeat(200)
+  const expected = [
+    ['#part', '#part'],
+    ['#', '#'],
+    ['page?x=1#part', '#part'],
+    ['', '/docs/page?x=1'], // the page itself
+    ['page#part', '/docs/page#part'],
+    ['../other?y=2#z', '/other?y=2#z'],
+    ['https://user:secret@a.example/in', '/in'],
+    ['https://a.example//b.example/', 'https://a.example//b.example/'],
+    ['//b.example/', 'https://b.example/'],
+    ['http://a.example/', 'http://a.example/'],
+    ['https://a.example.org/', 'https://a.example.org/'],
+    ['https://a.example:8443/', 'https://a.example:8443/'],
+    ['blob:https://a.example/1', 'blob:https://a.example/1'],
+    ['mailto:me@a.example', 'mailto:me@a.example'],
+    [`/${long}`, `/${long.slice(0, 148)}…`],
+    ['http://[a.example/', ''], // no address
+  ]
+  for (html of [false, true])
+    for (const [href, url] of expected) assert.equal(shown(href, { tabUrl }), url, `${href} ${html}`)
+  // From a frame of another site, or a file, or with no address known.
+  assert.equal(shown('/docs', { tabUrl: 'https://b.example/' }), 'https://a.example/docs')
+  assert.equal(shown('file:///b.html', { tabUrl: 'file:///a.html' }), 'file:///b.html')
+  assert.equal(shown('file:///a.html#b', { tabUrl: 'file:///a.html' }), '#b')
+  // A path leads nowhere from an address in a blob, though that has its site's origin.
+  assert.equal(shown('/docs', { tabUrl: 'blob:https://a.example/1' }), 'https://a.example/docs')
+  assert.equal(shown('/docs'), 'https://a.example/docs')
+  assert.equal(shown('/docs', { tabUrl, urls: false }), undefined)
 })
 
 test('registry caps live ids, preserves recently read elements and reports releases without reuse', async () => {
@@ -691,6 +1064,7 @@ test('registry caps live ids, preserves recently read elements and reports relea
       snapshot(reg) {
         return { ids: nodes.map((el) => reg.localIdOf(el)) }
       },
+      isIn: (el) => el.isConnected && el.ownerDocument === document,
     },
   })
   runInContext(readFileSync(new URL('../../extension/receiver/entry.js', import.meta.url), 'utf8'), world)

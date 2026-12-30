@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pointer in another site's frame</title>
+<style>
+  body { margin: 0 }
+  button { position: absolute; left: 0; width: 200px; height: 40px; border: 0 }
+  /* Between where the pointer is by the frame's place, at 99.6, and where this page has it, at 100. */
+  button + button { left: 99.8px }
+</style></head>
+<body>
+<button onmouseenter="nextElementSibling.hidden = false">Shows another</button><button hidden>Over its half</button>
+<script>
+  addEventListener('click', (e) => document.body.append(`Clicked ${e.target.textContent}`))
+</script>
+</body></html>

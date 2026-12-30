@@ -4,7 +4,7 @@ export const useHost = (fn) => (askHost = fn)
 
 const failure = (message, code) => Object.assign(new Error(message), code ? { code } : {})
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-export async function until(fn, ms, every = 100) {
+export async function until(fn, ms, every = 25) {
   for (const end = Date.now() + ms; ; await sleep(every)) {
     if (await fn()) return true
     if (Date.now() >= end) return false
@@ -92,14 +92,15 @@ export async function moved(front) {
 // Keys and a prompt's text take turns: there is one keyboard. When the
 // turn comes, wanted() (from the command) throws if the command is no
 // longer wanted, before anything is loaded, brought forward or asked of the
-// host.
+// host. fn can end its turn before it is done, with the function it gets.
 let keyTurn = Promise.resolve()
 export function oneKeyboard(fn, wanted) {
+  const { promise: released, resolve: release } = Promise.withResolvers()
   const run = keyTurn.then(() => {
     wanted?.()
-    return fn()
+    return fn(release)
   })
-  keyTurn = run.catch(() => {})
+  keyTurn = Promise.race([released, run.catch(() => {})])
   return run
 }
 
@@ -126,7 +127,7 @@ export async function toFront(tabId, activate, nothing, { keyboard = true } = {}
       (await browser.tabs.query({ windowId: tab.windowId, active: true }).catch(() => []))[0]?.id ?? null
     await browser.tabs.update(tabId, { active: true })
     // The switch is counted once its event has come.
-    await until(() => switches.get(tab.windowId)?.tabId === tabId, 1000, 20)
+    await until(() => switches.get(tab.windowId)?.tabId === tabId, 1000)
     brought.push('it was made the selected tab of its window')
   }
   const front = {

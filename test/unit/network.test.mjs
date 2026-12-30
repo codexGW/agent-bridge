@@ -73,11 +73,13 @@ function fireRequest(
     ms = 5,
     id = String(++reqId),
     frameId = 0,
+    parentFrameId = frameId ? 0 : -1,
     originUrl,
     end = 'done',
   } = {},
 ) {
-  const base = { requestId: id, tabId, frameId, url, method, type, ...(originUrl ? { originUrl } : {}) }
+  const from = { frameId, parentFrameId, ...(originUrl ? { originUrl } : {}) }
+  const base = { requestId: id, tabId, url, method, type, ...from }
   wr.onBeforeRequest.fire({ ...base, timeStamp: (clockMs += 10) })
   wr.onSendHeaders.fire({ ...base, timeStamp: clockMs, requestHeaders: sent })
   const at = clockMs + ms
@@ -358,6 +360,19 @@ test("network: a closed tab's request events that come after it closed leave not
   assert.equal(await count(), before)
 })
 
+test('network: an unloaded tab has no requests until it is loaded again, whatever comes late', async () => {
+  state.tabs.push({ id: 8, windowId: 1, url: 'https://h.example/', title: 'H' })
+  const asked = async () => rowsOf(await listed({ tabId: 8 })).map((l) => l.split(' ').at(-1))
+  fireRequest(8, 'https://h.example/', { type: 'main_frame' })
+  browser.tabs.onUpdated.fire(8, { discarded: true }, {})
+  fireRequest(8, 'https://h.example/favicon.ico', { type: 'image' })
+  assert.deepEqual(await asked(), [])
+  browser.tabs.onUpdated.fire(8, { discarded: false }, {})
+  fireRequest(8, 'https://h.example/again', { type: 'main_frame' })
+  assert.deepEqual(await asked(), ['https://h.example/again'])
+  browser.tabs.onRemoved.fire(8, {})
+})
+
 test('network: turned off, capture stops and its rows go; a background restarted while on says its rows were lost', async () => {
   stopCapture()
   fireRequest(2, 'https://b.example/while-off')
@@ -399,6 +414,18 @@ test('network: when a tab got the last answer its page may show, of those asked 
     assert.equal(lastAnswer(tabId, since), expected ? start + expected : -Infinity, JSON.stringify(options))
     assert.equal(lastAnswer(tabId, start + 1), -Infinity, 'asked for before then')
   }
+  // What the page itself asked for can be told from what the frames in it did.
+  const own = (options) => {
+    const tabId = 90 + reqId
+    fireRequest(tabId, 'https://a.example/', { ...options, end: 'open' })
+    assert.equal(lastAnswer(tabId, since), Infinity)
+    return lastAnswer(tabId, since, { own: true }) === Infinity
+  }
+  assert.equal(own({ frameId: 0 }), true)
+  assert.equal(own({ frameId: 3 }), false)
+  assert.equal(own({ frameId: 3, parentFrameId: 0, type: 'sub_frame' }), true)
+  assert.equal(own({ frameId: 4, parentFrameId: 3, type: 'sub_frame' }), false)
+
   const id = fireRequest(77, 'https://a.example/hop', { end: 'redirect', redirect: 'https://a.example/next' })
   fireRequest(78, 'https://a.example/', { end: 'open' })
   fireRequest(77, 'https://a.example/next', { end: 'open', id })

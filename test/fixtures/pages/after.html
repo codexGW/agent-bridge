@@ -12,14 +12,22 @@
 <button id="route">Go to a route</button>
 <button id="leave">Save and leave</button>
 <button id="soon">Leave soon</button>
+<button id="send">Send</button>
 <button id="enable">Open the note</button>
 <article id="note">A note</article>
 <a href="/slow?ms=1500&amp;title=Slow+page">Slow page</a>
 <a href="/pages/after.html?load=900">Page that asks</a>
+<a href="/pages/late.html">Late page</a>
 <label>Search <input id="search"></label>
+<label>Code <input id="code"></label>
 <label>Pick <select id="pick"><option>None</option><option>One</option></select></label>
 <label><input id="more" type="checkbox"> Show more</label>
+<label><input id="refused" type="checkbox"> Allow all</label>
+<label><input id="replaced" type="checkbox"> Keep all</label>
 <label>Attachment <input id="file" type="file"></label>
+<label>Format <select id="format"><option>None</option><option>Paper</option></select></label>
+<label>One-time code <input id="once"></label>
+<label>Coupon <input id="coupon"></label>
 <section id="part" aria-label="Part"><button id="inner">Change the part</button> <button id="close">Close the part</button></section>
 <main id="out" aria-label="Out"></main>
 <ul id="list"></ul>
@@ -50,7 +58,9 @@
     show(await ask(800, 'Route shown'))
   }
   $('leave').onclick = async () => (await ask(900, 'Saved'), (location.href = '/page?title=Left'))
-  $('soon').onclick = () => setTimeout(() => (location.href = '?draw'), 300)
+  $('soon').onclick = () => setTimeout(() => (location.href = '?draw=100'), 300)
+  // It changes at once, and does something from a timer.
+  $('send').onclick = (e) => ((e.target.disabled = true), setTimeout(() => (location.hash = 'sent'), 300))
   $('enable').onclick = () => $('note').setAttribute('onclick', "this.textContent = 'Opened'")
   // As a search field does: it waits until the typing stops, then asks.
   let typing
@@ -58,15 +68,35 @@
     clearTimeout(typing)
     typing = setTimeout(async () => show(await ask(700, `Found ${e.target.value}`)), 300)
   }
+  $('code').oninput = (e) => setTimeout(() => (e.target.value = e.target.value.toUpperCase()), 300)
   $('pick').onchange = async (e) => show(await ask(700, `Picked ${e.target.value}`))
   $('more').onchange = (e) => show(`More is ${e.target.checked}`)
+  $('refused').onchange = async (e) => {
+    show('Saving')
+    const text = await ask(700, 'Refused')
+    setTimeout(() => ((e.target.checked = false), show(text)), 100)
+  }
+  // As when a page draws its form anew: another box takes its place.
+  $('replaced').onchange = (e) =>
+    setTimeout(() => (e.target.replaceWith(e.target.cloneNode()), show('Drawn anew')), 300)
   $('file').onchange = async (e) => show(await ask(700, `Got ${e.target.files[0].name}`))
+  // Answered, they are taken away at once.
+  $('format').onchange = (e) => (e.target.parentNode.remove(), show('Format chosen'))
+  $('once').oninput = (e) => (e.target.parentNode.remove(), show('Code taken'))
+  $('coupon').oninput = (e) => {
+    e.target.value = 'Used'
+    setTimeout(() => (location.href = '/page?title=Left'), 60)
+  }
   $('inner').onclick = () => $('part').prepend('The part changed ')
   $('close').onclick = () => ($('part').remove(), show('The part closed'))
   const asked = new URLSearchParams(location.search)
   const load = asked.get('load')
   if (load) onload = async () => show(await ask(load, 'Asked while loading'))
-  if (asked.has('draw')) onload = () => setTimeout(() => show('Drawn after loading'), 430)
+  const draw = asked.get('draw')
+  if (draw) onload = () => setTimeout(() => show('Drawn after loading'), draw)
+  // A picture that takes so many ms to come.
+  const picture = asked.get('picture')
+  if (picture) document.body.append(Object.assign(new Image(), { src: `/slow?ms=${picture}` }))
   // More than a page can have refs for, all of them before the last button.
   if (asked.has('many')) {
     $('list').innerHTML = '<li>Item</li>'.repeat(10_001) + '<li><button id="last">Press the last</button></li>'

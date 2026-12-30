@@ -1,6 +1,7 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Closed slots</title></head>
-<body>
+<html lang="en" aria-hidden="true"><head><meta charset="utf-8"><title>Closed slots</title></head>
+<body aria-hidden="true">
+<!-- Browsers ignore aria-hidden on <html> and <body>. -->
 <!-- Closed shadow roots with a named slot, a default slot, fallback content, and a slot filled by hand. -->
 <div id="filled"><span slot="title">Real title</span><button>Real action</button></div>
 <div id="empty"></div>

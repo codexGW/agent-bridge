@@ -1,7 +1,8 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Click targets</title>
-<style>body{font:14px sans-serif;margin:20px;height:2600px} #menu{display:none;border:1px solid #888;padding:4px} #far{position:absolute;top:2200px}</style>
+<style>body{font:14px sans-serif;margin:20px;height:2600px} #menu{display:none;border:1px solid #888;padding:4px} #far{position:absolute;top:2200px}
+.over{position:relative;display:block;height:40px} .over>:last-child{position:absolute;inset:0 auto auto 0;width:100px;height:40px}</style>
 </head>
 <body>
 <h1>Clicks</h1>
@@ -46,6 +47,9 @@
 <div id="openHost"></div>
 <div id="closedHost"><span>Closed slotted</span></div>
 <div style="position:relative;height:40px"><button id="under" style="position:absolute;top:4px;left:0" onclick="window.c.under++">Under an overlay</button><div id="overlay" style="position:absolute;top:0;left:0;width:300px;height:40px;background:rgba(0,0,0,.2)"></div></div>
+<label class="over"><input type="checkbox" id="terms" aria-label="Accept terms"><a href="#terms">Terms</a></label>
+<label class="over"><input type="checkbox" id="news" aria-label="Get news"><b>News</b></label>
+<label class="over"><input type="checkbox" id="rules" aria-label="Accept rules"><svg><a xlink:href="#terms"><rect width="100" height="40"></rect></a></svg></label>
 <button id="toHide" onclick="window.c.hidden++">Hidden later</button>
 <button id="grow">Grows a shadow root</button><div id="growHost"></div>
 <svg width="120" height="40"><rect id="svgBtn" role="button" aria-label="Svg button" x="0" y="0" width="120" height="40" fill="#8cf"></rect></svg>

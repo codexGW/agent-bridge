@@ -42,7 +42,8 @@ export const TOOLS = [
   },
   {
     name: 'open_tab',
-    description: 'Open a new tab and wait up to 20 seconds for a page. Returns the tab id and load outcome.',
+    description:
+      'Open a new tab and wait up to 20 seconds for a page. Returns the tab id and load outcome. loading: true: the page is there, but its pictures, say, are still coming.',
     inputSchema: schema(
       {
         url,
@@ -60,7 +61,17 @@ export const TOOLS = [
   {
     name: 'navigate',
     description: 'Load an address in a tab and wait up to 20 seconds for the page.',
-    inputSchema: schema({ tabId, url, snapshot }, ['tabId', 'url']),
+    inputSchema: schema(
+      {
+        tabId,
+        url: {
+          type: 'string',
+          description: "Full address including the scheme, or a link's as the tab's snapshot shows it",
+        },
+        snapshot,
+      },
+      ['tabId', 'url'],
+    ),
   },
   {
     name: 'close_tab',
@@ -70,10 +81,11 @@ export const TOOLS = [
   {
     name: 'snapshot',
     description:
-      "Read a page as a text outline, frames included: one line per element with its role, name, ref, value, link address and states, and the page's text.",
+      "Read a page as a text outline, frames included: one line per element with its role, name, ref, value, link address (from / on its own site, # on its own page) and states, and the page's text.",
     inputSchema: schema({
       tabId: optionalTab,
       interactive: { type: 'boolean', description: 'Only what can be acted on, and headings' },
+      urls: { type: 'boolean', description: 'false leaves out the addresses of links (default true)' },
       ref: {
         type: 'string',
         description: 'Show only the part of the page inside this element (a ref from an earlier snapshot)',
@@ -255,7 +267,7 @@ export const TOOLS = [
   {
     name: 'evaluate',
     description:
-      "Run JavaScript in a page's own world, as its scripts run, strict content security policies included. The value of its last expression, or of the promise it gives, comes back as JSON, its first 50,000 characters: return plain data, not DOM nodes or functions. Waits up to 30 s. " +
+      "Run JavaScript in a page's own world, as its scripts run, strict content security policies included. The value of its last expression, or of the promise it gives, comes back as JSON, its first 50,000 characters: return plain data, not DOM nodes or functions. Waits up to 30 s for it, and for what else the code sets off only with snapshot. " +
       'Needs a permission only the user can turn on (about:addons > Agent Bridge > Permissions); without it the error says so.',
     inputSchema: schema(
       {

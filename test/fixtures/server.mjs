@@ -160,6 +160,14 @@ export async function startSite() {
         res.on('close', () => clearTimeout(timer))
         return
       }
+      case '/halves': {
+        // The page's end comes later.
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        res.write('<!doctype html><title>Halves</title><h1>First half</h1>')
+        const timer = setTimeout(() => res.end('<h1>Second half</h1>'), Number(searchParams.get('ms')))
+        res.on('close', () => clearTimeout(timer))
+        return
+      }
       case '/redirect':
         res.writeHead(302, { location: searchParams.get('to') })
         return res.end()

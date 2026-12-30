@@ -697,6 +697,22 @@ export async function actions({ t, m, site, ok, snap }) {
   )
   r = await cl('Under an overlay', 'button', { force: true })
   ok('click: with force, it gets the click', !r.isError && (await counts()).under === 1, r.text)
+  // A label over its own checkbox passes a click on to it, but not one on a link in the label.
+  for (const [name, id, what] of [
+    ['Accept terms', 'terms', 'a link of its label is refused'],
+    ['Accept rules', 'rules', 'a link of its label, in a drawing, is refused'],
+    ['Get news', 'news', 'its label is checked'],
+  ]) {
+    const checked = id === 'news'
+    r = await cl(name, 'checkbox')
+    ok(
+      `click: a checkbox under ${what}`,
+      (checked ? !r.isError : /something else covers it \(a <(a|rect)>\)/.test(r.text)) &&
+        (await inPage(c, `document.getElementById('${id}').checked`)) === checked &&
+        (await inPage(c, 'location.hash')) !== '#terms',
+      r.text,
+    )
+  }
   const hiddenRef = refOf((await snap({ tabId: c.tabId })).text, 'button', 'Hidden later')
   await inPage(c, "document.getElementById('toHide').style.display = 'none'")
   r = await m.call('click', { ref: hiddenRef })

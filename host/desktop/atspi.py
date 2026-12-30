@@ -137,43 +137,49 @@ def enable_a11y():
     return True
 
 
+APP = None  # the browser, as last found: asking every program for its process id takes a while
+
+
 def firefox_app(pid, wait):
     """The accessible application of Firefox process pid (only that one)."""
+    global APP
     end = time.time() + wait
     while True:
-        for app in children(Atspi.get_desktop(0)):
+        for app in [APP] if APP else children(Atspi.get_desktop(0)):
             try:
                 if app.get_process_id() == pid:
                     app.clear_cache()
+                    APP = app
                     return app
             except Exception:
                 continue
+        if APP:
+            APP = None  # it left the accessibility bus: looked for again
+            continue
         if time.time() >= end:
             return None
         time.sleep(0.1)
 
 
 # ---------- finding dialogs ----------
-# A dialog frame's class attribute, as a search matches it (whole): a page's
-# dialogs and sign-in prompts, and the print dialog.
-FRAME_CLASSES = ("dialogFrame", "dialogFrame printSettingsBrowser")
-RULES = None
+# A dialog frame's class attribute, whole: a page's dialogs and sign-in
+# prompts, or (after the colon) the print dialog.
+FRAME_CLASSES = "dialogFrame:dialogFrame printSettingsBrowser"
+RULE = None
 
 
 def dialog_frames(window):
-    """The dialog frames in one Firefox window, searched for on Firefox's side."""
-    global RULES
-    if RULES is None:
-        RULES = [Atspi.MatchRule.new(Atspi.StateSet.new([]), Atspi.CollectionMatchType.ALL,
-                                     {"class": c}, Atspi.CollectionMatchType.ANY,
-                                     [], Atspi.CollectionMatchType.ALL, [], Atspi.CollectionMatchType.ALL, False) for c in FRAME_CLASSES]
-    out = []
-    for rule in RULES:
-        try:
-            out += list(Atspi.Collection.get_matches(window, rule, Atspi.CollectionSortOrder.CANONICAL, 0, True))
-        except Exception:
-            pass
-    return out
+    """The dialog frames in one Firefox window, searched for on Firefox's side.
+    It reads the class only of what has the role, which makes the search quick."""
+    global RULE
+    if RULE is None:
+        match = Atspi.CollectionMatchType
+        RULE = Atspi.MatchRule.new(Atspi.StateSet.new([]), match.ALL, {"class": FRAME_CLASSES}, match.ANY,
+                                   [Atspi.Role.INTERNAL_FRAME], match.ANY, [], match.ALL, False)
+    try:
+        return list(Atspi.Collection.get_matches(window, RULE, Atspi.CollectionSortOrder.CANONICAL, 0, True))
+    except Exception:
+        return []
 
 
 def is_print(root):
@@ -376,7 +382,7 @@ def answer(app, req):
     end = time.time() + CLOSE_WAIT_S
     closed = False
     while time.time() < end:
-        time.sleep(0.05)
+        time.sleep(0.02)
         try:
             app.clear_cache()
         except Exception:

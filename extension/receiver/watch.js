@@ -4,6 +4,23 @@
   // One short-lived listener set for the requested point. Keep the actual
   // contextmenu event so the page can still cancel it after capture.
   function createRecorder(target, clock) {
+    // Between a real left button's release and its click, Firefox itself asks for one
+    // timer, which isn't the page's.
+    let released = null // how many had been asked for by then
+    const between = {
+      mouseup(e) {
+        released = e.button === 0 ? clock.timers() : null
+      },
+      click(e) {
+        if (!e.isTrusted) return
+        if (released !== null && clock.timers() > released) clock.discount()
+        released = null
+      },
+    }
+    // Where the page is on the screen, and its size. Both change as the browser shows or
+    // hides a bar of its own, and the point aimed at is then somewhere else in the page.
+    const place = () =>
+      [target.mozInnerScreenX, target.mozInnerScreenY, target.innerWidth, target.innerHeight].join()
     const events = [
       'pointerover',
       'pointerenter',
@@ -27,12 +44,14 @@
       return {
         events: got.map((e) => ({ ...e })),
         menuCancelled: !menu ? null : menu.eventPhase !== 0 ? 'pending' : menu.defaultPrevented,
+        moved: place() !== active.place,
       }
     }
     function disarm() {
       if (!active) return null
       clock.clearTimeout(active.timer)
       for (const t of events) active.el.removeEventListener(t, active.fn, true)
+      for (const [type, fn] of Object.entries(between)) target.removeEventListener(type, fn, true)
       target.removeEventListener('pagehide', disarm, true)
       const result = seen()
       active = null
@@ -44,6 +63,8 @@
         if (!e.isTrusted || !(Math.abs(e.clientX - x) <= tx && Math.abs(e.clientY - y) <= ty)) return
         active.got.push({
           type: e.type,
+          x: e.clientX,
+          y: e.clientY,
           button: e.button,
           detail: e.detail,
           alt: e.altKey,
@@ -53,103 +74,136 @@
         })
         if (e.type === 'contextmenu') active.menu = e
       }
-      active = { el, fn, got: [], menu: null, timer: clock.setTimeout(disarm, 15000) }
+      active = { el, fn, got: [], menu: null, place: place(), timer: clock.setTimeout(disarm, 15000) }
       for (const t of events) el.addEventListener(t, fn, true)
+      for (const [type, fn] of Object.entries(between)) target.addEventListener(type, fn, true)
       target.addEventListener('pagehide', disarm, true)
       return true
     }
     return { arm, seen, disarm }
   }
-  function createOperations({ withElement, outline: { shadowOf } }) {
-    const recorder = createRecorder(globalThis, globalThis)
-    // DOM changes for a short while after an action (bounded; read-only),
-    // shadow trees included, open and closed: one observer on the document
-    // and on every shadow root a bounded walk finds. If the walk was cut short
-    // and nothing was seen, whether anything changed isn't known (null).
-    // finish() ends it now, or with ifChanged only if a change has been seen
-    // (the background times it, since a background tab's timers are held to a
-    // second or more); the timer ends it otherwise.
-    function settle(ms) {
-      let changes = 0
-      let finish = () => {}
-      const done = new Promise((resolve) => {
-        const mo = new MutationObserver((list) => {
-          changes += list.length
-          if (changes > 10_000) mo.disconnect()
-        })
-        const opts = { subtree: true, childList: true, attributes: true, characterData: true }
-        mo.observe(document, opts)
-        // The shadow roots, found by a bounded walk; complete: false if it was
-        // cut short.
-        const shadowRoots = () => {
-          const found = []
-          const cursors = document.documentElement ? [document.documentElement] : []
-          let n = 0
-          while (cursors.length) {
-            const c = cursors.pop()
-            if (++n > 200_000 || found.length > 2_000) return { found, complete: false }
-            if (c.nextSibling) cursors.push(c.nextSibling)
-            if (c.nodeType !== 1) continue
-            if (c.firstChild) cursors.push(c.firstChild)
-            const sr = shadowOf(c)
-            if (sr) {
-              found.push(sr)
-              if (sr.firstChild) cursors.push(sr.firstChild)
-            }
-          }
-          return { found, complete: true }
-        }
-        const start = shadowRoots()
-        for (const sr of start.found) mo.observe(sr, opts)
-        // A shadow root attached meanwhile (to an element already there) is
-        // no mutation of the trees watched: looked for again at the end.
-        const newRoot = () => {
-          const known = new Set(start.found)
-          const end = shadowRoots()
-          return end.found.some((sr) => !known.has(sr)) ? true : start.complete && end.complete ? false : null
-        }
-        let ended = false
-        // ifChanged: only if a change has been seen by now; if none has, the
-        // timer ends the watch.
-        finish = (ifChanged) => {
-          if (ended) return
-          changes += mo.takeRecords().length
-          if (ifChanged && !changes) return
-          ended = true
-          clearTimeout(timer)
-          mo.disconnect()
-          resolve({ domChanged: changes > 0 ? true : newRoot() })
-        }
-        const timer = setTimeout(() => finish(false), Math.max(0, Math.min(ms, 1000)))
-      })
-      return { done, finish: (ifChanged) => finish(ifChanged === true) }
+  // The page's timers and its frames are each numbered one by one, whoever asks for
+  // them (an interval counts once). So one asked for here tells how many others were
+  // since the last one, with nothing in the page changed.
+  function createClock(target) {
+    const last = {}
+    const others = { setTimeout: 0, requestAnimationFrame: 0 } // since the first call here
+    const take = (ask, ...args) => {
+      const id = target[ask](...args)
+      others[ask] += id - (last[ask] ?? id - 1) - 1
+      last[ask] = id
+      return id
     }
-    const watching = new Map()
+    const setTimeout = (fn, ms) => take('setTimeout', fn, ms)
+    const requestAnimationFrame = (fn) => take('requestAnimationFrame', fn)
+    const timers = () => (target.clearTimeout(setTimeout(() => {})), others.setTimeout)
+    const frames = () => (
+      target.cancelAnimationFrame(requestAnimationFrame(() => {})),
+      others.requestAnimationFrame
+    )
     return {
-      // Whether the page's DOM changes over the next moment (read-only), and
-      // ending that watch now, when the background has timed it (with
-      // ifChanged, only if a change has been seen by then).
+      setTimeout,
+      requestAnimationFrame,
+      clearTimeout: (id) => target.clearTimeout(id),
+      now: () => target.performance.now(),
+      timers,
+      asked: () => timers() + frames(),
+      // One of the timers wasn't the page's.
+      discount: () => others.setTimeout--,
+    }
+  }
+  // How the page is getting on: what its DOM did (read-only), shadow trees included,
+  // open and closed, and what it asked for. One observer watches the document and every
+  // shadow root a bounded walk finds, until nobody has asked for 5 seconds.
+  function createPulse(clock, shadowRootsIn) {
+    const MAX_CHANGES = 10_000 // past that the page counts as busy
+    let watching = null // { mo, roots, complete, changes, last }
+    let quit // the timer that ends it
+    let asked = -1 // how much the page had asked for by the last pulse, which isn't known at first
+    let framed = false // whether its frames are waited for
+    let rest = null // the half second that the add-on last began: { over }
+    let due = null // ...and the one since the page last asked for something
+    function noted(list) {
+      watching.changes += list.length
+      // A style attribute alone may change all the time, as in an animation.
+      if (list.some((r) => r.type !== 'attributes' || r.attributeName !== 'style'))
+        watching.last = clock.now()
+      if (watching.changes > MAX_CHANGES) watching.mo.disconnect()
+    }
+    // With a new observer, as the last one would go on watching roots that left the page.
+    function start() {
+      stop()
+      const mo = new MutationObserver(noted)
+      watching = { mo, ...shadowRootsIn(document), changes: 0, last: clock.now() }
+      for (const root of [document, ...watching.roots])
+        mo.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
+    }
+    function stop() {
+      watching?.mo.disconnect()
+      watching = null
+    }
+    // A shadow root attached since the start (to an element already there) is no
+    // mutation of the trees watched. null if that can't be told.
+    function newRoot() {
+      const now = shadowRootsIn(document)
+      if ([...now.roots].some((root) => !watching.roots.has(root))) return true
+      return watching.complete && now.complete ? false : null
+    }
+    // Half a second of the page's own time, and its next frame too, if that comes within
+    // another second. By then, what was asked for before has come, but for longer timers.
+    function halfSecond() {
+      const half = { over: false }
+      const over = () => (half.over = true)
+      let up = false
+      let ahead = framed
+      if (framed) clock.requestAnimationFrame(() => ((ahead = false), up && over()))
+      clock.setTimeout(() => {
+        up = true
+        if (ahead) clock.setTimeout(over, 1000)
+        else over()
+      }, 500)
+      return half
+    }
+    // fresh: a step starts, and goesOn: of an action that had one before, whose timers count
+    // too. rest: begins a half second, and frame: with its next frame, as in any that
+    // follows. end: tells of new shadow roots too.
+    return function pulse({
+      fresh = false,
+      goesOn = false,
+      rest: again = false,
+      frame = false,
+      end = false,
+    } = {}) {
+      if (fresh || !watching) start()
+      clock.clearTimeout(quit)
+      quit = clock.setTimeout(stop, 5000)
+      if (again) ((framed = frame), (rest = halfSecond()))
+      const before = asked
+      asked = clock.asked()
+      if (fresh && !goesOn) due = rest = null
+      else if (asked > before) due = halfSecond()
+      return {
+        changed: watching.changes > 0,
+        quiet: watching.changes > MAX_CHANGES ? 0 : clock.now() - watching.last,
+        due: due?.over === false,
+        rested: rest?.over === true,
+        ...(end && { newRoot: newRoot() }),
+      }
+    }
+  }
+  function createOperations({ withElement, outline: { shadowRootsIn } }) {
+    const clock = createClock(globalThis)
+    const recorder = createRecorder(globalThis, clock)
+    return {
       realArm: ({ id, ...point }) => withElement(id, (el) => recorder.arm(el, point)),
       realSeen: recorder.seen,
       realDisarm: recorder.disarm,
-      settle: ({ ms, watch }) => {
-        const s = settle(Number(ms) || 400)
-        watching.set(watch, s)
-        return s.done.finally(() => watching.delete(watch))
-      },
-      settleNow: ({ watch, ifChanged }) => (watching.get(watch)?.finish(ifChanged === true), true),
-      // Ends once the page's timers due in ms have run and, with frame, its next
-      // frame too, if that comes within another second. Gives how many ms ago that
-      // was drawn, or 0.
-      rest: async ({ ms, frame }) => {
-        const wait = (ms) => new Promise((done) => setTimeout(done, ms))
-        const drawn = frame && new Promise((done) => requestAnimationFrame(() => done(performance.now())))
-        await wait(ms)
-        const at = await Promise.race([drawn, wait(1000)])
-        return at ? performance.now() - at : 0
-      },
+      // Until the page's second frame from now.
+      drawn: () =>
+        new Promise((done) => clock.requestAnimationFrame(() => clock.requestAnimationFrame(done))),
+      pulse: createPulse(clock, shadowRootsIn),
     }
   }
-  createOperations.createRecorder = createRecorder
+  Object.assign(createOperations, { createRecorder, createClock, createPulse })
   Object.defineProperty(globalThis, '__agentBridgeWatch', { value: Object.freeze(createOperations) })
 })()

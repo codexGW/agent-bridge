@@ -1,0 +1,245 @@
+import { ERRORS } from './protocol.js'
+import { sleep } from './desktop.js'
+import { lastAnswer } from './network.js'
+
+// Waiting for what an action sets off. A page changes its DOM, asks its server, waits for
+// a timer or a frame, or gives way to another page, each in its own time. So a wait ends
+// once all has been calm for a moment: no change seen, no answer awaited, and nothing due
+// that the page asked for. When its timers end can't be told, so for half a second of the
+// page's own time, one may be due. In a tab that isn't selected that takes longer, as
+// Firefox holds timers and frames there to about one a second.
+const CALM_MS = 150
+const HALF_MS = 500 // the longest a watch goes on, or a new page is waited for after an answer
+const LONG_MS = 3_000 // ...while something is due, and while that page still asks its server
+export const SETTLE_MS = 10_000 // the longest a page is waited for in all
+const READ_MS = 1_000 // what is left of a call's time to read it then
+
+export function createFollow(browser, pages, { pageOf }, dialogs) {
+  // Follows a tab from just before an action on. look: reads its page after the action,
+  // which is over only once that is done. done: when what is waited for began, if that is
+  // no action. signal, deadline: the call's, which has a minute if it came with none.
+  return function follow(
+    tabId,
+    { signal, deadline = Date.now() + 60_000, look, since = Date.now(), done } = {},
+  ) {
+    let seen // what the browser showed of the action in the tab
+    let shown // when it last did
+    let listeners = []
+    let recs = null // the receivers asked: the action's document's and the tab's top one's
+    let acted = null // ...those of the page the step is on, while they answer
+    let changed = false // whether that page's DOM did since the step began
+    let started // when the first step that is watched did
+    let before = null // the page is told of a step: a promise
+    let resting = -Infinity // when the page's half second last began
+    let rests = 0 // how often it has
+    let was = { due: false, rested: false } // what the page last said
+    let loading = since // when the tab was last seen loading
+    let current = null // when the tab left for the page it shows, if that is a new one
+    let looked = -Infinity // when the page was last read
+    let page // what look gave of it
+    let unread // why the page couldn't be read after a step, unless a dialog kept it
+    let end // when it has had its time
+    let failed = 0
+
+    // How the page is getting on. due: something it asked for may be. rested: it has had
+    // its half second. Either is over only at the second look, as a request or navigation
+    // from its last timer may be told of a moment later.
+    async function pulse(args = {}) {
+      const asked = (recs ??= [await pages.topReceiver(tabId)])
+      const all = await Promise.all(asked.map((rec) => pages.ask(rec, 'pulse', args)))
+      if (asked === acted) changed ||= all.some((s) => s.changed)
+      const last = was
+      was = { due: all.some((s) => s.due), rested: all.every((s) => s.rested) }
+      return {
+        quiet: Math.min(...all.map((s) => s.quiet)),
+        due: was.due || last.due,
+        rested: was.rested && last.rested,
+        newRoot: all.some((s) => s.newRoot) || (all.some((s) => s.newRoot === null) ? null : false),
+      }
+    }
+    // Begins its half second. A tab that isn't selected gets frames only once it is warmed
+    // up, and one in a minimized window may get none for long.
+    async function rest() {
+      const { active, windowId } = await browser.tabs.get(tabId)
+      const { state } = await browser.windows.get(windowId)
+      if (!active) browser.tabs.warmup(tabId).catch(() => {})
+      resting = Date.now()
+      rests++
+      return pulse({ rest: true, frame: state !== 'minimized' })
+    }
+    // The same of the page the step is on: null from when it can't be asked.
+    const ask = (asking) => asking().catch(() => (acted = null))
+    // Whether the tab is still on its way to a page it left for since then. Its status
+    // flips for a moment as that comes in. It may also come to nothing, as for a download:
+    // then the page is the one it was.
+    async function coming(then) {
+      const { left, parsed } = pageOf(tabId)
+      if (left < then || parsed) return false
+      if ((await browser.tabs.get(tabId)).status === 'loading') loading = Date.now()
+      return Date.now() - Math.max(left, loading) < CALM_MS
+    }
+    // Until the page may have been calm for long enough, looking at the browser meanwhile.
+    const pause = (calm) => sleep(calm < CALM_MS ? Math.min(25, CALM_MS - calm) : 25)
+
+    function stop() {
+      for (const [event, fn] of listeners.splice(0)) event.removeListener(fn)
+    }
+    // windows: also every browser window that opens (a link clicked with Shift opens one,
+    // and its tab names no opener).
+    function listen(windows = false) {
+      stop()
+      seen = { navigated: false, addressChanged: false, closed: false, newTabs: [], newWindows: [] }
+      shown = -Infinity
+      const saw = (does) => (x) => does(x) && (shown = Date.now())
+      const top = (key) => saw((d) => d.tabId === tabId && d.frameId === 0 && (seen[key] = true))
+      listeners = [
+        [browser.webNavigation.onBeforeNavigate, top('navigated')],
+        [browser.webNavigation.onHistoryStateUpdated, top('addressChanged')],
+        [browser.webNavigation.onReferenceFragmentUpdated, top('addressChanged')],
+        [browser.tabs.onCreated, saw((t) => t.openerTabId === tabId && seen.newTabs.push(t.id))],
+        [browser.tabs.onRemoved, saw((id) => id === tabId && (seen.closed = true))],
+        ...(windows ? [[browser.windows.onCreated, saw((w) => seen.newWindows.push(w.id))]] : []),
+      ]
+      for (const [event, fn] of listeners) event.addListener(fn)
+    }
+
+    // Until the step is over, or for half a second: the page's own if something is due,
+    // which takes in what a held timer starts, such as a dialog.
+    async function watch(until) {
+      let s = acted && (await ask(rest))
+      for (;;) {
+        until.throwIfAborted()
+        const { left, parsed } = pageOf(tabId)
+        if (seen.closed || (left >= started && parsed)) return
+        const now = Date.now()
+        // A page that the tab is leaving has nothing more to do.
+        const due = s?.due && !s.rested && left < started
+        if (now - done >= (due ? LONG_MS : HALF_MS)) return
+        const calm = s ? Math.min(s.quiet, now - Math.max(done, shown, lastAnswer(tabId, started))) : 0
+        // What it opened is waited for, to tell what that shows.
+        const opening = seen.newWindows.length || seen.newTabs.some((id) => !pageOf(id).parsed)
+        if (calm >= CALM_MS && !due && !opening && !(await coming(started).catch(() => false))) return
+        await pause(calm)
+        if (s) s = await ask(pulse)
+      }
+    }
+
+    // Until the tab's page, whichever that is by now, is done or has had its time (late:
+    // true). fresh: it is a new one, which may have nothing to show yet.
+    async function settled(until) {
+      done ??= Date.now()
+      end = Math.min(done + SETTLE_MS, deadline - READ_MS)
+      for (;;) {
+        until.throwIfAborted()
+        let calm = 0
+        try {
+          const { left, parsed } = pageOf(tabId)
+          if (left >= since && parsed) {
+            if (current !== left) ((current = left), (recs = null))
+            const s = await pulse()
+            const now = Date.now()
+            const answer = Math.max(parsed, lastAnswer(tabId, left, { own: true }))
+            if (now - answer >= HALF_MS) return {}
+            if (now - parsed >= LONG_MS) return { late: true }
+            calm = Math.min(s.quiet, now - Math.max(answer, looked))
+            if (calm >= CALM_MS) return { fresh: true }
+          } else if (!(await coming(since))) {
+            const answer = Math.max(done, lastAnswer(tabId, since))
+            const awaited = answer > Date.now()
+            const answered = !awaited && answer > resting
+            // A page that keeps asking its server gets no further half second in the end.
+            const more = answered && (rests < 2 || Date.now() < done + SETTLE_MS / 2)
+            const s = await (more ? rest() : pulse())
+            calm = Math.min(s.quiet, Date.now() - Math.max(answer, looked))
+            if (calm >= CALM_MS && !s.due) return {}
+            if (s.rested && !awaited && (calm >= CALM_MS || !answered)) return { late: answered }
+          }
+        } catch (e) {
+          if (!again(e)) throw e
+        }
+        if (Date.now() >= end) return { late: true }
+        await pause(calm)
+      }
+    }
+    // Whether to go on after that failed. The page went away, say, or changed as it was
+    // read. A busy one is asked once more.
+    function again(e) {
+      recs = null
+      return (!e.code || e.code === ERRORS.PAGE_TIMEOUT) && ++failed <= 4 && Date.now() < end
+    }
+    // Has the page read by look, once it is done or has had its time (late: true). Of a new
+    // page (fresh: true), look gives nothing while there is nothing to show.
+    async function read(until) {
+      for (;;) {
+        const how = await settled(until)
+        looked = Date.now()
+        try {
+          page = await look({ ...how, signal: until })
+          if (page !== undefined) return page
+        } catch (e) {
+          if (!again(e)) throw e
+        }
+      }
+    }
+    // Waits, but not once the call is cancelled or out of time, nor while a dialog holds the
+    // page up: it may answer meanwhile, but its timers stand still.
+    async function waiting(wait) {
+      signal.throwIfAborted()
+      const over = new AbortController()
+      const time = AbortSignal.timeout(Math.max(0, deadline - Date.now()))
+      const until = AbortSignal.any([signal, time, over.signal])
+      const ended = new Promise((_, reject) =>
+        until.addEventListener('abort', () => reject(Error('the call had no time left for it'))),
+      )
+      return dialogs.whileWaiting(tabId, Promise.race([wait(until), ended])).finally(() => over.abort())
+    }
+
+    return {
+      since,
+      wantsPage: !!look,
+      page: () => page,
+      // turn: runs that in its turn, if it has none yet.
+      read: (turn = (run) => run()) =>
+        unread ? Promise.reject(unread) : waiting((until) => turn(() => read(until))),
+      within: waiting,
+      listen,
+      stop,
+      seen: () => seen,
+      // What happens from now on is told as the step's. What an earlier one left due still
+      // is. The page hears of it at once, so a step sent next finds it watched.
+      start(of = null, { windows = false } = {}) {
+        listen(windows)
+        recs = of
+        const goesOn = started !== undefined
+        started ??= Date.now()
+        before = pulse({ fresh: true, goesOn }).then(
+          () => (acted = recs),
+          () => null,
+        )
+        return before
+      },
+      // The step is done. Gives what the browser and the page showed of it once it is over,
+      // and the page has been read if that is wanted. Before that is waited for, release is
+      // called: it takes no turn at the keyboard. domChanged is null if that can't be told,
+      // and undefined if the page couldn't be asked.
+      async watched(release = () => {}) {
+        done = Date.now()
+        const wait = async (until) => {
+          await before
+          await watch(until)
+          await release()
+          if (look && !seen.closed) await read(until)
+        }
+        await ask(() =>
+          waiting(wait).catch((e) => {
+            if (!e.found) unread = e
+            throw e
+          }),
+        )
+        const same = !changed && acted && recs === acted
+        const told = same && (await ask(() => waiting(() => pulse({ end: true }))))
+        return { ...seen, domChanged: changed || (told || {}).newRoot, ms: Date.now() - started }
+      },
+    }
+  }
+}

@@ -5,13 +5,14 @@
     const {
       budgeted,
       spend,
-      labelsOf,
-      skipTag,
+      rectOf,
+      isSkipped,
       parentOf,
       shadowOf,
       isHidden,
       isDisabled,
       deepActive,
+      frameIdOf,
       textContentOf,
       collapse,
       clip,
@@ -66,7 +67,7 @@
           if (out.length + n.length > LABEL_RAW_MAX) return void (whole = false)
           return void (out += n.data)
         }
-        if (n.nodeType !== 1 || skipTag(n.tagName)) return
+        if (n.nodeType !== 1 || isSkipped(n)) return
         for (let c = n.firstChild; c && whole; c = c.nextSibling) visit(c, depth + 1)
       }
       visit(o, 0)
@@ -123,16 +124,20 @@
         return { ok: false, why: `longer than the field allows (${max} characters)` }
       return { ok: true, normalized: probe.value }
     }
-    // What's at the element's centre, in the composed tree: ok if it's the
-    // element (or inside it, or one of its labels), with the point checked
-    // (CSS pixels in its document's visible area), where a real click goes.
-    function hitCheck(el) {
+    // What in a label takes a click for itself (HTML's interactive content). The label
+    // passes any other click on it on to its control.
+    const OWN_CLICK =
+      ':any-link, audio[controls], button, details, embed, iframe, img[usemap], input, label, select, textarea, video[controls]'
+    // What's at the element's centre, or at another point, in the composed tree: ok if
+    // it's the element (or inside it, or a label that passes the click on to it), with the
+    // point checked (CSS pixels in its document's visible area), where a real click goes.
+    function hitCheck(el, at) {
       const r = el.getBoundingClientRect()
       if (r.width < 1 || r.height < 1) return { ok: false, why: 'it has no visible size' }
       if (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight)
         return { ok: false, why: "it's outside the visible area" }
-      const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1)
-      const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)
+      const x = at?.x ?? Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1)
+      const y = at?.y ?? Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)
       let hit = document.elementFromPoint(x, y)
       for (let i = 0; hit && shadowOf(hit) && i < 50; i++) {
         const inner = shadowOf(hit).elementFromPoint(x, y)
@@ -140,11 +145,11 @@
         hit = inner
       }
       if (!hit) return { ok: false, why: 'nothing is at its position' }
-      const within = (a, b) => {
-        for (let n = b, i = 0; n && i < 10_000; n = parentOf(n), i++) if (n === a) return true
-        return false
+      let own = false
+      for (let n = hit, i = 0; n && i < 10_000; n = parentOf(n), i++) {
+        if (n === el || (!own && n.localName === 'label' && n.control === el)) return { ok: true, x, y }
+        own ||= n.matches(OWN_CLICK)
       }
-      if (within(el, hit) || labelsOf(el).some((l) => within(l, hit))) return { ok: true, x, y }
       return { ok: false, why: `something else covers it (a <${hit.localName}>)` }
     }
     // A control's state, without a password's text: { focused, value?,
@@ -1181,7 +1186,16 @@
           }
           return info
         }),
-      hitCheck: ({ id }) => withElement(id, (el) => budgeted(() => hitCheck(el))),
+      hitCheck: ({ id, at }) => withElement(id, (el) => ({ ...hitCheck(el, at), ratio: devicePixelRatio })),
+      // Where a point of the page in a frame is in this document, by the frame's box here,
+      // or with here: true a point of this one, and whether the frame is what is there.
+      // ratio: the screen's pixels to one of the page in the frame, as that has it.
+      frameAt: ({ id, x, y, here, ratio }) =>
+        withElement(id, (el) => {
+          const box = rectOf(el, true, ratio)
+          const at = here ? { x, y } : { x: box.left + x * box.scaleX, y: box.top + y * box.scaleY }
+          return { ...box, ...at, ...hitCheck(el, at) }
+        }),
       fileState: ({ id }) => withElement(id, (el) => fileState(el)),
       selectedAre: ({ id, optionIds, expect }) =>
         withElement(id, (el) =>
@@ -1189,6 +1203,11 @@
         ),
       // Whether this document, or a frame in it, has the keyboard focus.
       hasFocus: () => document.hasFocus(),
+      // The frame in it that does, if one does.
+      focusedFrame: () => {
+        const el = deepActive()
+        return isFrameElement(el) ? frameIdOf(el) : null
+      },
       // Where this (top) document's visible area is on the screen, in its CSS
       // pixels, and its device pixels per CSS pixel; both count the tab's zoom.
       screen: () => ({

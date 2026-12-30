@@ -38,9 +38,10 @@
     if (el && ids.get(el) === id) ids.delete(el)
   }
   function makeRoom() {
+    const here = document
     for (const [id, e] of els) {
       const el = e.ref.deref()
-      if (!el || !el.isConnected || el.ownerDocument !== document) release(id, e)
+      if (!el || !dom.isIn(el, here)) release(id, e)
     }
     for (const [id, e] of els) {
       if (els.size <= RELEASE_TO || e.used >= reading) break
@@ -74,7 +75,7 @@
     // The element behind a local id, if it's still in this document.
     elementOf(id) {
       const el = els.get(id)?.ref.deref() ?? null
-      return el && el.isConnected && el.ownerDocument === document ? el : null
+      return el && dom.isIn(el) ? el : null
     },
   }
   const withElement = (id, fn) => {
@@ -82,8 +83,17 @@
     return el ? fn(el) : { stale: true }
   }
 
+  // Until this document has been parsed, or is 3 seconds old: a frame may never be done.
+  const parsed = () =>
+    new Promise((done) => {
+      if (document.readyState !== 'loading' || performance.now() >= 3000) return done()
+      addEventListener('DOMContentLoaded', done, { once: true })
+      setTimeout(done, 3000 - performance.now())
+    })
+
   const operations = {
-    snapshot: ({ rootId = null, interactive = false, fewRefs = false, ...budgets }) => {
+    snapshot: async ({ rootId = null, interactive = false, fewRefs = false, ...budgets }) => {
+      await parsed()
       reading++
       const root = rootId == null ? null : reg.elementOf(rootId)
       if (rootId != null && !root) return { stale: true }
@@ -99,7 +109,7 @@
       return out
     },
     viewport: () => dom.viewport(),
-    rect: ({ id, content = false }) => withElement(id, (el) => dom.rectOf(el, !!content)),
+    rect: ({ id, content = false, ratio }) => withElement(id, (el) => dom.rectOf(el, !!content, ratio)),
   }
   // Register only the fixed operations supplied by the isolated scripts.
   for (const factory of [globalThis.__agentBridgeActions, globalThis.__agentBridgeWatch]) {

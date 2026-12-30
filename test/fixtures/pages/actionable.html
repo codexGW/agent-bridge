@@ -7,6 +7,7 @@
 <p>Plain paragraph</p>
 <p onclick="hit(this)" data-x="paragraph|Paragraph with onclick">Paragraph with onclick</p>
 <p contenteditable="true" data-x="paragraph|Editable paragraph">Editable paragraph</p>
+<div contenteditable="true" aria-label="Page editor" data-x="generic|Page editor"><p>Plain part <a href="#in" data-x="link|Link in an editor">Link in an editor</a></p><p contenteditable="true">Editor in an editor</p></div>
 <ul>
   <li>Plain item</li>
   <li tabindex="0" data-x="listitem|Focusable item">Focusable item</li>
@@ -30,7 +31,11 @@
 <label tabindex="0" data-x="LabelText|Focusable label">Focusable label</label>
 <img alt="Plain image" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
 <img alt="Image with onclick" onclick="hit(this)" data-x="image|Image with onclick" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+<video controls role="application" aria-label="Talk" data-x="application|Talk"></video>
+<div contenteditable="true" data-x="generic|"><audio controls role="presentation" aria-label="Jingle" data-x="presentation|Jingle"></audio></div>
+<video aria-label="Plain film" muted></video>
 <section tabindex="-1">Plain target of a skip link</section>
+<div tabindex="0" aria-disabled="true">Plain part that is disabled</div>
 <table>
   <tr><th>Plain header</th><th tabindex="0" role="columnheader button" data-x="columnheader|Sortable header">Sortable header</th></tr>
   <tr><td>Plain cell</td></tr>
@@ -53,6 +58,10 @@
 <script>
   window.hits = [];
   window.hit = (el) => hits.push(el.dataset.x);
+  // What a feed calls a video is no player.
+  const clip = document.createElementNS("urn:feed", "feed:video");
+  clip.setAttribute("controls", "");
+  document.body.append(clip);
   // Only its tabindex marks this day: a listener can't be seen.
   document.querySelector('[data-x="gridcell|15"]').addEventListener("click", (e) => hit(e.target));
 </script>

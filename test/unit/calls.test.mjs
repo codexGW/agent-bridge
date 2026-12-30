@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
+import { answered, watchedPage } from './watched.mjs'
 
 // The clock moves only in settled(), so waits cost no time and always run alike.
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
@@ -17,6 +18,7 @@ function event() {
   return {
     addListener: (fn) => listeners.add(fn),
     removeListener: (fn) => listeners.delete(fn),
+    count: () => listeners.size,
     fire: (value) => {
       for (const fn of listeners) fn(value)
     },
@@ -52,6 +54,8 @@ const dialog = (kind) => ({
   window: tabs[0].title,
 })
 
+const documents = { 10: 'doc10', 20: 'doc20' } // the page each tab shows
+const gone = new Set() // pages in frames, and tabs, that went away
 // What a page, the host or the browser was asked, in order, leaving out most tab
 // and window lookups, which Firefox answers at once. during runs while each
 // answer is waited for, and can give another one.
@@ -59,31 +63,52 @@ let did = []
 let during = null
 let open = []
 let mute = false // the page can't be asked any more
+let aimed // the point of its page that a real click is to reach
 async function answer(name, value, args) {
   did.push(name)
+  if (name === 'realArm') aimed = args
   return (await during?.(name, args)) || value
 }
+const navigation = (name, more) =>
+  browser.webNavigation[name].fire({
+    ...{ tabId: 10, frameId: 0, documentId: documents[10], url, timeStamp: Date.now() },
+    ...more,
+  })
 const loads = (tabId) =>
   setImmediate(() => {
-    const top = { tabId, frameId: 0, documentId: 'new', url }
-    browser.webNavigation.onBeforeNavigate.fire(top)
-    browser.webNavigation.onCommitted.fire(top)
-    browser.webNavigation.onCompleted.fire(top)
+    for (const name of ['onBeforeNavigate', 'onCommitted', 'onDOMContentLoaded', 'onCompleted'])
+      navigation(name, { tabId, documentId: 'new' })
   })
 
-const button = (name) => ({ role: 'button', d: 0, id: 5, name })
+// The page of the tab that is acted on. Its timers take at least a second there while the
+// tab isn't selected or its window is minimized, and its frames come every 20 ms, or then,
+// once it is warmed up, every second. In a minimized window none do.
+let warm = false
+function newPage() {
+  const page = watchedPage({
+    delay: (ms) => Math.max(ms, tabs[0].active && windows[0].state !== 'minimized' ? 0 : 1000),
+    alive: () => web === page,
+  })
+  return page
+}
+let web = newPage()
+
+const button = (name, id = 5) => ({ role: 'button', d: 0, id, name })
 const page = {
   snapshot: { records: [button('Upload')] },
   viewport: { width: 800, height: 600 },
   hitCheck: { ok: true, x: 1, y: 1 },
+  frameAt: { ok: true, x: 11, y: 1, scaleX: 1, scaleY: 1, left: 10, top: 0, width: 90, height: 90, clip: {} },
   screen: { x: 0, y: 0, width: 800, height: 600, ratio: 1 },
   focusedId: 5,
   refocus: true,
-  rest: 0,
-  // The element gets the pointer once its hover has been sent again.
+  // The element gets the pointer once its hover has been sent again, some way (off) from
+  // where it was aimed at.
+  off: 0,
   get realSeen() {
     const again = did.indexOf('hover') !== did.lastIndexOf('hover')
-    return { events: again ? [{ type: 'pointermove' }, { type: 'click' }, { type: 'dblclick' }] : [] }
+    const came = { type: 'pointermove', x: aimed.x + page.off, y: aimed.y + page.off }
+    return { events: again ? [came, { type: 'mousemove' }, { type: 'click' }, { type: 'dblclick' }] : [] }
   },
 }
 const field = { kind: 'text', inputId: 5, selectId: 5, labels: ['One'], chosen: ['one'], current: false }
@@ -106,7 +131,7 @@ const port = api({
       msg.op === 'readFile'
         ? { name: 'a.txt', size: 2, mtimeMs: 0, data: 'YQ==', eof: msg.offset === 1 }
         : { ok: true, focused: true, closed: true, button: 'OK', dialogs: open }
-    await answer(asked[msg.op]?.(msg) ?? msg.op, result)
+    await answer(asked[msg.op]?.(msg) ?? msg.op, result, msg)
     port.onMessage.fire({ type: 'answer', id: msg.id, result })
   },
 })
@@ -118,12 +143,17 @@ function send(method, params, ms = 55_000) {
   return replies.get(id).promise
 }
 const cancelLast = () => port.onMessage.fire({ type: 'cancel', id: calls })
+let drawn = 0
 async function settled(reply) {
   let result
   reply.then((r) => (result = r))
   while (!result) {
     await tick()
     mock.timers.tick(10)
+    if (windows[0].state === 'minimized' || !(tabs[0].active || warm)) continue
+    if (Date.now() < drawn + (tabs[0].active ? 20 : 1000)) continue
+    drawn = Date.now()
+    web.draw()
   }
   return result
 }
@@ -147,6 +177,7 @@ const browser = (globalThis.browser = {
   }),
   tabs: api({
     async get(id) {
+      if (!Number.isInteger(id) || gone.has(id)) throw Error('Invalid tab ID')
       const tab = tabs.find((tab) => tab.id === id) ?? { ...tabs[0], id, windowId: 3 }
       return tab.discarded ? answer('unloaded tab', tab) : tab
     },
@@ -154,6 +185,7 @@ const browser = (globalThis.browser = {
     getZoom: async () => 1,
     captureTab: () => answer('capture', 'data:image/jpeg;base64,'),
     async warmup() {
+      warm = true
       await answer('warmup')
       throw Error('no such window')
     },
@@ -167,21 +199,35 @@ const browser = (globalThis.browser = {
       loads(id)
       return answer('navigate', tabs[0])
     },
-    sendMessage: async (id, { op, args }) => {
+    sendMessage: async (id, { op, args }, { documentId }) => {
+      if (documentId.startsWith('new') && documentId !== (documents[id] ?? 'new')) throw Error('gone')
+      if (gone.has(documentId) || (documentId === 'doc10' && documentId !== documents[10]))
+        throw Error('gone')
       const name = args?.name ?? op
-      if (mute && ['rest', 'snapshot'].includes(name)) return { error: 'no access' }
-      return { value: await answer(name, page[name] ?? {}, args) }
+      if (mute && ['pulse', 'snapshot'].includes(name)) return { error: 'no access' }
+      const pulse = name === 'pulse' && web.pulse(args) // before any step that is sent next
+      const value = (await answer(name, null, { ...args, documentId })) || pulse || (page[name] ?? {})
+      return { value: answered(value) }
     },
   }),
   webNavigation: api({
-    getAllFrames: ({ tabId }) =>
-      answer('frames', [
-        { frameId: 0, parentFrameId: -1, documentId: `doc${tabId}`, url },
+    async getAllFrames({ tabId }) {
+      if (!Number.isInteger(tabId)) throw Error('Invalid tab ID')
+      return answer('frames', [
+        { frameId: 0, parentFrameId: -1, documentId: documents[tabId] ?? 'new', url },
         { frameId: 1, parentFrameId: 0, documentId: `frame${tabId}`, url },
-      ]),
+        { frameId: 2, parentFrameId: 1, documentId: `inner${tabId}`, url },
+        { frameId: 3, parentFrameId: 0, documentId: `closed${tabId}`, url },
+      ])
+    },
   }),
   userScripts: { execute: () => answer('execute', [{ result: 1 }]) },
-  scripting: { executeScript: async () => [{ result: { receiverId: 'receiver' } }] },
+  scripting: {
+    async executeScript({ target }) {
+      if (target.documentIds[0].startsWith('closed')) throw Error('Missing host permission')
+      return [{ result: { receiverId: 'receiver' } }]
+    },
+  },
   webRequest: api(),
   menus: api(),
 })
@@ -191,13 +237,17 @@ globalThis.createImageBitmap = async () => ({ width: 800, height: 600, close() {
 
 await import('../../extension/background.js')
 await tick()
-const ref = /\[ref=(e\d+)\]/.exec((await settled(send('snapshot', { tabId: 10 }))).result)[1]
+let ref // of the button that is acted on
+const look = async () =>
+  ([, ref] = /"Upload" \[ref=(e\d+)\]/.exec((await settled(send('snapshot', { tabId: 10 }))).result))
+await look()
 
 // What only looks, waits or cleans up. Anything else a call asks is a step.
 const harmless = new Set([
   ...['unloaded tab', 'windows', 'dialogs', 'frames', 'capture', 'warmup', 'viewport', 'preflight'],
-  ...['hitCheck', 'screen', 'readState', 'selectedAre', 'fileState', 'settle', 'settleNow', 'rest'],
-  ...['keyCheck', 'hasFocus', 'focusedId', 'fieldFocused', 'realArm', 'realSeen', 'realDisarm', 'unhover'],
+  ...['hitCheck', 'frameAt', 'screen', 'readState', 'selectedAre', 'fileState', 'pulse'],
+  ...['keyCheck', 'hasFocus', 'focusedId', 'focusedFrame', 'fieldFocused'],
+  ...['realArm', 'realSeen', 'realDisarm', 'unhover'],
 ])
 const isStep = (name) => !harmless.has(name)
 // Each call with all its steps.
@@ -322,293 +372,583 @@ test('a call that has begun goes on past its deadline', async () => {
 
 // ---------- the page after an action ----------
 const later = (ms, then) => setTimeout(then, ms)
-const show = (name) => (page.snapshot = { records: [button(name)] })
+// The button that is acted on, and another that tells the states of the page apart.
+const show = (name, more = []) => {
+  page.snapshot = { records: [button('Upload'), button(name, 6), ...more] }
+  web.change()
+}
 const traffic = (name, type, more) =>
   browser.webRequest[name].fire({
-    ...{ requestId: '2', tabId: 10, type, method: 'GET', url, timeStamp: Date.now() },
+    ...{ requestId: '2', tabId: 10, frameId: 0, type, method: 'GET', url, timeStamp: Date.now() },
     ...more,
   })
-const navigation = (name, frameId = 0) =>
-  browser.webNavigation[name].fire({ tabId: 10, frameId, timeStamp: Date.now() })
-const ask = (at, answered) => {
-  later(at, () => traffic('onBeforeRequest', 'xmlhttprequest'))
-  later(answered, () => traffic('onCompleted', 'xmlhttprequest', { statusCode: 200 }))
+const ask = (at, answered, more) => {
+  later(at, () => traffic('onBeforeRequest', 'xmlhttprequest', more))
+  later(answered, () => traffic('onCompleted', 'xmlhttprequest', { statusCode: 200, ...more }))
 }
-// What the page draws in its next frame. As in a background tab, those come once
-// it is warmed up, a second apart.
-let frames = []
-// An action that sets this off, asked to show what changed since a page showing
-// "Before": its result, and how long it took. The page's timers take their time,
-// at least held; a click's watch, half a second.
-async function act(setOff, { method = 'click', step = 'pointerClick', held = 0, ms, ...params } = {}) {
-  page.preflight = field
+// The tab goes to another page, whose DOM is parsed, and then all of it loaded.
+const leave = () => ((tabs[0].status = 'loading'), navigation('onBeforeNavigate'))
+const arrive = (documentId) => {
+  documents[10] = documentId
+  web = newPage()
+  page.snapshot = { records: [root] }
+  navigation('onCommitted')
+}
+const root = { role: 'RootWebArea', d: 0, id: null, name: 'New' }
+const parse = () => navigation('onDOMContentLoaded')
+const load = () => ((tabs[0].status = 'complete'), navigation('onCompleted'))
+// An action that sets this off, asked for the page as it changed since one showing
+// "Before": its result, and how long it took. back: its tab isn't selected. slow: how
+// long the step takes that sets it off. kind: of field.
+async function act(
+  setOff,
+  { method = 'click', step = 'pointerClick', kind, back, slow, ms, snapshot = 'diff', ...params } = {},
+) {
+  page.preflight = { ...field, ...(kind && { kind }) }
+  tabs[0].active = !back
+  web = newPage()
   show('Before')
-  await settled(send('snapshot', { tabId: 10 }))
+  await look()
   did = []
-  const mine = (frames = [])
-  let warm = false
-  const wait = (ms) => new Promise((resolve) => later(Math.max(held, ms), resolve))
-  during = (name, args) => {
-    if (name === step) setOff()
-    if (name === 'warmup' && !warm)
-      for (let ms = 200; ms < 9000; ms += 1000) later(ms, () => mine.splice(0).forEach((draw) => draw()))
-    warm ||= name === 'warmup'
-    if (name === 'settle') return new Promise((resolve) => later(500, resolve))
-    if (name === 'rest') {
-      const drawn = args.frame && new Promise((resolve) => frames.push(() => resolve(Date.now())))
-      return wait(args.ms)
-        .then(() => Promise.race([drawn, wait(1000)]))
-        .then((at) => (at ? Date.now() - at : 0))
-    }
+  warm = false
+  during = (name) => {
+    if (name !== step) return
+    setOff()
+    if (slow) return new Promise((resolve) => later(slow, resolve))
   }
   const start = Date.now()
-  const { result } = await settled(send(method, { ref, ...params, snapshot: 'diff' }, ms))
+  const { result, error } = await settled(send(method, { ref, ...params, snapshot }, ms))
+  const took = Date.now() - start
+  assert.equal(error, undefined)
   during = null
+  const looks = did.filter((name) => name === 'snapshot').length
+  // What is still to come of it does, before the next one.
+  mock.timers.tick(12_000)
   open = []
   mute = false
-  return { result, took: Date.now() - start }
+  Object.assign(tabs[0], { active: true, status: 'complete' })
+  documents[10] = 'doc10'
+  return { result, took, looks }
 }
+const some = 'Some of the page, such as pictures, is still loading.'
+const more = "The page wasn't done yet, so more may show up."
+const noted = ({ snapshot }) => snapshot.split('\n').filter((line) => [some, more].includes(line))
+const shows = ({ snapshot }) => /- button "(?!Upload|Before)(.*?)"/.exec(snapshot)?.[1]
 
-for (const [what, wait, setOff, options] of [
-  ['nothing more', 0, () => show('After')],
+// What an action sets off, when its page is shown, and what that shows.
+for (const [what, at, sees, setOff, options] of [
+  ['nothing', 150, undefined, () => {}],
+  ['a change', 150, 'After', () => show('After')],
+  ['a change a bit later', 270, 'After', () => later(120, () => show('After'))],
+  ['a timer that comes to nothing', 500, undefined, () => web.timer(() => {}, 100)],
+  ['a timer that changes the page', 500, 'After', () => web.timer(() => show('After'), 300)],
+  ['a timer that comes just in time', 500, 'After', () => web.timer(() => show('After'), 480)],
   [
-    'a request',
-    2000,
+    'a timer whose request is told of a moment after the page said that its time was over',
+    950,
+    'After',
     () => {
-      ask(0, 2000)
-      later(2400, () => show('After'))
+      const { pulse } = web
+      web.timer(() => {}, 0)
+      web.pulse = (args) => {
+        const s = pulse(args)
+        if (s.rested) ((web.pulse = pulse), ask(5, 300), later(300, () => show('After')))
+        return s
+      }
+    },
+  ],
+  ['a frame that changes the page', 500, 'After', () => web.frame(() => show('After'))],
+  ['a change, with more due', 500, 'After', () => (show('Working'), web.timer(() => show('After'), 300))],
+  // The longer one comes after its page's own half second.
+  [
+    'timers one after the other',
+    500,
+    'After',
+    () => web.timer(() => (show('After'), web.timer(() => show('Late'), 400)), 300),
+  ],
+  [
+    'an endless animation, by its style alone, and that a timer started',
+    500,
+    'After',
+    () => {
+      const move = () => web.change({ type: 'attributes', attributeName: 'style' })
+      for (let at = 0; at < 2000; at += 20) later(at, move)
+      web.timer(() => show('After'), 300)
     },
   ],
   [
-    'a request whose answer has had its time by the end of a round',
-    1000,
+    'an endless animation, by its style alone',
+    150,
+    undefined,
     () => {
-      ask(650, 700)
-      later(750, () => show('After'))
+      const move = () => web.change({ type: 'attributes', attributeName: 'style' })
+      for (let at = 0; at < 2000; at += 20) later(at, move)
     },
-    { held: 1000 },
   ],
   [
-    "a request answered after a round's frame, and drawn in the next",
-    1800,
+    'changes without end',
+    500,
+    'After',
     () => {
-      ask(850, 900)
-      later(900, () => frames.push(() => show('After')))
+      for (let at = 0; at < 2000; at += 50) later(at, () => show('After'))
+      web.timer(() => {}, 0)
     },
-    { held: 1000 },
+  ],
+  ['a request', 2150, 'After', () => (ask(0, 2000), later(2000, () => show('After')))],
+  [
+    'a request whose answer is worked on for a moment, with a change before',
+    1500,
+    'After',
+    () => (show('Working'), ask(0, 1000), later(1000, () => web.timer(() => show('After'), 300))),
+  ],
+  // Its timers are long over by then.
+  [
+    'a timer, and a request whose answer is shown at once',
+    1150,
+    'After',
+    () => (web.timer(() => {}, 0), ask(0, 1000), later(1000, () => show('After'))),
   ],
   [
-    'a request answered only just before the end of a round',
-    2100,
+    'requests, one after the other',
+    1350,
+    'After',
     () => {
-      ask(700, 900)
-      ask(1700, 1750)
-      later(2100, () => show('After'))
+      for (const at of [0, 400, 800]) ask(at, at + 300, { requestId: `r${at}` })
+      later(1200, () => show('After'))
     },
   ],
   [
     'a request, among more others than the history keeps',
-    2000,
+    2150,
+    'After',
     () => {
       ask(0, 2000)
       for (let i = 0; i < 600; i++)
         later(10, () => traffic('onBeforeRequest', 'image', { requestId: `image${i}` }))
-      later(2400, () => show('After'))
+      later(2000, () => show('After'))
     },
   ],
   [
-    'nothing more, while its history is cleared again and again',
-    0,
+    'a request whose history is cleared again and again',
+    1150,
+    'After',
     () => {
-      show('After')
-      for (let at = 50; at < 3000; at += 100)
+      ask(0, 1000)
+      for (let at = 50; at < 1100; at += 100)
         later(at, () => send('network_requests', { tabId: 10, clear: true }))
+      later(1000, () => show('After'))
     },
   ],
   [
-    'a request answered less than half a second before the end of a round',
-    1240,
-    () => {
-      ask(500, 590)
-      ask(650, 740)
-      later(1230, () => show('After'))
-    },
-  ],
-  [
-    'a request answered as the watch ends',
-    1090,
+    'a request that fails',
+    1150,
+    'After',
     () => {
       traffic('onBeforeRequest', 'xmlhttprequest')
-      later(490, () => traffic('onErrorOccurred', 'xmlhttprequest', { error: 'NS_ERROR' }))
-      later(980, () => show('After'))
+      later(1000, () => (traffic('onErrorOccurred', 'xmlhttprequest', { error: 'NS_ERROR' }), show('After')))
     },
   ],
   [
-    'a stream',
-    3000,
+    'a stream, which is given three seconds',
+    3150,
+    'After',
     () => {
       traffic('onBeforeRequest', 'xmlhttprequest')
       traffic('onResponseStarted', 'xmlhttprequest', { statusCode: 200 })
-      later(2900, () => show('After'))
+      later(2800, () => show('After'))
     },
   ],
   [
     'a stream that begins late',
-    4500,
+    4150,
+    'After',
     () => {
       traffic('onBeforeRequest', 'xmlhttprequest')
       later(4000, () => traffic('onResponseStarted', 'xmlhttprequest', { statusCode: 200 }))
-      later(4450, () => show('After'))
+      later(4000, () => show('After'))
     },
   ],
   [
     'a request that takes seven seconds',
+    7150,
+    'After',
+    () => (ask(0, 7000), later(7000, () => show('After'))),
+  ],
+  [
+    'a request that takes seven seconds, and a timer after it',
     7500,
-    () => {
-      ask(0, 7000)
-      later(7450, () => show('After'))
-    },
+    'After',
+    () => (ask(0, 7000), later(7000, () => web.timer(() => show('After'), 300))),
   ],
   [
-    'a page that loads',
-    2000,
+    'requests, one after the other, the last of which takes until long after',
+    7200,
+    'After',
     () => {
-      tabs[0].status = 'loading'
-      navigation('onBeforeNavigate')
-      later(2000, () => (tabs[0].status = 'complete'))
-      later(2400, () => show('After'))
+      ask(0, 2000)
+      ask(2100, 4000, { requestId: '3' })
+      ask(4100, 7000, { requestId: '4' })
+      later(7050, () => show('After'))
     },
   ],
+  ['nothing, in a background tab', 150, undefined, () => {}, { back: true }],
+  ['a change, in a background tab', 150, 'After', () => show('After'), { back: true }],
   [
-    'a page that has loaded before the watch ends',
-    950,
-    () => {
-      later(350, () => navigation('onBeforeNavigate'))
-      later(450, () => navigation('onCompleted'))
-      later(940, () => show('After'))
-    },
+    'a held timer, with news before',
+    1000,
+    'After',
+    () => (show('Working'), web.timer(() => show('After'), 0)),
+    { back: true, frame: true },
   ],
   [
-    'a page that loads within a round',
-    1200,
-    () => {
-      later(600, () => navigation('onBeforeNavigate'))
-      later(700, () => navigation('onCompleted'))
-      later(1150, () => show('After'))
-    },
-  ],
-  [
-    'a request cleared from the history as soon as it is answered',
-    1450,
-    () => {
-      ask(0, 1010)
-      later(1020, () => send('network_requests', { tabId: 10, clear: true }))
-      later(1450, () => show('After'))
-    },
-  ],
-  [
-    'a request answered and cleared from the history before the watch ends',
-    1090,
-    () => {
-      ask(100, 480)
-      later(490, () => send('network_requests', { tabId: 10, clear: true }))
-      later(980, () => show('After'))
-    },
-  ],
-  [
-    'frames, one with a request and one with its answer',
-    1800,
+    'a held timer that asks the server',
+    3000,
+    'After',
     () =>
-      frames.push(() => {
-        traffic('onBeforeRequest', 'xmlhttprequest')
-        later(100, () => {
-          traffic('onCompleted', 'xmlhttprequest', { statusCode: 200 })
-          frames.push(() => show('After'))
-        })
-      }),
+      web.timer(() => {
+        ask(0, 1000)
+        later(1000, () => web.timer(() => show('After'), 0))
+      }, 0),
+    { back: true, frame: true },
+  ],
+  [
+    'a frame, in a background tab',
+    1000,
+    'After',
+    () => web.frame(() => show('After')),
+    { back: true, frame: true },
+  ],
+  // Other pages.
+  [
+    'a new page',
+    550,
+    'New',
+    () => {
+      leave()
+      later(300, () => arrive('new1'))
+      later(400, () => (show('New'), parse(), load()))
+    },
+  ],
+  [
+    'a page from the back/forward cache, which is not parsed again',
+    460,
+    'New',
+    () => {
+      leave()
+      later(300, () => arrive('back'))
+      later(310, () => (show('New'), load()))
+    },
+  ],
+  [
+    'a new page whose pictures take long',
+    550,
+    'New',
+    () => {
+      leave()
+      later(300, () => arrive('new2'))
+      later(400, () => (show('New'), parse()))
+    },
+    { note: some },
+  ],
+  [
+    'a new page that asks its server',
+    1110,
+    'New',
+    () => {
+      leave()
+      later(300, () => arrive('new3'))
+      later(400, () => (show('Loading'), parse()))
+      ask(410, 900)
+      // A frame's own requests are not waited for.
+      ask(420, 5000, { requestId: 'ad', frameId: 7, parentFrameId: 0 })
+      later(960, () => show('New')) // after working on the answer
+    },
+    { note: some },
+  ],
+  [
+    'a new page that is empty at first',
+    850,
+    'New',
+    () => {
+      leave()
+      later(300, () => arrive('new4'))
+      later(400, parse)
+      later(700, () => show('New'))
+    },
+    { note: some, most: 3 },
+  ],
+  [
+    'a new page that never rests',
+    900,
+    'New',
+    () => {
+      leave()
+      later(300, () => arrive('new5'))
+      later(400, () => (show('New'), parse()))
+      for (let at = 410; at < 3000; at += 50) later(at, () => web.change())
+    },
+    { note: some },
+  ],
+  [
+    'a new page whose server is slow',
+    3400,
+    'New',
+    () => {
+      leave()
+      later(300, () => arrive('new6'))
+      later(400, () => (show('New'), parse()))
+      ask(350, 9000)
+    },
+    { note: more },
+  ],
+  [
+    'a page that sends the tab on',
+    650,
+    'New',
+    () => {
+      leave()
+      later(100, () => arrive('stop'))
+      later(120, () => (show('Stop'), parse()))
+      later(200, leave)
+      later(400, () => arrive('new7'))
+      later(500, () => (show('New'), parse(), load()))
+    },
+  ],
+  [
+    'pages that each send the tab on',
+    1250,
+    'New',
+    () => {
+      leave()
+      for (let i = 0; i < 6; i++) {
+        later(200 * i + 100, () => (arrive(`new3${i}`), show(i < 5 ? 'Stop' : 'New'), parse()))
+        later(200 * i + 200, i < 5 ? leave : load)
+      }
+    },
+  ],
+  [
+    'a new page as whose document comes in, the tab counts as loaded for a moment',
+    700,
+    'New',
+    () => {
+      leave()
+      later(300, () => (tabs[0].status = 'complete'))
+      later(330, () => (tabs[0].status = 'loading'))
+      later(500, () => arrive('new8'))
+      later(550, () => (show('New'), parse(), load()))
+    },
+  ],
+  [
+    'a download, for which the page stays',
+    430,
+    undefined,
+    () => {
+      leave()
+      later(300, () => (tabs[0].status = 'complete'))
+    },
   ],
 ])
   test(`an action's page is shown once what it set off is done: ${what}`, async () => {
-    const { result, took } = await act(setOff, options)
-    assert.match(result.snapshot, /\+ - button "After".*\n- - button "Before"/)
-    assert.ok(took >= wait && took <= wait + 1100, `${took} ms`)
+    const { note, frame, most = 1, ...rest } = options ?? {}
+    const { result, took, looks } = await act(setOff, rest)
+    assert.equal(shows(result), sees)
+    // Reading a page costs it time, so that isn't tried without need.
+    assert.ok(looks <= most, `${looks} looks`)
+    // The next frame of a tab that isn't selected can take another second.
+    assert.ok(took >= at && took <= at + 100 + (frame ? 1000 : 0), `${took} ms`)
     // Where the tab and the user are is told once, above the page.
-    assert.match(result.snapshot, /^The user is on this tab now\.\nTab 10: Tab 10\nURL: /)
+    assert.match(result.snapshot, /^The user is on .*\nTab 10: Tab 10\nURL: /)
     assert.deepEqual(Object.keys(result), ['tabId', 'done', 'verified', 'note', 'observed', 'snapshot'])
-    assert.deepEqual(noted(result), [])
+    assert.deepEqual(noted(result), note ? [note] : [])
   })
 
 test('a page still loading from before an action is not waited for, and its header says so', async () => {
   const { result, took } = await act(() => {
     tabs[0].status = 'loading'
-    navigation('onBeforeNavigate', 1) // a frame in it
+    navigation('onBeforeNavigate', { frameId: 1 }) // a frame in it
     show('After')
   })
-  tabs[0].status = 'complete'
-  assert.deepEqual(noted(result), [loading])
-  assert.match(result.snapshot, /\+ - button "After"/)
-  assert.ok(took <= 1000, `${took} ms`)
+  assert.deepEqual(noted(result), [some])
+  assert.equal(shows(result), 'After')
+  assert.ok(took <= 250, `${took} ms`)
 })
 
-test('an action that does not watch the page gives it half a second too', async () => {
-  const setOff = () => later(490, () => show('After'))
-  // Without a deadline it has a minute.
-  const { result, took } = await act(setOff, { method: 'type', step: 'input', text: 'a', ms: null })
-  assert.match(result.snapshot, /\+ - button "After"/)
-  assert.ok(took >= 500 && took <= 700, `${took} ms`)
-  const [left] = AbortSignal.timeout.mock.calls.at(-1).arguments
-  assert.ok(left > 59_000 && left <= 60_000, `${left} ms`)
+test('an action that does not watch the page has it followed all the same', async () => {
+  for (const [method, step, params] of [
+    ['type', 'input', { text: 'a' }],
+    ['select_option', 'change', { option: 'one' }],
+    ['upload_file', 'setFiles', { paths: ['/a.txt'] }],
+    ['evaluate', 'execute', { tabId: 10, expression: '1' }],
+    ['navigate', 'navigate', { tabId: 10, url }],
+  ])
+    for (const [at, setOff] of [
+      [150, () => show('After')],
+      [500, () => web.timer(() => show('After'), 300)],
+    ]) {
+      if (method === 'navigate' && at === 150) continue
+      // Without a deadline it has a minute.
+      const { result, took } = await act(setOff, { method, step, ...params, ms: null })
+      const [left] = AbortSignal.timeout.mock.calls.at(-1).arguments
+      if (method === 'navigate') {
+        assert.equal(result.loaded, true)
+        continue
+      }
+      assert.equal(shows(result), 'After', method)
+      assert.ok(took >= at && took <= at + 130, `${method}: ${took} ms`)
+      assert.ok(left > 59_000 && left <= 60_000, `${left} ms`)
+    }
 })
 
-test('a minimized window, whose tabs may get no frame for long, is not waited for', async () => {
+test('an action that takes long has its page followed from its end', async () => {
+  const code = { method: 'evaluate', step: 'execute', tabId: 10, expression: '1' }
+  for (const [slow, answered, params] of [
+    [1000, 0, code],
+    [9900, 1000, code],
+    [12_000, 0, code],
+    // What the end of its last step sets off shows a moment later.
+    [300, 400, { method: 'type', step: 'change', text: 'a' }],
+  ]) {
+    const setOff = () => {
+      if (answered) ask(slow + 100, slow + answered)
+      later(slow + (answered || 100), () => show('After'))
+    }
+    const { result, took } = await act(setOff, { ...params, slow })
+    assert.equal(shows(result), 'After')
+    assert.deepEqual(noted(result), [])
+    const at = slow + (answered || 100) + 150
+    assert.ok(took >= at && took <= at + 100, `${took} ms`)
+  }
+})
+
+test('a minimized window holds the timers of its selected tab too, and no frame is waited for there', async () => {
   windows[0].state = 'minimized'
-  const { result, took } = await act(() => frames.push(() => show('Drawn')))
+  const { result, took } = await act(() => {
+    show('Working')
+    web.timer(() => show('After'), 0)
+    web.frame(() => show('Drawn'))
+  })
   windows[0].state = 'normal'
-  assert.match(result.snapshot, /\nNo changes since the last snapshot /)
-  assert.ok(took <= 800, `${took} ms`)
+  assert.equal(shows(result), 'After')
+  assert.ok(took >= 1000 && took <= 1100, `${took} ms`)
 })
 
-test("a background tab's held timers run before its page is shown", async () => {
-  // One of them asks the server for what is shown.
-  const setOff = () =>
-    later(1000, () => {
-      traffic('onBeforeRequest', 'xmlhttprequest')
-      later(1000, () => traffic('onCompleted', 'xmlhttprequest', { statusCode: 200 }))
-      later(1010, () => show('After'))
+test('a page too busy to answer for some seconds is asked again', async () => {
+  const work = () => {
+    show('Working')
+    later(100, () => {
+      const over = Date.now() + 5500
+      during = (name) =>
+        name === 'pulse' && Date.now() < over
+          ? new Promise((resolve) => later(over - Date.now(), resolve))
+          : undefined
+      show('After')
     })
-  const { result, took } = await act(setOff, { held: 1000 })
-  assert.match(result.snapshot, /\+ - button "After"/)
-  assert.ok(took >= 2000 && took <= 3400, `${took} ms`)
+  }
+  for (const params of [
+    { method: 'evaluate', step: 'execute', tabId: 10, expression: '1' },
+    { method: 'type', step: 'change', text: 'a' },
+  ]) {
+    const { result, took } = await act(work, params)
+    assert.equal(shows(result), 'After')
+    assert.ok(took >= 5600 && took <= 5800, `${took} ms`)
+  }
+  // One that never does is given up after its 10 seconds.
+  const hang = () => (during = (name) => (name === 'pulse' ? new Promise(() => {}) : undefined))
+  const { result, took } = await act(hang, { method: 'type', step: 'change', text: 'a' })
+  assert.match(result.snapshotSkipped, /^the page didn't answer within 5 s/)
+  assert.ok(took >= 10_000 && took <= 10_100, `${took} ms`)
 })
 
-const loading = 'The page is still loading.'
-const more = 'The page was still loading or waiting for a server, so more may show up.'
-const noted = ({ snapshot }) => snapshot.split('\n').filter((line) => [loading, more].includes(line))
+test("a page that can't be read is read again a moment later", async () => {
+  const { result, took } = await act(() => {
+    page.snapshot = {}
+    later(300, () => show('After'))
+  })
+  assert.equal(shows(result), 'After')
+  assert.ok(took >= 450 && took <= 500, `${took} ms`)
+})
+
+test('a page that is closed to add-ons is not asked again and again', async () => {
+  const { executeScript } = browser.scripting
+  let tries = 0
+  browser.scripting.executeScript = async () => (tries++, [])
+  const { result } = await act(() => {
+    leave()
+    later(100, () => (arrive('closed'), parse(), load()))
+  })
+  browser.scripting.executeScript = executeScript
+  assert.match(result.snapshotSkipped, /^Firefox doesn't let add-ons into the page in tab 10/)
+  assert.equal(tries, 1)
+})
+
+test('what an action in a frame changes in the page around it is seen', async () => {
+  const inside = 'frame10'
+  page.preflight = field
+  web = newPage()
+  during = (name, { documentId } = {}) => {
+    const records = documentId === inside ? [button('Inside')] : [{ role: 'Iframe', d: 0, id: 6, frame: 1 }]
+    if (name === 'snapshot') return { records }
+  }
+  const { result: before } = await settled(send('snapshot', { tabId: 10 }))
+  const [, target] = /"Inside" \[ref=(e\d+)\]/.exec(before)
+  during = (name, { documentId, fresh } = {}) => {
+    if (name === 'pointerClick') web.change()
+    if (name === 'pulse' && documentId === inside) return { changed: false, quiet: 1000, due: false }
+    // It is busy as the click comes.
+    if (name === 'pulse' && fresh) return new Promise((resolve) => later(100, resolve))
+  }
+  const { result } = await settled(send('click', { ref: target }))
+  during = null
+  assert.equal(result.observed.domChanged, true)
+  assert.ok(result.observed.watchedMs <= 300, `${result.observed.watchedMs} ms`)
+})
+
+test('an element whose frame goes away leaves the page around it to be waited for', async () => {
+  const inside = 'frame10'
+  page.preflight = field
+  web = newPage()
+  const read = (name, args) => {
+    if (name !== 'snapshot') return
+    if (args.documentId === inside) return { records: [button('Inside')] }
+    return { records: [{ role: 'Iframe', d: 0, id: 6, frame: 1 }, button(shown, 7)] }
+  }
+  let shown = 'Before'
+  during = read
+  const { result: before } = await settled(send('snapshot', { tabId: 10 }))
+  during = (name, args) => {
+    if (name === 'pointerClick') {
+      navigation('onBeforeNavigate', { frameId: 1 })
+      gone.add(inside)
+      ask(0, 1000)
+      later(1000, () => ((shown = 'After'), web.change()))
+    }
+    return read(name, args)
+  }
+  const start = Date.now()
+  const [, target] = /"Inside" \[ref=(e\d+)\]/.exec(before)
+  const { result } = await settled(send('click', { ref: target, snapshot: 'full' }))
+  during = null
+  gone.clear()
+  assert.equal(result.snapshotSkipped, undefined)
+  assert.match(result.snapshot, /"After"/)
+  assert.equal(result.observed.navigated, false)
+  assert.ok(Date.now() - start >= 1150 && Date.now() - start <= 1300, `${Date.now() - start} ms`)
+})
+
 test('an action waits some 10 seconds at most for its page, and says if that was not done', async () => {
   const asks = () => traffic('onBeforeRequest', 'xmlhttprequest')
-  for (const [note, setOff] of [
-    [more, asks],
-    [
-      more,
-      () => {
-        ask(0, 10_300)
-        later(10_400, asks)
-      },
-    ],
-    [
-      loading,
-      () => {
-        tabs[0].status = 'loading'
-        navigation('onBeforeNavigate')
-      },
-    ],
+  for (const [setOff, at, ms] of [
+    [asks, 10_000],
+    [() => (ask(0, 10_300), later(10_400, asks)), 10_000],
+    [leave, 10_000],
+    // A second of the call's time is kept to read it.
+    [asks, 4000, 5000],
   ]) {
-    const { result, took } = await act(() => (show('Working'), setOff()))
+    const { result, took } = await act(() => (show('Working'), setOff()), { ms })
     traffic('onErrorOccurred', 'xmlhttprequest', { error: 'NS_ERROR' })
-    tabs[0].status = 'complete'
-    assert.deepEqual(noted(result), [note])
-    assert.match(result.snapshot, /\+ - button "Working"/)
-    assert.ok(took >= 10_000 && took <= 11_500, `${took} ms`)
+    assert.deepEqual(noted(result), [more])
+    assert.equal(shows(result), 'Working')
+    assert.ok(took >= at && took <= at + 200, `${took} ms`)
   }
 })
 
@@ -617,34 +957,910 @@ test('a page that keeps asking for more is shown after half of that', async () =
   const poll = () => {
     if (!asking) return
     ask(0, 100)
-    later(400, poll)
+    web.timer(poll, 0)
   }
-  const { result, took } = await act(() => (show('Polling'), poll()), { held: 1000 })
+  const { result, took } = await act(() => (show('Polling'), poll()), { back: true })
   asking = false
-  assert.match(result.snapshot, /\+ - button "Polling"/)
+  assert.equal(shows(result), 'Polling')
   assert.deepEqual(noted(result), [more])
-  assert.ok(took >= 5000 && took <= 7500, `${took} ms`)
+  assert.ok(took >= 5000 && took <= 7200, `${took} ms`)
 })
 
 test("an action whose page can't be shown keeps its result and says why", async () => {
-  for (const [why, setOff, ms] of [
-    [/^a dialog is open/, () => (open = [dialog('alert')])],
-    [/^the page in tab 10 is waiting for a alert dialog/, () => later(650, () => (open = [dialog('alert')]))],
+  const alert = () => (open = [dialog('alert')])
+  const waits = () => traffic('onBeforeRequest', 'xmlhttprequest')
+  for (const [why, setOff, options, most = 1000] of [
+    [/^a dialog is open/, alert, undefined, 130],
+    // The page answers all the same, but its timers stand still.
+    [/^a dialog is open/, () => (show('Working'), waits(), later(550, alert))],
+    [/^a dialog is open/, () => (waits(), later(550, alert)), { method: 'type', step: 'input', text: 'a' }],
     [/^the page reader gave a malformed answer$/, () => (page.snapshot = {})],
     [/^the page couldn't be read: no access$/, () => (mute = true)],
-    [/^the call had no time left for it$/, () => traffic('onBeforeRequest', 'xmlhttprequest'), 3000],
   ]) {
-    const { result, took } = await act(setOff, { ms })
+    const { result, took } = await act(setOff, options)
     traffic('onErrorOccurred', 'xmlhttprequest', { error: 'NS_ERROR' })
     assert.match(result.snapshotSkipped, why)
     assert.equal(result.snapshot, undefined)
-    assert.match(result.done, /^clicked/)
+    assert.match(result.done, /^clicked|^typed/)
     assert.equal(result.url, tabs[0].url)
-    assert.ok(took <= (ms ?? 1000) + 10, `${took} ms`)
+    // What to do about a dialog is told as ever.
+    const { dialog, next } = result
+    if (`${why}`.includes('dialog')) assert.match(`${dialog.kind}: ${next}`, /^alert: .* call handle_dialog/)
+    else assert.deepEqual([dialog, next], [undefined, undefined])
+    assert.ok(took <= most, `${took} ms`)
+    // The page isn't asked any more then.
+    did = []
+    for (let i = 0; i < 20; i++) {
+      await tick()
+      mock.timers.tick(50)
+    }
+    assert.ok(!did.includes('pulse') && !did.includes('snapshot'), did.join(' '))
     // The end of its time, some time after its reply, is no error either.
     mock.timers.tick(60_000)
     await tick()
   }
+})
+
+test('a page that is still coming in is waited for before it is read, or all of it before a picture', async () => {
+  const none = () => {}
+  let busy = 0
+  during = (name) =>
+    name === 'pulse' && Date.now() < busy
+      ? new Promise((resolve) => later(busy - Date.now(), resolve))
+      : undefined
+  for (const [method, at, what, comes, params, ms] of [
+    ['snapshot', 550, 'New', () => (show('New'), parse())],
+    ['snapshot', 3400, 'New', () => (show('New'), parse(), ask(0, 9000))],
+    ['snapshot', 10_000, 'Old', none], // the page it was is still there
+    ['snapshot', 2000, 'Old', none, null, 3000], // a second is kept to read it
+    ['snapshot', 5550, 'New', () => (show('New'), parse(), (busy = Date.now() + 5150))],
+    ['screenshot', 3000, null, () => (parse(), later(2600, load))],
+    ['screenshot', 10_000, null, none],
+    ['screenshot', 400, 'dialog', () => (open = [dialog('alert')])],
+    // A part of a page was seen there before, so it is read as it is.
+    ['snapshot', 0, 'Old', none, () => ({ ref })],
+  ]) {
+    web = newPage()
+    show('Old')
+    await look()
+    did = []
+    const start = Date.now()
+    leave()
+    if (comes !== none) {
+      later(300, () => arrive('new20'))
+      later(400, comes)
+    }
+    const { result, error } = await settled(send(method, { tabId: 10, ...params?.() }, ms))
+    const took = Date.now() - start
+    assert.equal(error?.code, what === 'dialog' ? 'DIALOG_OPEN' : undefined)
+    if (what && !error) assert.equal(shows({ snapshot: result }), what)
+    assert.ok(took >= at && took <= at + (error ? 300 : 60), `${took} ms`)
+    open = []
+    mock.timers.tick(12_000)
+    load()
+    documents[10] = 'doc10'
+  }
+  during = null
+})
+
+test('a page that has long been coming in is not waited for anew', async () => {
+  web = newPage()
+  show('Old')
+  await look()
+  leave()
+  mock.timers.tick(8000)
+  const start = Date.now()
+  const { result } = await settled(send('snapshot', { tabId: 10 }))
+  const took = Date.now() - start
+  assert.deepEqual(noted({ snapshot: result }), [more])
+  assert.ok(took >= 2000 && took <= 2050, `${took} ms`)
+  load()
+})
+
+test('a page that gives way to another as it is read is read again', async () => {
+  for (const snapshot of ['diff', 'full']) {
+    let reads = 0
+    page.preflight = field
+    web = newPage()
+    show('Before')
+    await look()
+    during = (name) => {
+      if (name === 'pointerClick') show('Old')
+      if (name !== 'snapshot' || ++reads > 2) return
+      leave()
+      arrive(`new9${reads}`)
+      show(reads < 2 ? 'Old' : 'New')
+      later(50, () => (parse(), load()))
+    }
+    const { result } = await settled(send('click', { ref, snapshot }))
+    during = null
+    documents[10] = 'doc10'
+    assert.equal(shows(result), 'New')
+    assert.equal(result.snapshotSkipped, undefined)
+  }
+})
+
+test('a page that came in and gave way to an error page before it was read is no loaded one', async () => {
+  const address = 'about:neterror?e=connectionFailure&d=Refused'
+  const failing = () => {
+    leave()
+    later(100, () => {
+      arrive('error')
+      for (const name of ['onCommitted', 'onDOMContentLoaded']) navigation(name, { url: address })
+    })
+  }
+  const params = { method: 'navigate', step: 'navigate', tabId: 10, url }
+  const { result } = await act(() => later(50, failing), params)
+  assert.equal(result.loaded, false)
+  assert.equal(result.error, 'connectionFailure: Refused')
+})
+
+test('nothing is looked for over a tab that has closed', async () => {
+  did = []
+  during = (name) => void (name === 'close' && gone.add(40))
+  const { result } = await settled(send('close_tab', { tabId: 40 }))
+  during = null
+  gone.clear()
+  assert.equal(result.gone, true)
+  assert.ok(!did.slice(did.indexOf('close')).includes('dialogs'))
+})
+
+test('what a call returns with its page tells of all that came until that was done', async () => {
+  const opens = () => browser.tabs.onCreated.fire({ id: 40, openerTabId: 10 })
+  // A timer of the page that takes it back, once its server has answered.
+  let checked
+  const setOff = () => {
+    checked = true
+    show('Saving')
+    ask(0, 2000)
+    later(2000, () => web.timer(() => ((checked = false), opens(), show('Refused')), 300))
+  }
+  const state = { get: () => ({ checked }), configurable: true }
+  Object.defineProperty(page, 'readState', state)
+  for (const [snapshot, sees] of [
+    ['full', [false, 1, 'Refused']],
+    [null, [true, 0, undefined]],
+  ]) {
+    const { result } = await act(setOff, { method: 'set_checked', checked: true, snapshot })
+    assert.equal(result.verified, sees[0])
+    assert.equal(result.observed.newTabs.length, sees[1])
+    if (snapshot) assert.equal(shows(result), sees[2])
+  }
+  delete page.readState
+  // So do the tabs that code opened.
+  const params = { method: 'evaluate', step: 'execute', tabId: 10, expression: '1' }
+  const { result } = await act(() => (show('Working'), web.timer(opens, 300)), params)
+  assert.deepEqual(
+    result.newTabs.map((t) => t.tabId),
+    [40],
+  )
+})
+
+test('what was set is read back once the page is done, if that is wanted', async () => {
+  let set
+  const state = {
+    get: () => ({
+      ...{ matchesSet: set, matched: set, file: true, files: set ? [{ name: 'a.txt', size: 2 }] : [] },
+      ...{ editable: true, text: set ? 'a' : 'b', stored: set ? 'a' : 'b' },
+    }),
+    configurable: true,
+  }
+  const reads = ['readState', 'selectedAre', 'fileState']
+  page.insertText = { applied: true, before: { stored: 'b', start: 0, end: 1 } }
+  const takesBack = () => {
+    set = true
+    web.timer(() => ((set = false), show('Refused')), 300)
+  }
+  // Another element is there instead, which may hold anything.
+  const replaces = () => {
+    set = true
+    web.timer(() => {
+      show('Replaced')
+      for (const op of reads) Object.defineProperty(page, op, { value: { stale: true }, configurable: true })
+    }, 300)
+  }
+  // By then there is nothing more to read: it was right, or the page had changed it already.
+  const goesOn = () => {
+    set = true
+    leave()
+    later(100, () => (arrive('new50'), show('New'), parse(), load()))
+  }
+  const changesAndGoesOn = () => (goesOn(), (set = false))
+  for (const [method, step, params] of [
+    ['type', 'change', { text: 'a' }],
+    ['type', 'insertText', { text: 'a', kind: 'editable' }],
+    ['select_option', 'change', { option: 'one' }],
+    ['upload_file', 'change', { paths: ['/a.txt'] }],
+  ])
+    for (const [setOff, snapshot, verified, sees] of [
+      [takesBack, 'full', false, 'Refused'],
+      [replaces, 'full', false, 'Replaced'],
+      [takesBack, null, true],
+      [goesOn, 'full', true, 'New'],
+      [changesAndGoesOn, 'full', false, 'New'],
+    ]) {
+      for (const op of reads) Object.defineProperty(page, op, state)
+      const { result } = await act(setOff, { method, step, ...params, snapshot })
+      assert.equal(result.verified, verified, `${method}, ${snapshot}`)
+      assert.equal(/^Its element has left the page since/.test(result.note), setOff === replaces, method)
+      const once = [goesOn, changesAndGoesOn].includes(setOff)
+      assert.equal(/\bThat is how it was right after: /.test(result.note), once, method)
+      const why = /^The (page|editor) changed|^The file input doesn't hold exactly/
+      assert.equal(why.test(result.note), !verified && setOff !== replaces, method)
+      if (snapshot) assert.equal(shows(result), sees)
+      // Without its page that isn't read twice.
+      const last = did.slice(did.lastIndexOf(step))
+      if (!snapshot) assert.equal(last.filter((name) => reads.includes(name)).length, 1)
+    }
+  // A box whose click has another take its place, or leads to another page.
+  for (const [setOff, note] of [
+    [replaces, /^Its element has left the page since/],
+    [goesOn, /^Whether one click left it checked isn't known: its page went away/],
+  ]) {
+    for (const op of reads) Object.defineProperty(page, op, state)
+    const { result } = await act(setOff, { method: 'set_checked', checked: true, snapshot: 'full' })
+    assert.equal(result.verified, false)
+    assert.match(result.note, note)
+  }
+  // Enter may well empty the field, so that is read before.
+  for (const op of reads) Object.defineProperty(page, op, state)
+  const sent = { method: 'type', step: 'pressEnter', text: 'a', submit: true, snapshot: 'full' }
+  set = true
+  const { result } = await act(() => ((set = false), show('Sent')), sent)
+  assert.deepEqual([result.verified, shows(result)], [true, 'Sent'])
+  for (const op of [...reads, 'insertText']) delete page[op]
+})
+
+test('an element that the page takes away as it hears of its input is told, with the page', async () => {
+  const left = ['readState', 'selectedAre', 'fileState', 'change', 'pressEnter']
+  const takesAway = () => {
+    for (const op of left) if (op !== did.at(-1)) page[op] = { stale: true }
+    show('Taken away')
+  }
+  page.insertText = { applied: true, before: { stored: '', start: 0, end: 0 } }
+  for (const [method, steps, params] of [
+    ['type', ['input', 'change'], { text: 'a' }],
+    ['type', ['input', 'change'], { text: 'a', submit: true }],
+    ['type', ['insertText'], { text: 'a', kind: 'editable', submit: true }],
+    ['select_option', ['input', 'change'], { option: 'one' }],
+    ['upload_file', ['input', 'change'], { paths: ['/a.txt'] }],
+  ])
+    for (const step of steps)
+      for (const snapshot of ['full', null]) {
+        for (const op of left) delete page[op]
+        const { result } = await act(takesAway, { method, step, ...params, snapshot })
+        assert.equal(result.verified, false, method)
+        assert.match(result.note, /^Its element has left the page since/)
+        if (snapshot) assert.equal(shows(result), 'Taken away')
+        assert.equal(/^no: its element left the page before Enter/.test(result.submitted), !!params.submit)
+        assert.ok(!did.includes('pressEnter') && !/Enter/.test(result.done), result.done)
+        if (method === 'upload_file')
+          assert.ok(result.done.endsWith(step === 'input' ? 'fired input' : 'fired input and change'))
+      }
+  for (const op of [...left, 'insertText']) delete page[op]
+})
+
+test('what was set in a frame that the page then takes out is not verified', async () => {
+  const [inside, top] = ['frame10', documents[10]]
+  page.preflight = field
+  page.readState = { matchesSet: true }
+  const frame = (frameId, documentId) => ({ frameId, documentId, url, parentFrameId: frameId - 1 })
+  for (const [what, then, verified] of [
+    ['takes it out', [frame(0, top)], false],
+    ['puts another in its place', [frame(0, top), frame(9, 'frame40')], false],
+    // By then there is nothing more to read, and it was right.
+    ['has it go on to another page', [frame(0, top), frame(1, 'frame40')], true],
+    ['goes on to another page itself', [frame(0, 'new52')], true],
+    ['closes', null, true],
+  ]) {
+    web = newPage()
+    let frames = [frame(0, top), frame(1, inside)]
+    during = (name, { documentId } = {}) => {
+      if (name === 'frames' && !frames) throw Error('Invalid tab ID')
+      if (name === 'frames') return frames
+      if (name === 'snapshot')
+        return {
+          records: [
+            documentId === top && frames[1]
+              ? { role: 'Iframe', d: 0, id: 6, frame: frames[1].frameId }
+              : button('Inside'),
+          ],
+        }
+      if (name === 'change') web.timer(() => ((frames = then), gone.add(inside), web.change()), 300)
+    }
+    const { result: before } = await settled(send('snapshot', { tabId: 10 }))
+    const [, target] = /"Inside" \[ref=(e\d+)\]/.exec(before)
+    const { result, error } = await settled(send('type', { ref: target, text: 'a', snapshot: 'full' }))
+    during = null
+    gone.clear()
+    assert.equal(error, undefined, what)
+    assert.equal(result.verified, verified, what)
+    assert.match(
+      result.note,
+      verified ? /^That is how it was right after: / : /^Its element has left the page/,
+    )
+  }
+  delete page.readState
+})
+
+test('a page is done only once all is that the steps before the last set off', async () => {
+  for (const [step, params] of [
+    ['input', { method: 'type', text: 'a', submit: true }],
+    ['hover', { real: true }],
+  ]) {
+    const { result, took } = await act(
+      () => {
+        if (did.filter((name) => name === step).length === (params.real ? 2 : 1))
+          web.timer(() => show('Found'), 300)
+      },
+      { step, slow: 100, ...params },
+    )
+    assert.equal(shows(result), 'Found', step)
+    assert.ok(took <= (params.real ? 1200 : 700), `${took} ms`)
+    // It was watched from the first of them.
+    assert.ok(params.real || result.observed.watchedMs >= took - 50, `${result.observed.watchedMs} ms`)
+  }
+})
+
+test('what a new page does until it has something to show is told too', async () => {
+  const { result } = await act(() => {
+    leave()
+    later(100, () => (arrive('new51'), parse()))
+    later(400, () => (show('New'), navigation('onReferenceFragmentUpdated')))
+  })
+  assert.equal(shows(result), 'New')
+  assert.equal(result.observed.addressChanged, true)
+  assert.ok(result.observed.watchedMs >= 400, `${result.observed.watchedMs} ms`)
+})
+
+test('the page of a call that did not watch it is waited for from its end', async () => {
+  const answered = (then) => (name) => {
+    if (name !== 'answerDialog') return
+    open = []
+    then()
+  }
+  const answer = () => {
+    open = [dialog('alert')]
+    return settled(send('handle_dialog', { tabId: 10, accept: true, snapshot: 'full' }))
+  }
+  // Though a click before had it watched, and it has been calm for long since.
+  page.preflight = field
+  web = newPage()
+  show('Before')
+  during = null
+  await settled(send('click', { ref }))
+  mock.timers.tick(1000)
+  during = answered(() => later(100, () => show('After')))
+  const { result } = await answer()
+  assert.equal(shows(result), 'After')
+  // It may well ask something else.
+  during = answered(() => {
+    ask(0, 1000)
+    later(300, () => (open = [dialog('confirm')]))
+  })
+  const { result: other } = await answer()
+  open = []
+  during = null
+  assert.match(other.snapshotSkipped, /^a dialog is open/)
+  assert.deepEqual([other.dialog.kind, other.dialogClosed], ['confirm', true])
+  mock.timers.tick(12_000)
+  // A new tab's page has its timers, as almost every one does, and those aren't waited for.
+  web = newPage()
+  show('New')
+  web.timer(() => show('Late'), 400)
+  during = (name) => name === 'new window' && new Promise((resolve) => later(50, resolve))
+  const start = Date.now()
+  const { result: opened } = await settled(send('open_tab', { url, agentsWindow: true, snapshot: 'full' }))
+  during = null
+  assert.equal(shows(opened), 'New')
+  assert.ok(Date.now() - start <= 250, `${Date.now() - start} ms`)
+})
+
+test('a page that was read before a dialog came over it is shown with that', async () => {
+  const { result } = await act(
+    () => {
+      show('After')
+      const last = during
+      during = (name) => (name === 'readState' && (open = [dialog('alert')]), last(name))
+    },
+    { method: 'set_checked', checked: true },
+  )
+  assert.equal(shows(result), 'After')
+  assert.equal(result.dialog.kind, 'alert')
+  assert.equal(result.snapshotSkipped, undefined)
+})
+
+test('a page is shown after all if the dialog that kept it from being read is gone by then', async () => {
+  const { result } = await act(() => {
+    show('After')
+    open = [dialog('alert')]
+    const last = during
+    during = (name) => (name === 'dialogs' && (open = []), last(name))
+  })
+  assert.equal(shows(result), 'After')
+  assert.equal(result.dialog, undefined)
+})
+
+test('what a key sets off in the frame that has the focus is waited for', async () => {
+  page.hasFocus = true
+  for (const [what, focused, waited] of [
+    ['a frame', { doc10: 1 }, 'frame10'],
+    ['a frame in it', { doc10: 1, frame10: 2 }, 'inner10'],
+    // The key is sent all the same.
+    ['a frame that goes away', { doc10: 1 }],
+    ['a frame that is closed to add-ons', { doc10: 3 }],
+  ]) {
+    const inside = watchedPage()
+    web = newPage()
+    show('Before')
+    during = (name, { documentId, ...args } = {}) => {
+      if (name === 'focusedFrame' && !focused[documentId] && !waited) throw Error('gone')
+      if (name === 'focusedFrame') return focused[documentId]
+      if (name === 'pulse' && documentId === waited) return inside.pulse(args)
+      if (name === 'key a') inside.timer(() => (inside.change(), show('After')), 300)
+    }
+    const { result } = await settled(send('press_key', { tabId: 10, key: 'a', snapshot: 'full' }))
+    assert.match(result.done, /^pressed a/, what)
+    if (waited) assert.deepEqual([shows(result), result.observed.domChanged], ['After', true], what)
+    mock.timers.tick(1000)
+  }
+  during = null
+})
+
+test('a real click is not sent to what came over its element for the pointer', async () => {
+  const why = 'something else covers it (a <div>)'
+  page.preflight = field
+  web = newPage()
+  await look()
+  // Over it for a while, for good, or until it is aimed at again: then it is elsewhere, or
+  // the page asks something.
+  for (const then of [120, null, { ok: true, x: 40, y: 1 }, dialog('alert')]) {
+    const at = {}
+    during = (name, args) => {
+      if (name === 'press') Object.assign(at, { pressed: Date.now(), x: args.x })
+      if (name !== 'hitCheck' || !(args.at || at.over)) return
+      at.over ??= Date.now()
+      if (then?.ok && args.at?.x !== 1) return then
+      if (then?.id && !args.at) return ((open = [then]), new Promise(() => {}))
+      if (typeof then !== 'number' || Date.now() < at.over + then) return { ok: false, why }
+    }
+    did = []
+    const { result, error } = await settled(send('click', { ref, real: true }))
+    const took = (at.pressed ?? Date.now()) - at.over
+    open = []
+    assert.equal(did.includes('press'), !!(then?.ok || then === 120))
+    assert.ok(did.includes('unhover'))
+    if (!then) {
+      assert.equal(error.code, 'NOT_REACHED')
+      assert.match(error.message, /as the pointer .* covers it \(a <div>\)\. Nothing was pressed/)
+    } else if (then.id) {
+      assert.equal(result.dialog.kind, 'alert')
+      assert.ok(took <= 200, `${took} ms`)
+    } else {
+      assert.match(result.done, /press and release .* were sent/)
+      assert.equal(at.x, then.x ?? 1)
+      assert.ok(took >= (then.ok ? 0 : 120) && took <= 200, `${took} ms`)
+    }
+  }
+  during = null
+})
+
+test('a real click in a frame is not sent to what came over the frame, nor to where it was', async () => {
+  page.preflight = field
+  web = newPage()
+  // A button in a frame in a frame.
+  const frames = { doc10: 1, frame10: 2 }
+  const read = (name, { documentId } = {}) => {
+    if (name !== 'snapshot') return
+    const frame = frames[documentId]
+    return { records: [frame ? { role: 'Iframe', d: 0, id: 6, frame } : button('Inside')] }
+  }
+  during = read
+  const { result: before } = await settled(send('snapshot', { tabId: 10 }))
+  const [, inside] = /"Inside" \[ref=(e\d+)\]/.exec(before)
+  const { frameAt } = page
+  const covered =
+    'in the page around its frame, something else covers it \\(a <div>\\)\\. Nothing was pressed'
+  for (const around of ['doc10', 'frame10'])
+    // Where the page around has the frame some ms after the pointer came over the button in
+    // it (null before that), asked for the nth time, and up to where something covers that.
+    // Then where the button is pressed, or why not.
+    for (const [what, says, sees] of [
+      ['nothing', () => ({ left: 10 }), 11],
+      ['moves away', (ms) => ({ left: ms === null ? 10 : 30 }), 31],
+      ['drifts', (ms, n) => ({ left: 10 + n * 0.3 }), 11],
+      // Its pixel is under something else then, though the button isn't, which is at 11.75.
+      ['drifts from under it', (ms) => (ms === null ? { left: 10 } : { left: 10.75, over: 11.5 }), 12],
+      ['is covered for a moment', (ms) => ({ left: 10, over: ms !== null && ms < 60 ? 50 : 0 }), 11],
+      [
+        'is covered',
+        (ms) => ({ left: 10, over: ms === null ? 0 : 50 }),
+        `^e\\d+ .* changed what is there: ${covered}`,
+      ],
+      ['was covered', () => ({ left: 10, over: 50 }), `^e\\d+ wasn't clicked: ${covered}`],
+      ['is cut off', () => ({ left: 10, clip: { right: 5 } }), 'its centre is outside the visible part'],
+      [
+        'goes',
+        (ms) => (ms === null ? { left: 10 } : { stale: true }),
+        'is stale: the frame it is in left the page',
+      ],
+    ]) {
+      let since = null
+      let n = 0
+      let x
+      during = (name, args) => {
+        if (name === 'press') x = args.x
+        if (name !== 'frameAt') return read(name, args)
+        if (did.indexOf('hover') !== did.lastIndexOf('hover')) since ??= Date.now()
+        const {
+          left = 0,
+          over = 0,
+          ...more
+        } = args.documentId === around ? says(since && Date.now() - since, n++) : {}
+        const at = args.here ? args.x : left + args.x
+        const hit = at < over ? { ok: false, why: 'something else covers it (a <div>)' } : {}
+        return { ...frameAt, left, x: at, ...hit, ...more }
+      }
+      did = []
+      const { result, error } = await settled(send('click', { ref: inside, real: true }))
+      const label = `its frame in ${around} ${what}`
+      assert.equal(x, typeof sees === 'number' ? sees : undefined, label)
+      if (x) assert.match(result.done, /press and release .* were sent/, label)
+      else assert.match(error.message, RegExp(sees), label)
+      assert.equal(did.includes('hover'), !/^(was|is cut)/.test(what), label)
+    }
+  during = null
+})
+
+test('a real click is checked where its pixel is, in its page and in those around its frame', async () => {
+  page.preflight = field
+  const frames = { doc10: 1, frame10: 2 }
+  // A frame in a frame, the inner one drawn smaller, and a ratio that each page has.
+  const boxes = {
+    doc10: { left: 5, top: 3, scaleX: 1, scaleY: 1 },
+    frame10: { left: 10, top: 4, scaleX: 0.5, scaleY: 0.25, ratio: 1.2 },
+  }
+  const { hitCheck, screen, frameAt } = page
+  // Its centre is at 25.15, 17.225 in the tab. With two pixels to one, the nearest is at
+  // 25, 17, and with one to two at 26, 18. The browser may have it elsewhere (off) in its
+  // page, and the outer frame may move a little (slid) once it is there.
+  for (const [ratio, off, slid, pixel, inTab, inFrame, inside] of [
+    [2, 0, 0, [50, 34], [25, 17], [20, 14], [20, 40]],
+    [0.5, 0, 0, [13, 9], [26, 18], [21, 15], [22, 44]],
+    [2, 0.75, 0, [50, 34], [25, 17], [20, 14], [20.75, 40.75]],
+    [2, 0.75, 0.25, [50, 34], [25, 17], [19.75, 14], [20.25, 40.75]],
+  ]) {
+    web = newPage()
+    const centre = { ...hitCheck, x: 20.3, y: 40.9, ratio: 1.6 }
+    Object.assign(page, { off, hitCheck: centre, screen: { ...screen, ratio } })
+    const asked = {}
+    let pressed
+    during = (name, { documentId, ...args } = {}) => {
+      const frame = frames[documentId]
+      if (name === 'snapshot')
+        return { records: [frame ? { role: 'Iframe', d: 0, id: 6, frame } : button('Inside')] }
+      if (name === 'press') pressed = [args.x, args.y]
+      if (name === 'hitCheck' && args.at) asked.inside = [args.at.x, args.at.y]
+      if (name !== 'frameAt') return
+      const { left, top, scaleX, scaleY } = boxes[documentId]
+      assert.equal(args.ratio, { frame10: 1.6, doc10: 1.2 }[documentId])
+      if (args.here) asked[documentId] = [args.x, args.y]
+      const at = args.here ? args : { x: left + args.x * scaleX, y: top + args.y * scaleY }
+      const box = { ...boxes[documentId], left: left + (args.here && documentId === 'doc10' ? slid : 0) }
+      return { ...frameAt, ...box, x: at.x, y: at.y }
+    }
+    const { result: before } = await settled(send('snapshot', { tabId: 10 }))
+    const [, ref] = /"Inside" \[ref=(e\d+)\]/.exec(before)
+    did = []
+    const { result } = await settled(send('click', { ref, real: true }))
+    during = null
+    assert.match(result.done, /press and release .* were sent/)
+    assert.deepEqual([pressed, asked], [pixel, { inside, frame10: inFrame, doc10: inTab }])
+    assert.equal(did.filter((name) => name === 'screen').length, 1, 'aimed once')
+  }
+  Object.assign(page, { off: 0, hitCheck, screen })
+})
+
+test('a cancelled call waits for its page no longer, nor does the next one on the tab', async () => {
+  page.preflight = field
+  during = (name) => {
+    if (name !== 'pointerClick') return
+    traffic('onBeforeRequest', 'xmlhttprequest')
+    later(1000, cancelLast)
+  }
+  const start = Date.now()
+  await settled(send('click', { ref, snapshot: 'full' }))
+  during = null
+  traffic('onErrorOccurred', 'xmlhttprequest', { error: 'NS_ERROR' })
+  await settled(send('snapshot', { tabId: 10 }))
+  assert.ok(Date.now() - start <= 1050, `${Date.now() - start} ms`)
+})
+
+test('a call that is cancelled or out of time does not wait for a page that hangs', async () => {
+  page.preflight = field
+  for (const [what, op, method, read] of [
+    ['as it is followed', 'pulse', 'type', false],
+    ['as it is read', 'snapshot', 'type', false],
+    ['as what was set is read back', 'readState', 'type', true],
+    ['as its state is read', 'readState', 'set_checked', true],
+    ['as its last changes are asked for', 'pulse', 'click', true],
+  ])
+    for (const ms of [undefined, 2000]) {
+      web = newPage()
+      show('Before')
+      let done = false
+      let hung = false
+      during = (name) => {
+        if (name === 'change' || name === 'pointerClick') done = true
+        // Whether it has been read by then.
+        if (!hung && !(done && name === op && read === did.slice(0, -1).includes('snapshot'))) return
+        if (!hung && !ms) later(500, cancelLast)
+        hung = true
+        // From then on it answers nothing any more.
+        if (['pulse', 'snapshot', 'readState'].includes(name)) return new Promise(() => {})
+      }
+      did = []
+      const start = Date.now()
+      const params = { ref, text: 'a', checked: true, snapshot: 'full' }
+      const { result } = await settled(send(method, params, ms))
+      const took = Date.now() - start
+      during = null
+      assert.ok(took >= 500 && took <= (ms ?? 700) + 20, `${what}: ${took} ms`)
+      const skipped = !read && 'the call had no time left for it'
+      if (ms) assert.equal(result.snapshotSkipped ?? false, skipped, what)
+      else assert.equal(result, undefined)
+    }
+})
+
+test('the keyboard is free for the next call once a key or real click has been watched', async () => {
+  page.hasFocus = true
+  for (const [method, params, step] of [
+    ['press_key', { tabId: 10, key: 'a' }, 'key a'],
+    ['click', { ref, real: true }, 'press'],
+  ]) {
+    const at = {}
+    let second
+    during = (name) => {
+      if (name === step || name === 'key b') at[name] = Date.now()
+      if (name === step) ((second = send('press_key', { tabId: 20, key: 'b' })), ask(0, 3000))
+    }
+    const { result } = await settled(send(method, { ...params, snapshot: 'full' }))
+    assert.ok(Date.now() - at[step] >= 3000)
+    assert.match(result.snapshot, /"Upload"/)
+    assert.ok(!/keyboard focus \(the key/.test(result.note), result.note)
+    await settled(second)
+    const waited = at['key b'] - at[step]
+    assert.ok(waited >= 500 && waited <= 1000, `${method}: ${waited} ms`)
+  }
+  during = null
+})
+
+test('what a new page does is none of what a click changed', async () => {
+  const comes = (documentId) => (arrive(documentId), parse())
+  for (const [i, setOff] of [
+    () => (leave(), later(300, () => comes('new40')), later(400, () => show('New'))),
+    // Once the click itself has been watched.
+    () => (ask(0, 1000), later(1000, leave), later(1100, () => comes('new41'))),
+  ].entries()) {
+    const { result } = await act(setOff, { snapshot: 'full' })
+    const unknown = "unknown (the page went away or didn't answer)"
+    assert.deepEqual([i, result.observed.domChanged], [i, unknown])
+  }
+})
+
+// ---------- what an action's result says it set off ----------
+const quiet = { navigated: false, newTabs: [], closed: false, domChanged: false }
+for (const [what, at, sees, setOff, options] of [
+  ['nothing', 150, {}, () => {}],
+  ['a change', 150, { domChanged: true }, () => show('After')],
+  ['a held timer', 1000, { domChanged: true }, () => web.timer(() => show('After'), 0), { back: true }],
+  ['a timer that comes to nothing', 500, {}, () => web.timer(() => {}, 0)],
+  [
+    'changes without end',
+    500,
+    { domChanged: true },
+    () => {
+      for (let at = 0; at < 2000; at += 50) later(at, () => web.change())
+    },
+  ],
+  ['an address change in place', 150, { addressChanged: true }, () => navigation('onHistoryStateUpdated')],
+  [
+    'a #fragment, and a change a moment later',
+    350,
+    { addressChanged: true, domChanged: true },
+    () => {
+      later(100, () => navigation('onReferenceFragmentUpdated'))
+      later(200, () => show('After'))
+    },
+  ],
+  [
+    'a request, and what its answer brings',
+    460,
+    { domChanged: true },
+    () => (ask(0, 300), later(310, () => show('After'))),
+  ],
+  [
+    'what frames and other tabs do meanwhile',
+    150,
+    {},
+    () => {
+      navigation('onBeforeNavigate', { frameId: 1 })
+      navigation('onBeforeNavigate', { tabId: 20 })
+      browser.tabs.onCreated.fire({ id: 40, openerTabId: 20 })
+      browser.tabs.onRemoved.fire(21)
+    },
+  ],
+  [
+    'a shadow root on an element that was there',
+    150,
+    { domChanged: true },
+    () => {
+      const { pulse } = web
+      web.pulse = (args) => ({ ...pulse(args), ...(args.end && { newRoot: true }) })
+    },
+  ],
+  [
+    'a window, which has half a second to show its page',
+    500,
+    { newWindowTabs: tabs.map(({ id, url, title }) => ({ tabId: id, url, title })) },
+    () => browser.windows.onCreated.fire({ id: 4 }),
+    { modifiers: ['Shift'] },
+  ],
+  [
+    'a change, and a timer that comes to more',
+    500,
+    { domChanged: true, addressChanged: true },
+    () => (show('Working'), web.timer(() => navigation('onHistoryStateUpdated'), 480)),
+  ],
+  [
+    'a change, and a timer that sends the tab on',
+    360,
+    { domChanged: true, navigated: true },
+    () => {
+      show('Working')
+      web.timer(leave, 300)
+      later(350, () => arrive('new12'))
+      later(360, parse)
+    },
+  ],
+  [
+    'a new page, once it has been parsed',
+    400,
+    { navigated: true, domChanged: "unknown (the page went away or didn't answer)" },
+    () => {
+      leave()
+      later(300, () => arrive('new10'))
+      later(400, parse)
+    },
+  ],
+  [
+    'a new page that is there at once',
+    40,
+    { navigated: true, domChanged: "unknown (the page went away or didn't answer)" },
+    () => {
+      leave()
+      later(20, () => arrive('new11'))
+      later(40, parse)
+    },
+  ],
+  ['a new page that takes long', 500, { navigated: true }, () => leave()],
+  // Its old page's timers, held in a background tab, don't matter any more.
+  [
+    'a new page that takes long, in a background tab',
+    500,
+    { navigated: true },
+    () => (web.timer(() => {}, 0), leave()),
+    { back: true },
+  ],
+  [
+    'a request that is told of a moment after a long step, and what its answer brings',
+    800,
+    { domChanged: true },
+    () => (ask(400, 700), later(700, () => show('After'))),
+    { slow: 300 },
+  ],
+  [
+    'a new tab, once its page has been parsed',
+    400,
+    { newTabs: [{ tabId: 40, url: tabs[0].url, title: 'Tab 10' }] },
+    () => {
+      browser.tabs.onCreated.fire({ id: 40, openerTabId: 10 })
+      later(300, () => navigation('onCommitted', { tabId: 40 }))
+      later(400, () => navigation('onDOMContentLoaded', { tabId: 40 }))
+    },
+  ],
+  ['its closing', 0, { closed: true }, () => browser.tabs.onRemoved.fire(10)],
+])
+  test(`a click tells what it set off as soon as that is over: ${what}`, async () => {
+    const { result } = await act(setOff, { ...options, snapshot: null })
+    const { watchedMs, ...observed } = result.observed
+    assert.deepEqual(observed, { ...quiet, ...sees })
+    // The next frame of a tab that isn't selected can take another second.
+    const most = at + 60 + (options?.back && at >= 1000 ? 1000 : 0)
+    assert.ok(watchedMs >= at && watchedMs <= most, `${watchedMs} ms`)
+  })
+
+test('what typing sets off is not told as what Enter did', async () => {
+  const typed = () => (show('Suggestions'), navigation('onHistoryStateUpdated'))
+  const { result } = await act(typed, { method: 'type', step: 'input', text: 'a', submit: true })
+  const { watchedMs, ...observed } = result.observed
+  assert.deepEqual(observed, quiet)
+  assert.ok(watchedMs >= 150)
+  assert.equal(shows(result), 'Suggestions')
+})
+
+test('a call leaves no listener behind', async () => {
+  const count = () =>
+    ['webNavigation', 'tabs', 'windows'].map((api) =>
+      Object.entries(browser[api]).reduce((n, [, { count }]) => n + (count?.() ?? 0), 0),
+    )
+  await act(() => {}, { modifiers: ['Shift'], snapshot: null })
+  const before = count()
+  await act(() => {}, { modifiers: ['Shift'], snapshot: null })
+  assert.deepEqual(count(), before)
+})
+
+test('a key that moves the focus out of the page is told', async () => {
+  page.hasFocus = true
+  during = (name) => void (name === 'key a' && (page.hasFocus = false))
+  const { result } = await settled(send('press_key', { tabId: 10, key: 'a' }))
+  during = null
+  assert.match(result.note, /After it, the page no longer has the keyboard focus/)
+})
+
+test('the keyboard focus gets a second to follow to a window brought forward before F6 moves it', async () => {
+  const [window] = windows
+  during = (name) => void (name === 'keyWindow' && (window.focused = true))
+  for (const front of [true, false]) {
+    window.focused = front
+    page.hasFocus = false
+    later(600, () => (page.hasFocus = true))
+    did = []
+    await settled(send('press_key', { tabId: 10, key: 'a' }))
+    assert.deepEqual([did.includes('key F6'), did.includes('key a')], [front, true])
+  }
+  during = null
+})
+
+test('no page is looked for in a tab that a click closed', async () => {
+  const { result, took } = await act(() => (gone.add(10), browser.tabs.onRemoved.fire(10)))
+  gone.clear()
+  assert.equal(result.snapshotSkipped, 'the tab closed')
+  assert.deepEqual([result.closed, result.observed.closed], [true, true])
+  assert.ok(took <= 50, `${took} ms`)
+})
+
+test('a dialog that a click opens from a timer is told, though the page still answers', async () => {
+  // The page's timers stand still meanwhile, so its own half second doesn't end.
+  const stuck = (then) => () => {
+    const { pulse } = web
+    web.pulse = (args) => ({ ...pulse(args), due: true, rested: false })
+    web.timer(() => {}, 0)
+    then?.()
+  }
+  const opens = stuck(() => later(150, () => (open = [dialog('confirm')])))
+  const { result, took } = await act(opens, { snapshot: null })
+  assert.equal(result.dialog.kind, 'confirm')
+  assert.ok(took <= 400, `${took} ms`)
+  // Nor is it waited for without end if nothing tells why.
+  const { result: other } = await act(stuck(), { snapshot: null })
+  assert.ok(other.observed.watchedMs >= 3000 && other.observed.watchedMs <= 3100)
+  assert.equal(other.observed.domChanged, false)
+})
+
+test('a real click where the last one was waits until the two are no double click', async () => {
+  const pressed = []
+  web = newPage()
+  during = (name) => void (name === 'press' && pressed.push(Date.now()))
+  for (const x of [1, 1, 50, 1]) {
+    page.hitCheck = { ok: true, x, y: 1 }
+    await settled(send('click', { ref, real: true }))
+  }
+  during = null
+  page.hitCheck = { ok: true, x: 1, y: 1 }
+  const [same, away, back] = pressed.slice(1).map((at, i) => at - pressed[i])
+  assert.ok(same >= 500 && same <= 600, `${same} ms`)
+  assert.ok(away < 400 && back < 400, `${away} ms, ${back} ms`)
 })
 
 test('a call that went around the queue of its tab returns the page from within it', async () => {
@@ -681,24 +1897,50 @@ test('a call that went around the queue of its tab returns the page from within 
         assert.ok(took <= ms + 10, `${took} ms`)
         assert.ok(!did.includes('snapshot'), 'nothing is read after that')
       } else {
-        assert.match(result.snapshot, /\n\n- button "After"/)
-        assert.ok(did.indexOf('rest') > did.indexOf('executed'))
+        assert.equal(shows(result), 'After')
+        assert.ok(did.lastIndexOf('snapshot') > did.indexOf('executed'))
       }
     }
 })
 
 test('a page read for a cancelled call, or too late for its call, does not count as shown', async () => {
-  for (const [held, ms] of [[cancelLast], [() => new Promise((resolve) => later(1000, resolve)), 1000]]) {
-    await act(() => show('Before'))
+  page.preflight = field
+  const unseen = async (method, params, then, ms) => {
+    during = null
+    show('Before')
+    await look()
     show('Unseen')
-    during = (name) => name === 'snapshot' && held()
-    const { result: unseen } = await settled(send('click', { ref, snapshot: 'diff' }, ms))
-    assert.equal(unseen.snapshot, undefined)
+    did = []
+    during = then
+    const { result } = await settled(send(method, params, ms))
     during = null
     await settled(new Promise((resolve) => later(1000, () => resolve(true))))
-    const { result } = await settled(send('click', { ref, snapshot: 'diff' }))
-    assert.match(result.snapshot, /\+ - button "Unseen".*\n- - button "Before"/)
+    return result
   }
+  const listed = async (what) => {
+    const { result } = await settled(send('click', { ref, snapshot: 'diff' }))
+    assert.match(result.snapshot, /\+ - button "Unseen".*\n- - button "Before"/, what)
+  }
+  const late = (name) => name === 'snapshot' && new Promise((resolve) => later(1000, resolve))
+  assert.equal((await unseen('click', { ref, snapshot: 'diff' }, late, 1000)).snapshot, undefined)
+  await listed('too late')
+  // Cancelled at whatever it waits for, from the reading on until its reply.
+  for (const [method, params, most] of [
+    ['click', { ref, snapshot: 'diff' }, 6],
+    ['set_checked', { ref, checked: true, snapshot: 'diff' }, 7],
+    ['type', { ref, text: 'a', snapshot: 'full' }, 7],
+    ['snapshot', { tabId: 10 }, 3],
+  ])
+    for (let at = 0, cancelled = true; cancelled; at++) {
+      cancelled = false
+      await unseen(method, params, () => {
+        const from = did.indexOf('snapshot')
+        if (from >= 0 && did.length - 1 === from + at) ((cancelled = true), cancelLast())
+      })
+      const what = `${method}, cancelled at ${did[did.indexOf('snapshot') + at]} (${at})`
+      if (cancelled) await listed(what)
+      else assert.equal(at, most, what)
+    }
 })
 
 test('turning the bridge off stops a running call too', async () => {

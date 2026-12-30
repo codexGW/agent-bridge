@@ -74,6 +74,7 @@ async function outline({ t, m, site, snap }) {
   assert.match(r.text, /Dialogs can't be read just now \([^\n]*(?:accessibility|AT-SPI|atspi)[^\n]*\)/)
   assert.match(r.text, /textbox "Secret field" \[ref=e\d+\] value="••••"/)
   assert.doesNotMatch(r.text, /NEVER-PRINT-THIS/)
+  assert.equal(r.text.match(/- banner/g).length, 1) // not the header of an article
   // data-x="role|name" on the fixture marks what the outline must show.
   const expected = await t.evaluate(
     outlineCtx,
@@ -103,15 +104,28 @@ async function outline({ t, m, site, snap }) {
     `combobox "Country" \\[ref=e\\d+\\] value="Norway"`,
     `option "Norway" \\[ref=e\\d+\\] \\(selected\\)`,
     `heading "Shipping" \\[ref=e\\d+\\] \\(level=2\\)`,
-    `link "Home" \\[ref=e\\d+\\] url=${esc(site.url('/a'))}`,
+    `link "Home" \\[ref=e\\d+\\] url=/a$`,
+    `link "To the form" \\[ref=e\\d+\\] url=#street$`,
+    `link "Elsewhere" \\[ref=e\\d+\\] url=http://example\\.org/c$`,
     `switch "Dark mode" \\[ref=e\\d+\\] \\(checked\\)`,
     `generic "Notes editor" \\[ref=e\\d+\\] \\(editable\\)`,
+    `paragraph "First note" \\[ref=e\\d+\\]$`,
     `slider "Thermostat" \\[ref=e\\d+\\] value="21 °C"`,
     `slider "Volume" \\[ref=e\\d+\\] value="40"`,
     `progressbar "Progress" \\[ref=e\\d+\\] value="30%"`,
     `meter "Battery" \\[ref=e\\d+\\] value="0.6"`,
     `button "Attachment" \\[ref=e\\d+\\] value="notes.txt"`,
     `textbox "Search the site" \\[ref=e\\d+\\]$`,
+    `textbox "Formula part" \\[ref=e\\d+\\]$`,
+    `meter "Drawing part" \\[ref=e\\d+\\]$`,
+    `button "Bold" \\[ref=e\\d+\\] \\(pressed\\)`,
+    `button "Later" \\[ref=e\\d+\\] \\(disabled\\)`,
+    `textbox "Member number" \\[ref=e\\d+\\] \\(readonly\\)`,
+    `textbox "Family name" \\[ref=e\\d+\\] \\(required\\)`,
+    `listitem \\[ref=e\\d+\\] \\(checked\\)`,
+    `row \\[ref=e\\d+\\] \\(selected\\)`,
+    `heading "Third level" \\[ref=e\\d+\\] \\(level=3\\)`,
+    `combobox "Size" \\[ref=e\\d+\\] value="Large \\(L\\)"`,
     `heading "Div heading" \\[ref=e\\d+\\] \\(level=2\\)`,
   ].filter((re) => !new RegExp(`^\\s*- ${re}`, 'm').test(r.text))
   ok(
@@ -151,6 +165,8 @@ async function outline({ t, m, site, snap }) {
     'interactive: controls with refs, and headings; no text or paragraphs',
     ['Street', 'Phone number', 'Shadow field'].every((n) => refOf(r.text, 'textbox', n)) &&
       refOf(r.text, 'button', 'Pay now') &&
+      refOf(r.text, 'video', 'Clip') &&
+      refOf(r.text, 'audio', 'Recording') &&
       refOf(r.text, 'heading', 'Shipping') &&
       !/- paragraph|- text:|- LabelText/.test(r.text) &&
       /^Showing: interactive elements$/m.test(r.text),
@@ -184,7 +200,8 @@ async function outline({ t, m, site, snap }) {
   r = await snap({ maxChars: 1000 })
   ok(
     'snapshot: maxChars cuts the outline and says so',
-    r.text.length <= 1100 && /\n… truncated at \d+ characters \(pass a larger maxChars/.test(r.text),
+    r.text.lastIndexOf('\n… truncated at ') <= 1000 &&
+      /\n… truncated at \d+ characters \(pass a larger maxChars[^\n]*$/.test(r.text),
     `${r.text.length}\n${r.text.slice(-200)}`,
   )
 
@@ -217,6 +234,20 @@ async function outline({ t, m, site, snap }) {
   ok(
     'diff: no changes since then',
     r.text.endsWith('\n\nNo changes since the last snapshot of this tab.'),
+    r.text,
+  )
+  await t.evaluate(outlineCtx, `history.pushState(null, '', '/pages/moved?in=place')`)
+  r = await snap({ tabId: outlineTab, interactive: true, diff: true })
+  ok(
+    'diff: an address that changed in place changes no link of the page',
+    r.text.includes(`URL: ${site.url('/pages/moved?in=place')}\n`) &&
+      r.text.endsWith('\n\nNo changes since the last snapshot of this tab.'),
+    r.text,
+  )
+  r = await snap({ tabId: outlineTab, urls: false })
+  ok(
+    'snapshot: urls false leaves out the addresses of links, and says so',
+    /^Showing: no link addresses$/m.test(r.text) && refOf(r.text, 'link', 'Home') && !/ url=/.test(r.text),
     r.text,
   )
 
@@ -916,19 +947,27 @@ async function changes({ t, m, site, snap, page }) {
     `document.body.insertAdjacentHTML("beforeend", "<div id=w><button>Wrapped</button></div><button>Outside</button>")`,
   )
   const wrappedRef = refOf((await snap()).text, 'button', 'Wrapped')
-  await t.evaluate(hidCtx, `document.getElementById("w").style.display = "none"`)
-  const hiddenPart = await snap({ ref: wrappedRef })
-  const hiddenFull = await snap()
-  ok(
-    'hidden: a ref whose element is now inside something hidden shows nothing and says so, as the full snapshot leaves it out',
-    wrappedRef &&
-      hiddenPart.text.endsWith(
-        `\n\n- (${wrappedRef} is hidden now: it, or something around it, is hidden, so nothing of it is shown)`,
-      ) &&
-      !/Wrapped/.test(hiddenFull.text) &&
-      refOf(hiddenFull.text, 'button', 'Outside'),
-    `${hiddenPart.text}\n${hiddenFull.text}`,
-  )
+  for (const [inside, how] of [
+    ['something hidden', 'document.getElementById("w").style.display = "none"'],
+    [
+      'a video, which shows only itself',
+      'document.getElementById("w").style.display = ""; document.body.appendChild(document.createElement("video")).append(document.getElementById("w"))',
+    ],
+  ]) {
+    await t.evaluate(hidCtx, `${how}; true`)
+    const hiddenPart = await snap({ ref: wrappedRef })
+    const hiddenFull = await snap()
+    ok(
+      `hidden: a ref whose element is now inside ${inside} shows nothing and says so, as the full snapshot leaves it out`,
+      wrappedRef &&
+        hiddenPart.text.endsWith(
+          `\n\n- (${wrappedRef} is hidden now: it, or something around it, is hidden, so nothing of it is shown)`,
+        ) &&
+        !/Wrapped/.test(hiddenFull.text) &&
+        refOf(hiddenFull.text, 'button', 'Outside'),
+      `${hiddenPart.text}\n${hiddenFull.text}`,
+    )
+  }
   await t.evaluate(
     hidCtx,
     `document.documentElement.setAttribute("aria-hidden", "true"); document.body.setAttribute("aria-hidden", "true")`,

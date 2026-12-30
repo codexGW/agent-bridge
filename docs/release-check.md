@@ -1,4 +1,4 @@
-# Manual release check for Agent Bridge 1.1.0
+# Manual release check for Agent Bridge 1.2.0
 
 Run this after the [automated suites](verification.md). Use a real X11
 desktop with Cinnamon and Muffin, a disposable account and Zen profile,
@@ -46,7 +46,8 @@ get fresh refs. Compare the results with the actual page and browser UI.
 - [ ] Open `after.html` with `snapshot: "interactive"` and use the refs from
   that reply. Click Ask twice, type into Search and click Save and leave,
   each with `snapshot: "diff"`. Compare the reply with the page: both answers,
-  the text found and then the page it left for.
+  the text found and then the page it left for. In the snapshot, the Slow page
+  link's address starts with `/`. Pass that to `navigate` as it is.
 - [ ] Use `upload_file` on Receipt file with `paths` containing the absolute
   path to the checkout's `LICENSE`. Verify the filename and size. Use a
   default `click` on Place order. Inspect `observed` and read the Received
@@ -69,6 +70,11 @@ get fresh refs. Compare the results with the actual page and browser UI.
   expect a permission explanation. Grant the permission in this test
   profile and retry. Compare the `trusted` flags for default and real
   clicks. Also read `document.title` using a ref inside a frame.
+- [ ] Real-click each button on `pointer.html`, those in its frame last. As the
+  pointer comes over them, the page covers four and moves two, two of these by
+  their frame. Covered for good, Half covered and Covers its frame must be
+  refused with nothing pressed. The others must be clicked, wherever they are by
+  then.
 - [ ] Use real middle-click and Control+Click on Gesture link. Compare
   modifier flags, `auxclick` or `click` and `observed.newTabs` with what
   opened. Try Shift+Click. Zen Glance can use Shift+Click by default to

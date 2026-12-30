@@ -10,7 +10,7 @@ import { createNativeDecoder, encodeNative, lines } from '../../host/framing.mjs
 import { PROTOCOL_VERSION as protocol } from '../../extension/protocol.js'
 
 const root = resolve(import.meta.dirname, '../..')
-const hello = { type: 'hello', protocol, version: '1.1.0' }
+const hello = { type: 'hello', protocol, version: '1.2.0' }
 const jsonLine = (msg) => JSON.stringify(msg) + '\n'
 
 function inbox(stream, native = false) {
@@ -26,13 +26,14 @@ function inbox(stream, native = false) {
   }
 }
 
-function fixture(t, socketOverride, { localBin = false } = {}) {
+function fixture(t, socketOverride, { localBin = false, env: more = {} } = {}) {
   const home = mkdtempSync('/tmp/ab-unit-')
   const path = join(home, 'run', 'agent-bridge.sock')
   const env = {
     PATH: localBin ? home + ':' + process.env.PATH : process.env.PATH,
     HOME: home,
     AGENT_BRIDGE_SOCKET: socketOverride ?? path,
+    ...more,
   }
   const children = []
   const sockets = []

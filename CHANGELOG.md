@@ -1,5 +1,57 @@
 # Changelog
 
+## 1.2.0
+
+- Answer as soon as the page is done instead of after a fixed pause. A click
+  that sets nothing off takes about 0.17 seconds instead of 0.6, and one whose
+  changed page comes with it about 0.2 instead of 0.7. In a background tab
+  either took over a second. A timer that the action sets off gets half a
+  second, and with `snapshot` the server gets up to 10 to answer. The result
+  covers all of that time. A new page is shown once it is there and its first
+  requests are answered. Its timers aren't waited for, as almost every page has
+  some.
+- Read pages three to five times as fast. A snapshot of 5,000 elements takes
+  about 0.04 seconds instead of 0.15, one of 20,000 about 0.14 instead of 0.6.
+  An action that returns the page gains as much.
+- Send a real click or key in about 0.2 seconds instead of 0.65.
+- Aim a real click anew if the browser moves the page meanwhile. Zen puts its
+  developer toolbar over a local site as its tab is first shown, so about one
+  in five real clicks in a background tab opened a moment ago missed.
+- Check once more right before a real click's press what is at the point, in
+  the pages around an element's frame too. A page can put another button there
+  as the pointer comes over the element, and that one got the click.
+- Aim a real click right in a frame that CSS `zoom` enlarges or shrinks. It
+  went beside the element, so the click was refused.
+- Refuse a click on a checkbox or field that is covered by a link or button in
+  its own label. The link or button got the click.
+- Return from `open_tab` and `navigate` once the page is there. `loading: true`
+  says that the rest of it, such as pictures, is still on its way.
+- Wait up to 10 seconds for a page that is still coming in before a snapshot
+  shows what is there, instead of failing after 5. A frame that never finishes
+  is shown as far as it has come, and no longer takes 5 seconds of every
+  snapshot.
+- Look for open dialogs in about 4 ms instead of 32, before and after every
+  action and before every read.
+- Show the addresses of links in snapshots from where they leave the tab's own,
+  such as `/path` or `#part`, which `navigate` takes too. Pass `urls: false` to
+  `snapshot` to leave them out.
+- Keep two real clicks on one spot far enough apart that the browser doesn't
+  count them as a double click.
+- Read pages with a form field inside `<math>` or `<svg>`. One of those made
+  the whole snapshot fail.
+- Name an element by its own label too if its `aria-labelledby` lists the
+  element itself, as in "Delete Plan.pdf".
+- List a `<video>` or `<audio>` that has controls in snapshots, whatever role
+  the page gives it, and leave out what it holds for browsers that can't play
+  it.
+- Say in the result when what was set could be read back only right after, as
+  its page had gone on to another one by the time it was done.
+- Return a result, and the page with it, when the page takes a field or list
+  away as soon as it is set. That was reported as an error, although the action
+  had taken effect.
+- Leave out of `network_requests` what the browser still asks for, such as an
+  icon, after it has unloaded the tab.
+
 ## 1.1.0
 
 - Get the page back with an action's result, without a second call. Pass

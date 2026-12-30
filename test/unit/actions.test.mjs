@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { gestureOf, editableMatches, replacedExactly, createActions } from '../../extension/actions.js'
 import { createDialogs } from '../../extension/dialogs.js'
+import { createFollow } from '../../extension/settle.js'
 import { fixture, handshake } from './transport.mjs'
 
 test('editableMatches: what an editable area should read after typing, as rendered', () => {
@@ -103,11 +104,13 @@ test('evaluate targets the ref document in MAIN, waits for a result and reports 
     },
   }
   const { commands } = createActions(browser, pages, { userOn: async () => 'on tab 7' }, dialogs)
-  const r = await commands.evaluate({ tabId: 7, ref: 'e1', expression: 'document.title' })
+  const going = createFollow(browser, pages, {}, dialogs)(7)
+  const r = await commands.evaluate({ tabId: 7, ref: 'e1', expression: 'document.title' }, { going })
   assert.deepEqual(r.newTabs, [{ tabId: 8, url: 'https://example.org/8', title: 'Page' }])
   assert.match(r.done, /frame e1/)
   assert.equal(r.value.length, 50_000)
   assert.match(r.cut, /50002 characters/)
+  going.stop()
   assert.equal(listeners.size, 0)
 })
 
