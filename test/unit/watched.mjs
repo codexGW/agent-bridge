@@ -65,9 +65,13 @@ export function ublock({ timer, noTimer, frame }, had = []) {
   const skipped = new Set(['br', 'head', 'link', 'meta', 'script', 'style'])
   const met = new Set(had)
   const isNew = (name) => !met.has(name) && met.add(name)
+  // An id is one name, and only a space parts two classes.
+  const names = (kind, value) => (kind === 'id' ? [value.trim()] : value.split(' '))
   const named = ({ target, attributeName: kind }) =>
     (kind === 'class' || kind === 'id') &&
-    (target.getAttribute(kind) ?? '').split(' ').filter((name) => name && isNew(`${kind} ${name}`)).length
+    names(kind, target.getAttribute(kind) ?? '')
+      .map((name) => name.trimEnd())
+      .filter((name) => name && isNew(`${kind} ${name}`)).length
   const read = (n) => n.nodeType === 1 && n.parentElement !== null && !skipped.has(n.localName)
   return [
     (list) => list.some((r) => r.type === 'childList') && first.soon(),

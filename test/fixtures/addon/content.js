@@ -20,8 +20,10 @@ class Look {
 const skipped = ['br', 'head', 'link', 'meta', 'script', 'style']
 const met = new Set()
 const isNew = (name) => !met.has(name) && met.add(name)
-const names = (el, kind) => (el.getAttribute(kind) ?? '').split(' ').filter(Boolean)
-const meets = (el, kind) => names(el, kind).filter((name) => isNew(`${kind} ${name}`)).length
+// An id is one name, and only a space parts two classes.
+const parts = (kind, value) => (kind === 'id' ? [value.trim()] : value.split(' '))
+const names = (el, kind) => parts(kind, el.getAttribute(kind) ?? '').map((name) => name.trimEnd())
+const meets = (el, kind) => names(el, kind).filter((name) => name && isNew(`${kind} ${name}`)).length
 addEventListener('DOMContentLoaded', async () => {
   await browser.runtime.sendMessage('ready')
   for (const el of document.querySelectorAll('[class], [id]')) (meets(el, 'class'), meets(el, 'id'))

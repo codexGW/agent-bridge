@@ -142,7 +142,8 @@
   // page's. One of its two observers asks for a timer of 1 ms once anything came or went,
   // and as that comes for a frame and another timer. The second asks for a frame and a timer
   // at once: at new elements, and at a class or an id that it hasn't met. Neither asks for
-  // more until its frame has come.
+  // more until its frame has come. (If none does in 20 seconds, as in a minimized window, it
+  // goes on without. What it asks for from then until a frame comes counts as the page's.)
   // Observers are told of a change in the order they were made, so both ask between the
   // first of all and the last. The page's own may ask there too, so only what fits is left
   // out: in a round of observers, and between two timers right before and after its own. At a
@@ -157,16 +158,26 @@
     let between // what had been asked for right before its timer came
     const count = () => [clock.timers(), clock.frames()]
     const since = ([timers, frames]) => [clock.timers() - timers, clock.frames() - frames]
+    // To it an id is one name, and only a space parts two classes.
+    function meet(kind, value) {
+      if (!value) return
+      const names = kind === 'id' ? [value.trim()] : value.split(' ').map((name) => name.trimEnd())
+      for (const name of names) if (name) met.add(`${kind} ${name}`)
+    }
     // Whether the second asks at that: an element that is there, but for some kinds, and a
-    // class or an id that it hasn't met, which is none that the element had before.
+    // class or an id that it hasn't met. It has met what an element had before, which the
+    // first record of a change there tells.
     const skipped = ['br', 'head', 'link', 'meta', 'script', 'style']
     const read = (n) => n.nodeType === 1 && n.parentElement && !skipped.includes(n.localName)
-    const names = (value) => value?.match(/\S+/g) ?? []
-    function news({ addedNodes, target, attributeName: kind, oldValue }) {
-      if (!kind) return [].some.call(addedNodes, read)
-      const had = names(oldValue)
-      const isNew = (name) => !met.has(`${kind} ${name}`) && met.add(`${kind} ${name}`) && !had.includes(name)
-      return names(target.getAttribute(kind)).filter(isNew).length > 0
+    function news(list) {
+      const told = { class: new Set(), id: new Set() }
+      const first = ({ attributeName: kind, target }) =>
+        kind && !told[kind].has(target) && told[kind].add(target)
+      const changed = list.filter(first)
+      for (const { attributeName: kind, oldValue } of changed) meet(kind, oldValue)
+      const { size } = met
+      for (const { attributeName: kind, target } of changed) meet(kind, target.getAttribute(kind))
+      return met.size > size || list.some(({ addedNodes }) => [].some.call(addedNodes, read))
     }
     // It may have begun to wait with nobody watching. That is over once a timer and then a
     // frame have come.
@@ -184,7 +195,7 @@
       // The first observer is told of a change.
       told(list) {
         const looks = !looking && list.some((r) => r.type === 'childList')
-        round = { before: count(), looks, reads: list.filter(news).length > 0 && !reading }
+        round = { before: count(), looks, reads: news(list) && !reading }
         if (looks) clock.setTimeout(() => (between = count()), 1)
       },
       // The last one is.

@@ -555,6 +555,13 @@ const sets =
   (page) =>
     page.change(set(...args))
 const names = (...values) => sets('class', ...values)
+// One element's class changes step by step before anybody hears of it.
+const steps =
+  (...values) =>
+  (page) => {
+    const target = { getAttribute: () => values.at(-1) }
+    page.change(values.slice(1).map((_, i) => ({ ...set('class', null, values[i]), target })))
+  }
 // What the page asks for itself: a timer or a frame, or as one of its own observers hears of
 // a change, before those of uBlock Origin or after them.
 const asks = (page) => page.timer(none, 100)
@@ -662,7 +669,7 @@ test("what uBlock Origin asks for as a page changes isn't the page's, but all el
 test("a timer and a frame are the page's if uBlock Origin has nothing to ask for them", (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const both = all(asks, frame)
-  const had = ['class btn', 'class open', 'id new']
+  const had = ['class btn', 'class open', 'id new', 'id one']
   const alone = (page) => ublock(page, had)
   const besides = (asks) => (page) => [...own(asks)(page), ...alone(page)]
   const brings = (more) => (page) => page.change({ addedNodes: [node(more)] })
@@ -677,25 +684,43 @@ test("a timer and a frame are the page's if uBlock Origin has nothing to ask for
     names('', 'open'),
     names('btn', 'btn open'),
     sets('id', '', 'new'),
+    // Nor at one that was there before, on whatever element.
+    names('btn \n open', 'btn open'),
+    sets('id', ' new', 'new'),
+    steps('btn open', 'btn', 'btn open'),
+    (page) => page.change([set('class', 'btn open', 'btn'), set('class', 'btn', 'btn open')]),
   ]) {
     assert.deepEqual(due(t, act, { others: alone }), [], `${act}`)
     for (const held of [false, true])
       assert.deepEqual(due(t, act, { held, others: besides(both) }), [0, held ? 1000 : 500], `${act}`)
   }
-  // Nor at one that it has met. A page may add the same one twice in a row.
-  const ready = (page) =>
-    page.change([
-      set('class', 'btn more most', 'btn'),
-      set('class', 'btn last', 'btn'),
-      set('class', 'btn last', 'btn last'),
-    ])
+  let times
+  const once = (nth, asks) => (page) => ++times === nth && asks(page)
+  // ...even if it was gone for a moment.
+  times = 0
+  const back = all(names('btn', 'btn open'), names('btn open', 'btn'))
+  assert.deepEqual(due(t, back, { others: besides(once(2, both)) }), [0, 500])
+  // It does at any other. A page may add the same one twice in a row. An id is one name, and
+  // only a space parts two classes.
+  const target = { getAttribute: (kind) => ({ class: 'btn', id: 'other' })[kind] }
+  for (const act of [
+    steps('btn', 'btn last', 'btn last'),
+    names('btn\nopen', 'btn open'),
+    names('btn \nopen', 'btn open'),
+    all(sets('id', 'one', 'new'), sets('id', 'new one', 'one')),
+    (page) => page.change([set('class', null, 'btn open'), set('id')].map((r) => ({ ...r, target }))),
+  ])
+    assert.deepEqual(due(t, act, { others: alone }), [], `${act}`)
+  // Then it has met that too, also one that came while it waited for its frame.
+  const ready = all(
+    (page) => page.change([set('class', 'btn more', 'btn'), set('class', 'btn last', 'btn')]),
+    names('btn most', 'btn'),
+  )
   assert.deepEqual(due(t, ready, { others: alone }), [])
   assert.deepEqual(due(t, sets('id', 'more'), { ready, others: alone }), [])
   for (const name of ['more', 'most', 'last'])
     assert.deepEqual(due(t, names(`btn ${name}`, 'btn'), { ready, others: besides(both) }), [0, 500], name)
-  // Nor at anything until its next frame has come.
-  let times
-  const once = (nth, asks) => (page) => ++times === nth && asks(page)
+  // It does at nothing until its next frame has come.
   for (const held of [false, true])
     for (const act of [news, names('more')]) {
       times = 0

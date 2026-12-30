@@ -19,6 +19,7 @@
   const signs = {
     text: () => (out.textContent = 'Saving'),
     name: () => out.classList.remove('idle'),
+    back: () => (out.classList.remove('idle'), queueMicrotask(() => out.classList.add('idle'))),
   }
   // Each makes ready what it needs, and gives what runs as the box is checked.
   const ways = {
@@ -34,6 +35,10 @@
     // ...in which they ask for a frame too, as uBlock Origin would at an element.
     text: () => (observe(() => box.checked && draws(), { childList: true }), none),
     name: () => (observe(() => box.checked && draws(), { attributeFilter: ['class'] }), none),
+    back() {
+      observe(() => out.classList.contains('idle') && draws(), { attributeFilter: ['class'] })
+      return none
+    },
     shadow() {
       const part = document.createElement('i')
       document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'closed' }).append(part)
