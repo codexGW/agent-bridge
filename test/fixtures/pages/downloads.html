@@ -40,4 +40,5 @@
 <select aria-label="Once" onchange="save(made(this.value), 'once'); this.remove()"><option>CSV<option>PDF</select>
 <input aria-label="Typed" onchange="save(made(this.value), 'typed'); this.remove()">
 <input type="file" aria-label="Uploaded" onchange="save(made(this.files[0].name), 'uploaded'); this.remove()">
+<input type="checkbox" aria-label="Ticked" onchange="save(made('ticked'), 'ticked'); this.remove()">
 <form method="post"><button formaction="/file?name=form.csv">Send</button></form>

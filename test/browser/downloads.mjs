@@ -144,10 +144,11 @@ export async function downloads({ t, m, site, ok }) {
     ['select_option', 'Once', { option: 'PDF' }, 'PDF'],
     ['type', 'Typed', { text: 'some text' }, 'some text'],
     ['upload_file', 'Uploaded', { paths: [file.file] }, 'back-chosen.csv'],
+    ['set_checked', 'Ticked', { checked: true }, 'ticked'],
   ]) {
     const ref = new RegExp(` "${name}" \\[ref=(e\\d+)\\]`).exec(listed)?.[1]
     r = await m.call(tool, { ref, ...args, snapshot: 'full' })
-    ;[file] = onDisk(r.json?.downloads)
+    ;[file] = onDisk((r.json?.observed ?? r.json)?.downloads)
     ok(
       `downloads: ${tool} names what it saved, though the page took its element away for that`,
       r.json?.verified === false &&
