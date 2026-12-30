@@ -251,23 +251,39 @@ export async function after({ t, m, site, ok }) {
   // The page takes a check back a moment later. It may ask for the timer that does so in any
   // way, whether or not uBlock Origin and Bitwarden are there too, which ask for some of their
   // own then.
-  const approve = async (by, active) => {
-    const { page, json } = await m.call('open_tab', {
-      url: site.cross(`/pages/works.html?by=${by}`),
-      active,
-      snapshot: 'interactive',
-    })
-    const ref = refOf(page, 'checkbox', 'Approve')
-    const r = await m.call('set_checked', { ref, checked: true, snapshot: 'diff' })
-    await m.call('close_tab', { tabId: json.tabId })
-    return { r, what: `${by}, ${active ? 'selected' : 'in the background'}` }
+  const working = async (by) => {
+    const url = site.cross(`/pages/works.html?by=${by}`)
+    const { page, json } = await m.call('open_tab', { url, snapshot: 'interactive' })
+    return { by, tabId: json.tabId, ref: refOf(page, 'checkbox', 'Approve') }
+  }
+  const approve = async ({ by, tabId, ref }, active) => {
+    // One of them does so as the bridge scrolls it, for the second time in a row.
+    const scrolls = by === 'scroll'
+    if (active) {
+      await m.call('browser_api', { method: 'tabs.update', args: [tabId, { active }] })
+      await sleep(scrolls ? 800 : 200)
+    }
+    if (scrolls) await m.call('scroll', { tabId, to: 'down' })
+    const r = scrolls
+      ? await m.call('scroll', { tabId, to: 'bottom', snapshot: 'diff' })
+      : await m.call('set_checked', { ref, checked: true, snapshot: 'diff' })
+    await m.call('close_tab', { tabId })
+    const told = r.page?.includes('text: Refused') && (scrolls || r.json.verified === false)
+    return { r, told, what: `${by}, ${active ? 'selected' : 'in the background'}` }
   }
   async function works() {
-    const ways = 'itself promise message observer text name back shadow release toggle answer soon'.split(' ')
-    const all = await Promise.all(ways.map((by) => approve(by, false)))
-    for (const by of ways) all.push(await approve(by, true))
-    const missed = all.filter(({ r }) => r.json?.verified !== false || !r.page.includes('text: Refused'))
-    const busy = await approve('busy', true)
+    const ways = [
+      ...['itself', 'promise', 'message', 'observer', 'text', 'name', 'back', 'shadow', 'release'],
+      ...['toggle', 'dialog', 'list', 'scroll', 'answer', 'soon'],
+    ]
+    const [some, others] = [await Promise.all(ways.map(working)), await Promise.all(ways.map(working))]
+    // What the add-ons wait for is only known a moment after a page is first read, and once it
+    // has been drawn. Until then all counts as the page's.
+    await sleep(2000)
+    const all = await Promise.all(some.map((tab) => approve(tab, false)))
+    for (const tab of others) all.push(await approve(tab, true))
+    const missed = all.filter(({ told }) => !told)
+    const busy = await approve(await working('busy'), true)
     return {
       missed: missed.map(({ r, what }) => `${what}: ${r.text}`),
       busy: busy.r.json?.observed.watchedMs,
@@ -303,9 +319,6 @@ export async function after({ t, m, site, ok }) {
       for (const does of [
         () => $('list').append(document.createElement('li')),
         () => $('mark').click(),
-        () => $('tip').click(),
-        () => $('ask').click(),
-        () => $('now').dispatchEvent(new MouseEvent('mouseup', { bubbles: true })),
         () => scrollTo(0, 100),
       ]) {
         const before = next()
@@ -332,7 +345,7 @@ export async function after({ t, m, site, ok }) {
     const time = async (name, tool, args) =>
       (took[name] ??= []).push((await m.call(tool, args)).json?.observed.watchedMs)
     const click = (name) => time(name, 'click', { ref: refOf(page, 'button', name) })
-    const kinds = ['Change the part', 'Show the tip', 'Open the dialog', 'Mark what is inside', 'Show now']
+    const kinds = ['Change the part', 'Mark what is inside', 'Show now']
     for (const kind of active ? kinds : kinds.toReversed()) for (let i = 0; i < 3; i++) await click(kind)
     // Bitwarden has to have got over one scroll to ask for as much at the next.
     const rest = () => sleep(active ? 400 : 1400)
@@ -362,7 +375,7 @@ export async function after({ t, m, site, ok }) {
   for (const extension of extensions) await t.bidi.send('webExtension.uninstall', { extension })
   ok(
     'setup: the add-ons ask for as much as uBlock Origin and Bitwarden do',
-    `${asks}` === '3,2 0,0 0,0 0,0 0,0 0,0,1,0 1,0 1,0 1,0 1,0 2,0',
+    `${asks}` === '3,2 0,0 0,0,1,0 1,0 2,0',
     asks.join('\n'),
   )
   // A lone timer is known as uBlock Origin's own once that has come, which in the background

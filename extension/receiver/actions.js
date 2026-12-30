@@ -275,6 +275,7 @@
     async function scrolling(el, scroll, drawn) {
       const places = []
       for (let n = el, i = 0; n && i < 5000; n = parentOf(n), i++) places.push([n, n.scrollLeft, n.scrollTop])
+      clock.scrolled = clock.timers() // for watch.js, until the page has heard of it
       scroll()
       let by = 0
       const moved = []
@@ -285,18 +286,20 @@
       }
       const told = !moved.length || (drawn && (await heard(moved)))
       if (!told) for (const to of moved) to.dispatchEvent(new Event('scroll', { bubbles: to === document }))
+      clock.scrolled = undefined
       return { by: Math.round(by), told }
     }
     // Whether the page hears within a second that these have scrolled. A frame of it tells that
     // too, as that comes after the events: a listener of the page's may keep them from this one.
     function heard(moved) {
-      const once = { once: true, capture: true }
+      const over = new AbortController()
+      const once = { once: true, capture: true, signal: over.signal }
       const events = moved.map((to) => new Promise((done) => to.addEventListener('scroll', done, once)))
       return Promise.race([
         Promise.all(events).then(() => true),
         new Promise((done) => clock.requestAnimationFrame(() => done(true))),
         new Promise((done) => clock.setTimeout(() => done(false), 1000)),
-      ])
+      ]).finally(() => over.abort())
     }
     // Has what is around an element scroll until a point of it is in view. scrollIntoView does
     // that for its middle, if it has a box of its own.

@@ -1,7 +1,7 @@
 // Does in a page what Bitwarden 2026.11 does there while someone is signed in, once the page
 // is there and the background has answered. It looks for new fields half a second after
 // anything came, and keeps an eye on what could move or cover the list that it shows at one.
-// What it asks for at a field itself isn't done here, as the bridge does wait for that.
+// It asks for more in a page with a form to fill in, which isn't done here.
 const waiting = {}
 // Asks for a timer, unless the last one asked for that hasn't come.
 const rest = (what, ms, over) => {
@@ -38,5 +38,5 @@ addEventListener('DOMContentLoaded', async () => {
     rest('scrolled', 50)
   }
   addEventListener('scroll', scrolls, true)
-  if (document.querySelector('form button')) document.addEventListener('mouseup', () => rest('sent', 150))
+  addEventListener('resize', () => rest('moved', 250))
 })

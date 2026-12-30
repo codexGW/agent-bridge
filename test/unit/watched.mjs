@@ -81,33 +81,40 @@ export function ublock({ timer, noTimer, frame, noFrame }, had = []) {
 
 // What Bitwarden 2026.11 does in a page while someone is signed in. It looks for shadow roots
 // half a second after anything came, and through the page a moment after the last change in one,
-// but not at the first change at another address. It has one timer hold back what it does at the
-// next clicks, once it found a form to fill in, and asks for one as a popover or a dialog opens.
-// As something scrolls it has one hold back the next 50 ms of that, and if the page itself has,
-// another one the next 250 ms.
-export function bitwarden(page, { form = true } = {}) {
-  const { timer, noTimer, window, document, dialog, roots, place } = page
-  let [at, scan, held, check] = [document.URL]
-  const over = () => (scan = undefined)
-  const hold = () => (held ??= timer(() => (held = undefined), 150))
-  if (form) for (const type of ['click', 'mouseup']) document.addEventListener(type, hold)
-  dialog.addEventListener('toggle', ({ newState }) => newState === 'open' && timer(() => {}, 100))
-  let [last, soon, later] = [place()]
-  function scrolls() {
-    if (last !== place()) later ??= timer(() => (later = undefined), 250)
-    last = place()
-    soon = timer(() => (soon = undefined), 50)
+// but not at the first change at another address. As something scrolls it has a timer hold back
+// the next 50 ms of that, and if the page itself has, or its window's size changed, another one
+// the next 250 ms. It has one hold back what it does at the next clicks, once it found a form to
+// fill in, and asks for one as a popover or a dialog opens.
+export function bitwarden(page, { form = false } = {}) {
+  const { timer, noTimer, window, document, area, roots, place } = page
+  const throttle = (ms, does = () => {}) => {
+    let held = false
+    return (e) => held || (does(e), (held = true), timer(() => (held = false), ms))
   }
-  window.addEventListener('scroll', () => soon ?? scrolls(), true)
+  if (form) for (const type of ['click', 'mouseup']) document.addEventListener(type, throttle(150))
+  area.addEventListener('toggle', ({ newState }) => newState === 'open' && timer(() => {}, 100))
+  let last = place()
+  const moves = throttle(250)
+  const scrolls = throttle(50, () => {
+    if (last !== place()) moves()
+    last = place()
+  })
+  window.addEventListener('scroll', scrolls, true)
+  window.addEventListener('resize', moves)
+  let [at, scan, check] = [document.URL]
+  const over = () => (scan = undefined)
+  const untold = ['class', 'style'] // of the attributes of the page itself
   function hears(list) {
-    if (list.every((r) => r.attributeName === 'class' && r.target.getRootNode() === document)) return
+    if (list.every((r) => untold.includes(r.attributeName) && r.target.getRootNode() === document)) return
     if (at !== document.URL) return ((at = document.URL), noTimer(scan), over())
-    if (list.some((r) => r.target.getRootNode() !== document))
+    if (list.some((r) => roots.includes(r.target.getRootNode())))
       (noTimer(check), (check = timer(() => {}, 300)))
     if (list.some((r) => r.addedNodes.length)) scan ??= timer(over, 500)
   }
   return [[hears, document, ...roots]]
 }
+// ...by which a page is told that it is at work there.
+export const signedIn = () => ({ create: function createWebAuthnCredential() {} })
 
 // A page with the real script that watches it, on the test's clock. Its DOM changes when
 // told to. Its timers and frames are numbered one by one, as in a browser; a timer comes
@@ -115,7 +122,7 @@ export function bitwarden(page, { form = true } = {}) {
 // hidden: whether its tab isn't shown. say: what it tells the background. others: what else
 // watches the page, if that came in with the add-on there: gives what each does as it hears
 // of a change, or that and the roots it watches. cancelled: of each timer cancelled, how long
-// it still had. signedIn: whether someone is signed in to Bitwarden, if that is on.
+// it still had. passkeys: what is in place of the browser's own functions for them.
 export function watchedPage({
   delay = (ms) => ms,
   alive = () => true,
@@ -123,7 +130,7 @@ export function watchedPage({
   say = () => {},
   shadowRootsIn = () => ({ roots: new Set(), complete: true }),
   others,
-  signedIn = true,
+  passkeys = signedIn(),
 } = {}) {
   const timers = new Map()
   const cancelled = []
@@ -147,14 +154,13 @@ export function watchedPage({
   }
   const document = Object.defineProperty(target({ URL: 'http://localhost/' }), 'hidden', { get: hidden })
   document.documentElement = target()
-  const dialog = target({ matches: (selector) => selector === '[popover], dialog' })
-  const credentials = { wrappedJSObject: signedIn ? { create() {} } : {} }
+  const area = target() // something in the page
   const window = target()
   const world = createContext({
     ...window,
     ...{ scrollX: 0, scrollY: 0 },
     document,
-    navigator: { credentials },
+    navigator: { credentials: { wrappedJSObject: passkeys } },
     performance: { now: () => Date.now() },
     setTimeout(fn, ms) {
       const real = setTimeout(() => alive() && fn(), delay(ms))
@@ -181,7 +187,7 @@ export function watchedPage({
       takeRecords = () => []
     },
     ShadowRoot: class {
-      static [Symbol.hasInstance] = (root) => root !== document
+      static [Symbol.hasInstance] = (root) => shadowRootsIn(document).roots.has(root)
     },
   })
   const asks = {
@@ -191,7 +197,7 @@ export function watchedPage({
     noFrame: world.cancelAnimationFrame,
     window,
     document,
-    dialog,
+    area,
     place: () => world.scrollY,
     roots: [...shadowRootsIn(document).roots],
   }
@@ -205,15 +211,17 @@ export function watchedPage({
   }
   runInContext(watcher, world)
   const el = { addEventListener() {}, removeEventListener() {} }
+  const clock = world.__agentBridgeWatch.createClock(world)
   const ops = world.__agentBridgeWatch({
     withElement: (_id, fn) => fn(el),
     say,
-    clock: world.__agentBridgeWatch.createClock(world),
+    clock,
     outline: { shadowRootsIn },
   })
   return {
     ...asks,
     pulse: ops.pulse,
+    stay: ops.stay,
     drawn: ops.drawn,
     scrolled: ops.scrolled,
     tell: ops.tell,
@@ -222,7 +230,7 @@ export function watchedPage({
     // An event that nothing stops on its way to its target and, but for some kinds, back.
     fire(type, more) {
       const event = { type, target: document.documentElement, isTrusted: true, button: 0, ...more }
-      const all = [window, document, document.documentElement, dialog]
+      const all = [window, document, document.documentElement, area]
       const around = all.slice(0, all.indexOf(event.target))
       const bubbles = type === 'scroll' ? event.target === document : type !== 'toggle'
       const back = bubbles ? around.toReversed() : []
@@ -234,31 +242,33 @@ export function watchedPage({
           l.fn(event)
         }
     },
-    // The page scrolls, or only something in it. All hear of that on the way there.
-    scroll({ page = true } = {}) {
+    passkeys,
+    // How many listen for that.
+    listening: (type) => [...listeners].filter((l) => l.type === type).length,
+    // The page scrolls, or only something in it: by itself, unless the bridge has it do so. All
+    // hear of that on the way there.
+    scroll({ page = true, bridge = true } = {}) {
+      if (bridge) clock.scrolled = clock.timers()
       if (page) world.scrollY += 100
-      this.fire('scroll', { target: page ? document : dialog })
+      this.fire('scroll', { target: page ? document : area })
+      clock.scrolled = undefined
     },
     // Those who watch the page, or a shadow tree by its root, hear of changes there, in the order
     // they were made: of a new element, unless the records say otherwise. value: what an
-    // attribute has now.
+    // attribute has now. now: the tree that what changed is in by then, if that is another.
     change(changes = { addedNodes: [node()] }, times = 1) {
       const all = Array(times).fill(changes).flat()
-      const records = all.map(({ value = null, root = document, ...more }) => ({
-        ...{ type: 'childList', addedNodes: [] },
+      const records = all.map(({ value = null, root = document, now = root, ...more }) => ({
+        ...{ type: 'childList', addedNodes: [], root },
         ...more,
-        target: Object.assign(more.target ?? { getAttribute: () => value }, { getRootNode: () => root }),
+        target: Object.assign(more.target ?? { getAttribute: () => value }, { getRootNode: () => now }),
       }))
       for (const { fn, roots } of [...observers.values()].sort((a, b) => a.nth - b.nth)) {
-        const its = records.filter(({ type, attributeName, target }) => {
-          const { attributes, attributeFilter = attributes && [attributeName] } =
-            roots.get(target.getRootNode()) ?? {}
-          return (
-            roots.has(target.getRootNode()) &&
-            (type !== 'attributes' || attributeFilter?.includes(attributeName))
-          )
+        const its = records.filter(({ type, attributeName, root }) => {
+          const { attributes, attributeFilter = attributes && [attributeName] } = roots.get(root) ?? {}
+          return roots.has(root) && (type !== 'attributes' || attributeFilter?.includes(attributeName))
         })
-        const old = (r) => roots.get(r.target.getRootNode()).attributeOldValue
+        const old = (r) => roots.get(r.root).attributeOldValue
         if (its.length) fn(its.map((r) => (old(r) ? r : { ...r, oldValue: null })))
       }
     },

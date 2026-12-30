@@ -98,6 +98,7 @@
     // tell: the page also says so once it is no longer as this shows it.
     snapshot: async ({ rootId = null, interactive = false, fewRefs = false, tell = false, ...budgets }) => {
       await parsed()
+      operations.stay?.()
       if (tell) operations.tell()
       reading++
       const root = rootId == null ? null : reg.elementOf(rootId)
