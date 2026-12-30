@@ -93,12 +93,13 @@ export function createWait(browser, pages, { load, downloads }, where) {
     let before = last?.lines && (ref == null ? last.lines : linesUnder(ref, last.lines))
     before &&= content(before)
     let showing = [] // the items that hold one of the texts
+    let blank = false // whether a new page has nothing to show yet
 
-    // Whether it is as is waited for. A new page may have nothing to show yet.
+    // Whether it is as is waited for.
     function met({ tab, items, top }) {
       const another = ref == null && !!last && last.documentId !== top.documentId
-      const blank = ref == null && items.length < 2 && (another || tab.status === 'loading')
-      if (blank && Date.now() < end) return false
+      blank = ref == null && items.length < 2 && (another || tab.status === 'loading')
+      if (blank && (gone || Date.now() < end)) return false
       if (texts) showing = holding(items, texts)
       if (texts) return !showing.length === gone
       if (gone) return items.every((item) => item.note !== undefined)
@@ -168,11 +169,14 @@ export function createWait(browser, pages, { load, downloads }, where) {
     const [what, is, was, never] = words({ ref, text, gone, begun })
     const files = await downloads.named(begun ?? [])
     const partly = gone && gaps?.length > 0
+    const unread = problem
+      ? `At last, the page couldn't be read: ${problem.message}`
+      : late && blank && 'The page is still loading, and shows nothing yet.'
     const note = [
       left && `${ref} has left the page.`,
       first && gone && !left && 'If it was still to come, wait for what comes after it.',
       partly && `It may show in what couldn't be read of the page: ${[...new Set(gaps)].join('; ')}.`,
-      problem && `At last, the page couldn't be read: ${problem.message}`,
+      unread,
     ]
       .filter(Boolean)
       .join(' ')
@@ -181,7 +185,7 @@ export function createWait(browser, pages, { load, downloads }, where) {
       done: closed
         ? `${took}, until the tab closed`
         : late
-          ? `${took}, and ${what} ${never}`
+          ? `${took}, and ${what} ${gone && unread ? 'may still show' : never}`
           : first
             ? `didn't have to wait: ${what} ${is}`
             : `${took} until ${what} ${was}`,

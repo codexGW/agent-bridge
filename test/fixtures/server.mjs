@@ -161,9 +161,10 @@ export async function startSite() {
         return
       }
       case '/halves': {
-        // The page's end comes later.
+        // The page's end comes later. With blank, that is all there is.
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-        res.write('<!doctype html><title>Halves</title><h1>First half</h1>')
+        const first = searchParams.has('blank') ? '' : '<h1>First half</h1>'
+        res.write(`<!doctype html><title>Halves</title>${first}`)
         const timer = setTimeout(() => res.end('<h1>Second half</h1>'), Number(searchParams.get('ms')))
         res.on('close', () => clearTimeout(timer))
         return

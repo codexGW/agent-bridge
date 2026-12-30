@@ -397,9 +397,10 @@ changes all the time.
 that cuts a text short or where the text goes on in the next element. `found`
 gives the lines that have it, a long one as its start and what is around the
 text. With `gone`, a page that is still loading and shows nothing yet doesn't
-count. Without `text` the page, or the element of `ref`, is compared with its
-last snapshot, so a change made before the call counts too. A new ref for the
-same element or a moved focus is no change.
+count, and if that is so to the end, `verified` is false. Without `text` the
+page, or the element of `ref`, is compared with its last snapshot, so a change
+made before the call counts too. A new ref for the same element or a moved
+focus is no change.
 
 A wait goes on when the tab gets a new page. It ends early if the tab closes, a
 dialog opens or, without `text`, the element leaves the page. Once the time is

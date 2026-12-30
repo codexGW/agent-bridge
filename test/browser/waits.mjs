@@ -53,6 +53,12 @@ export async function waits({ m, site, ok }) {
   }
   await Promise.all([all('in the selected tab', front), all('in a background tab', back)])
 
+  // Meanwhile the other tab gets a page that shows nothing for longer than it is waited for.
+  const blank = (async (tabId) => {
+    await run(tabId, "(document.body.textContent = 'Working'), void (location = '/halves?blank&ms=5000')")
+    const waits = [1, 10].map((seconds) => ({ tabId, text: ['working'], gone: true, seconds }))
+    return Promise.all(waits.map((args) => m.call('wait', args)))
+  })(back.json.tabId)
   const { tabId } = front.json
   const long = [/\n *- text: (\[0\] a line .*)/, /\n *- textbox "Output" .* value="(.*)"/]
   ok(
@@ -148,6 +154,16 @@ export async function waits({ m, site, ok }) {
     'wait: the last that a page shows is gone as soon as it is empty',
     gone.json?.verified === true && gone.ms < 1500 && already.json?.verified === true && already.ms < 300,
     `${gone.ms} ms\n${gone.text}\n${already.ms} ms\n${already.text}`,
+  )
+  r = await blank
+  ok(
+    'wait: what is to be gone is not said to be while its page is still loading and shows nothing yet',
+    /^waited \d\.\d s, and "working" may still show$/.test(r[0].json?.done) &&
+      r[0].json.verified === false &&
+      r[0].json.note === 'The page is still loading, and shows nothing yet.' &&
+      /^waited \d\.\d s until "working" no longer showed$/.test(r[1].json?.done) &&
+      r[1].json.verified === true,
+    `${r[0].text}\n${r[1].text}`,
   )
   await m.call('navigate', { tabId, url: site.url('/doc.pdf') })
   r = await m.call('wait', { tabId, text: ['PDF'] })

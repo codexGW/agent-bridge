@@ -2538,7 +2538,16 @@ test('the last that a page shows is gone at once, but for a page that is still c
   about(loading.took, 700, 1000)
   leave()
   const never = await waitFor({ text: ['working'], gone: true, seconds: 1 })
-  assert.deepEqual([never.verified, never.took < 1100], [true, true], 'nothing at the end')
+  assert.deepEqual(
+    [never.done, never.verified, never.note],
+    [
+      'waited 1.0 s, and "working" may still show',
+      false,
+      'The page is still loading, and shows nothing yet.',
+    ],
+  )
+  const sent = await waitFor({ text: ['sent'], seconds: 1 })
+  assert.deepEqual([sent.done, sent.note], ['waited 1.0 s, and "sent" didn\'t show', never.note])
   load()
   // Of an element that is there, it is gone even then.
   now(button('Upload'))
