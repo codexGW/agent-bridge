@@ -3536,7 +3536,8 @@ function keyedField({ kind = 'text', held = 'old', takes = 1000, each = 0, becom
   const it = { sent: [], keys: 7, held, waiting: 0, more: { reached: true, ...more } }
   let wanted
   const typed = () => ({
-    ...{ keys: it.keys, value: it.held, valueLength: it.held.length, matchesSet: it.held === wanted },
+    ...{ downs: it.keys, keys: it.keys },
+    ...{ value: it.held, valueLength: it.held.length, matchesSet: it.held === wanted },
     ...it.more,
   })
   page.preflight = { kind }
@@ -3616,7 +3617,7 @@ test('what became of a text typed with real keys is told as it was seen', async 
   const into = `typed 3 characters with real keys into ${ref}`
   const over = `${into}, replacing what it held`
   const changed = /^It doesn't hold exactly that now: the page may have changed or turned down the text/
-  const moved = /^The keyboard focus has moved on since/
+  const moved = /^The keyboard focus moved on before it had all of the text/
   const unknown = /^What became of the text can't be confirmed from here/
   const area = (text) => ({ editable: true, text, stored: text, value: undefined })
   // Once it has got that much, more is seen of it.
@@ -3673,43 +3674,57 @@ test('what became of a text typed with real keys is told as it was seen', async 
       'the focus hands on, in the page',
       160,
       { becomes: (s) => s.slice(0, 1) },
-      at('a', () => ({ reached: false })),
+      at('a', () => ({ reached: false, lost: true })),
       { done: over, value: 'a', note: moved },
     ],
     [
       'the focus goes to another frame, where the last key is released',
       40,
       {},
-      at('abc', (it) => ({ reached: false, keys: it.keys - 1, had: 3 })),
+      at('abc', (it) => ({ reached: false, away: true, keys: it.keys - 1 })),
       { done: over, verified: true },
     ],
     [
       'the focus moves on with the last key, and the page changes the text',
       160,
       { becomes: (s) => (s === 'abc' ? 'ABC' : s) },
-      at('ABC', () => ({ reached: false, had: 3 })),
+      at('ABC', () => ({ reached: false, away: true })),
       { done: over, value: 'ABC', note: changed },
     ],
     // It holds what was to be typed, but the page put that there.
-    ...[1, 2, null].map((had) => [
-      `the focus moves on with ${had ?? 'nobody knows which'} of the keys, and it holds the text`,
+    ...[false, true].map((reached) => [
+      `the focus moves on before the last key, ${reached ? 'and comes back' : 'for good'}, and it holds the text`,
       10,
       {},
-      at('abc', () => ({ reached: false, had })),
+      at('abc', () => ({ reached, lost: true, away: true })),
       { done: over, verified: true, note: moved },
     ]),
     [
       'the focus goes to another frame, and the text with it',
       190,
       { becomes: (s) => s.slice(0, 1) },
-      at('a', () => ({ reached: false, keys: 7 })),
+      at('a', () => ({ reached: false, downs: 8, keys: 7 })),
+      { done: over, value: 'a', note: moved },
+    ],
+    [
+      'the focus goes to another frame for a key, and comes back',
+      2160,
+      { becomes: (s) => s.slice(0, 1) },
+      at(
+        'a',
+        (it) => (
+          later(20, () => (it.more.reached = true)),
+          { reached: false, away: true, downs: 9, keys: 9 }
+        ),
+      ),
       { done: over, value: 'a', note: moved },
     ],
     [
       'the focus leaves the page',
       160,
       { becomes: (s) => s.slice(0, 1) },
-      (it) => (it.got = () => ((it.more.reached = false), (page.hasFocus = false))),
+      (it) =>
+        (it.got = () => (Object.assign(it.more, { reached: false, downs: 8 }), (page.hasFocus = false))),
       {
         done: over,
         value: 'a',
@@ -3838,6 +3853,13 @@ test('the rest of a text is not sent once that is no use, and the error says wha
       `the keyboard focus moved on before the rest of the text was sent, so it wasn't.${before}`,
     ],
     [
+      'the focus moves on for a while',
+      {},
+      () => ({ lost: true, away: true }),
+      'FOCUS_ELSEWHERE',
+      `the keyboard focus moved on before the rest of the text was sent, so it wasn't.${before}`,
+    ],
+    [
       'the element goes',
       {},
       () => ({ stale: true }),
@@ -3958,7 +3980,7 @@ test('no key of a text is sent where it has no place to go', async () => {
 })
 
 test('Enter follows a text only where that went, and what became of it is told', async () => {
-  for (const [what, seen, says, params] of [
+  for (const [what, seen, says, note = /^$/] of [
     ['as it should', () => {}, /^Enter was sent, as a real key: observed says what was seen of it$/],
     [
       'the page empties the field for it',
@@ -3967,8 +3989,14 @@ test('Enter follows a text only where that went, and what became of it is told',
     ],
     [
       'the focus has moved on',
-      (it) => (it.got = (held) => held === 'abc' && Object.assign(it.more, { reached: false, had: 3 })),
+      (it) => (it.got = (held) => held === 'abc' && Object.assign(it.more, { reached: false, away: true })),
       /^no: the keyboard focus moved on, so Enter wasn't sent$/,
+    ],
+    [
+      'the focus was elsewhere for a while',
+      (it) => (it.got = (held) => held === 'abc' && Object.assign(it.more, { lost: true, away: true })),
+      /^no: the keyboard focus moved on, so Enter wasn't sent$/,
+      /^The keyboard focus moved on before it had all of the text/,
     ],
     [
       'another window has the keyboard',
@@ -3986,9 +4014,10 @@ test('Enter follows a text only where that went, and what became of it is told',
     web = newPage()
     const it = keyedField()
     seen(it)
-    const { result } = await typeKeys({ ref, text: 'abc', submit: true, ...params })
+    const { result } = await typeKeys({ ref, text: 'abc', submit: true })
     assert.match(result.submitted, says, what)
-    assert.deepEqual([result.verified, result.note], [true, undefined], what)
+    assert.equal(result.verified, true, what)
+    assert.match(result.note ?? '', note, what)
     assert.ok(result.observed, what)
     assert.equal(did.includes('key Enter'), !/^no: the keyboard/.test(result.submitted), what)
   }

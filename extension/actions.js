@@ -1359,9 +1359,12 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         if (e.pageGone || e.gone) return { why: 'its page went away' }
         throw e
       })
-    const astray = () => last.why ?? (last.reached ? null : 'the keyboard focus moved on')
-    // Whether it may have done so before all of the keys: it may do so with the last one.
-    const strayed = () => !last.why && !last.reached && !(last.had >= due - first.keys)
+    // Whether it did so before all of the keys: it may do so with the last one. Those that go to
+    // another frame don't go down in this document.
+    const strayed = () =>
+      !last.why &&
+      (last.lost || ((last.away || !last.reached) && last.downs - first.downs < due - first.keys))
+    const astray = () => last.why ?? (last.reached && !strayed() ? null : 'the keyboard focus moved on')
     const right = (s) =>
       a?.pre.kind === 'text'
         ? s.matchesSet === true
@@ -1470,7 +1473,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
             : "What became of the text can't be confirmed from here: check the page before relying on it."
       const notes = [
         elsewhere &&
-          'The keyboard focus has moved on since, so what came later may have gone elsewhere. Check the page.',
+          'The keyboard focus moved on before it had all of the text, so some of that may have gone elsewhere. Check the page.',
         !verified && !elsewhere && unlike,
         !verified && stillFocused === false && 'The page no longer has the keyboard focus.',
       ].filter(Boolean)

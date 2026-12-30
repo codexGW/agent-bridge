@@ -373,28 +373,42 @@
       for (let n = node, i = 0; n && i < 10_000; n = parentOf(n), i++) if (n === el) return true
       return false
     }
-    // How it is while real keys are sent to an element, or without one, to what has the focus
-    // (first: as they begin): how many keys were released there so far, whether those to come
-    // go there, and how many had got to the element when the focus left it (had). What is no
-    // text field may hand them on to one, as a cell of a sheet does.
-    let takes = null // the last to have the focus without an element, and once a field does, that
-    let counted = {}
-    function typed(el, first) {
+    // Where real keys go (to) that are sent to an element (within), or without one, to what has
+    // the focus. The first text field to get it there (field) has to keep it. What is none
+    // (handsOn) may hand it on to one, as a cell of a sheet does, and after a line break to the
+    // next. lost: a key went elsewhere. away: the focus was elsewhere, as in a frame.
+    let keysGo = {}
+    // Whether the next key goes there.
+    function follow() {
       const at = document.hasFocus() ? deepActive() : null
-      if (!el && (first || !takes || typeKind(takes).kind === 'unsupported')) takes = at
-      const keys = performance.eventCounts?.get('keyup') ?? Infinity // (which waits for none)
-      const reached = inside(el ?? takes, at)
-      return { keys, reached, ...(el && { ...readState(el), had: counted.had }) }
+      const { within, to, field } = keysGo
+      if (!at || field || (within && !inside(within, at))) return at !== null && at === to
+      keysGo.to = at
+      keysGo.field = typeKind(at).kind !== 'unsupported'
+      if (!to) keysGo.handsOn = !keysGo.field
+      return true
     }
-    // Counts the keys that are to come. One that moves the focus as it goes down goes elsewhere.
-    function countKeys(el) {
-      const count = (counted = {})
+    function followKeys(within) {
+      keysGo = { within }
       const on = { capture: true, signal: AbortSignal.timeout(60_000) }
-      let down = 0
-      let got = 0
-      window.addEventListener('keydown', () => down++, on)
-      for (const type of ['keypress', 'keyup']) window.addEventListener(type, () => (got = down), on)
-      el.addEventListener('focusout', () => (count.had = got), on)
+      const away = () => void (keysGo.away = true)
+      // (The page may have moved the focus on already for a key that did come there.)
+      const heard = (e) => {
+        if (!follow() && e.composedPath()[0] !== keysGo.to) keysGo.lost = true
+        if (e.key === 'Enter' && keysGo.handsOn) keysGo.field = false
+      }
+      window.addEventListener('keydown', heard, on)
+      window.addEventListener('keypress', heard, on)
+      window.addEventListener('focusin', () => follow() || away(), on)
+      window.addEventListener('blur', (e) => e.target === window && away(), on)
+    }
+    // How it is while they are sent: how many went down and up in this document so far (which
+    // counts those that a page keeps from its listeners too), and what became of the focus.
+    function typed(el) {
+      const count = (type) => performance.eventCounts?.get(type) ?? Infinity
+      const { lost, away } = keysGo
+      const state = { downs: count('keydown'), keys: count('keyup'), reached: follow(), lost, away }
+      return { ...state, ...(el && readState(el)) }
     }
     // The files a file input holds: names and sizes.
     function fileState(el) {
@@ -744,7 +758,7 @@
           const [from, to] = clear === false ? [el.selectionStart, el.selectionEnd] : [0, el.value.length]
           lastSet.set(el, el.value.slice(0, from) + text + el.value.slice(to))
         }
-        countKeys(el)
+        followKeys(el)
         return { ...typed(el), before: kind === 'editable' ? replacing(el) : null }
       },
       beforeinput: (el, { data }) => ({
@@ -1407,7 +1421,8 @@
       // Once the page has no dialog to wait on, which holds its timers up.
       typed: async ({ id, first }) => {
         await new Promise((done) => clock.setTimeout(done, 0))
-        return id === undefined ? typed(null, first) : withElement(id, (el) => typed(el))
+        if (first) followKeys(null)
+        return id === undefined ? typed(null) : withElement(id, typed)
       },
       preflight: ({ id, action, text, clear, real, values, checked, count, force, at }) =>
         withElement(id, (el) => {

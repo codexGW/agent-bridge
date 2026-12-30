@@ -32,6 +32,15 @@
 <label>Initial <input id="initial"></label>
 <!-- As a cell of a sheet: the first key brings up a field beside it. -->
 <div id="cell" tabindex="0" role="application" aria-label="Cell"></div>
+<!-- As that, but the field hands on the focus at its first character. -->
+<div id="relay" tabindex="0" role="application" aria-label="Relay"></div>
+<!-- A sheet: a key brings up a field in its cell, and Enter puts the text there and goes to the next. -->
+<div id="sheet" role="application" aria-label="Sheet"><div tabindex="0"></div><div tabindex="0"></div><div tabindex="0"></div><div tabindex="0"></div></div>
+<!-- It fills in the rest of a name, and has the focus go elsewhere for some keys. -->
+<label>Town <input id="town"></label>
+<label>Visits <input id="visits"></label>
+<!-- It ends its editing for a field of its own. -->
+<div id="ends" contenteditable role="textbox" aria-label="Ends"></div>
 <!-- It goes by the keys, and draws its text itself. -->
 <div id="paper" tabindex="0" role="application" aria-label="Paper"></div>
 <!-- As many editors do it: a field that is emptied at once, beside what the editor shows. -->
@@ -80,6 +89,41 @@
     if (e.key.length > 1) return
     $('cell').after(document.createElement('input'))
     $('cell').nextElementSibling.focus()
+  }
+  $('relay').onkeydown = (e) => {
+    if (e.key.length > 1) return
+    const field = document.createElement('input')
+    field.oninput = () => $('notes').focus()
+    $('relay').after(field)
+    field.focus()
+  }
+  $('sheet').onkeydown = (e) => {
+    const cell = e.target.closest('#sheet > div')
+    if (e.key === 'Enter') {
+      if (e.target !== cell) cell.textContent = e.target.value
+      cell.nextElementSibling?.focus()
+    } else if (e.key.length === 1 && e.target === cell) {
+      cell.replaceChildren(document.createElement('input'))
+      cell.firstChild.focus()
+    }
+  }
+  $('town').oninput = ({ data, target }) => {
+    if (data !== 'P') return
+    target.value = 'Paris'
+    $('notes').addEventListener('input', () => target.focus(), { once: true })
+    $('notes').focus()
+  }
+  $('visits').oninput = ({ data, target }) => {
+    if (data !== '>') return
+    const field = document.querySelector('iframe').contentDocument.getElementById('fname')
+    field.addEventListener('input', () => target.focus(), { once: true })
+    field.focus()
+  }
+  $('ends').oninput = ({ target }) => {
+    if (target.contentEditable !== 'true') return
+    target.contentEditable = 'false'
+    target.replaceChildren(document.createElement('input'))
+    target.firstChild.focus()
   }
   // An editor's text, with all of it selected or the caret at the end.
   function editor(show, text = '') {

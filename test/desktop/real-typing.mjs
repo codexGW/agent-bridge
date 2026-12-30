@@ -32,6 +32,8 @@ export async function realTyping({
         by.call('type', { ref: refOf(s, role, name), text, real: true, ...more }),
     }
   }
+  const movedOn =
+    /^The keyboard focus moved on before it had all of the text, so some of that may have gone elsewhere/
   const written = (keys) =>
     keys
       .filter(([key]) => key !== 'Shift' && key !== 'Control')
@@ -182,7 +184,7 @@ export async function realTyping({
   ok(
     'real typing of a code whose boxes hand on the focus fills them all, and the result says the focus moved',
     r.json?.verified === false &&
-      /focus has moved on since/.test(r.json.note) &&
+      movedOn.test(r.json.note) &&
       (await p.run(`[...document.querySelectorAll('#code input')].map((x) => x.value).join()`)) ===
         '1,2,3,4,5,6',
     r.text,
@@ -206,7 +208,7 @@ export async function realTyping({
     ok(
       `real typing into a field that fills in the rest itself and hands on the focus: it holds the text, and the result says that some keys may have gone elsewhere: ${city}`,
       r.json?.verified === true &&
-        /focus has moved on since, so what came later may have gone elsewhere/.test(r.json.note) &&
+        movedOn.test(r.json.note) &&
         (await p.value('city')) === city &&
         (await p.value('notes')) === `-${elsewhere}`,
       `${r.text}\n${await p.value('notes')}`,
@@ -239,6 +241,51 @@ export async function realTyping({
       !keys.some(([key]) => key === 'Enter'),
     `${r.text}\n${(await p.value('notes')).length}`,
   )
+  // A field that a cell brings up hands on the focus, or an area ends its editing for a field in it.
+  for (const [what, into] of [
+    ['relay', { tabId: p.tabId }],
+    ['ends', { ref: refOf(p.s, 'textbox', 'Ends') }],
+  ]) {
+    await p.type('Notes', '-')
+    await p.run(`document.getElementById('${what}').focus(), keys.splice(0), true`)
+    r = await m.call('type', { ...into, text: `${'a'.repeat(500)}END`, real: true, submit: true })
+    keys = await p.keys()
+    ok(
+      `...even if that is the first one that it gets: ${what}`,
+      r.isError &&
+        code(r) === 'FOCUS_ELSEWHERE' &&
+        /500 of 503 characters had/.test(r.text) &&
+        !keys.some(([key]) => key === 'Enter' || key === 'E'),
+      `${r.text}\n${JSON.stringify(keys.slice(-3))}`,
+    )
+  }
+  await p.run(`document.querySelector('#sheet > div').focus(), true`)
+  r = await m.call('type', { tabId: p.tabId, text: 'one\ntwo\nthree', real: true, submit: true })
+  ok(
+    'real typing into a sheet: each line goes to the next cell, and Enter follows the last',
+    r.json?.verified === false &&
+      /^What became of the text can't be confirmed/.test(r.json.note) &&
+      /^Enter was sent/.test(r.json.submitted) &&
+      (await p.run(`[...document.querySelectorAll('#sheet > div')].map((x) => x.innerHTML).join()`)) ===
+        'one,two,three,',
+    `${r.text}\n${await p.run(`document.getElementById('sheet').innerHTML`)}`,
+  )
+  // The page had the focus elsewhere for a key or two: in the document, or in a frame.
+  for (const [name, text, value] of [
+    ['Town', 'Paris', 'Parisris'],
+    ['Visits', 'a>bcd', 'a>cd'],
+  ]) {
+    await p.keys()
+    r = await p.type(name, text, { submit: true })
+    ok(
+      `the focus moved on and came back as the text was typed: the result says so, and Enter isn't sent: ${name}`,
+      movedOn.test(r.json?.note) &&
+        r.json.submitted === "no: the keyboard focus moved on, so Enter wasn't sent" &&
+        (await p.value(name.toLowerCase())) === value &&
+        !(await p.keys()).some(([key]) => key === 'Enter'),
+      `${r.text}\n${await p.value(name.toLowerCase())}`,
+    )
+  }
   const paper = { ref: refOf(p.s, 'application', 'Paper') }
   r = await m.call('type', { ...paper, text: 'x' })
   ok('setup: a page that draws its text itself takes no synthetic typing', r.isError, r.text)
@@ -309,7 +356,7 @@ export async function realTyping({
   r = await p.type('Reacts', 'ab>cd')
   ok(
     'the focus moved on by the text: the result says so, with what the field holds',
-    r.json?.verified === false && r.json.value === 'ab>' && /focus has moved on since/.test(r.json.note),
+    r.json?.verified === false && r.json.value === 'ab>' && movedOn.test(r.json.note),
     r.text,
   )
   await p.type('Notes', '-')

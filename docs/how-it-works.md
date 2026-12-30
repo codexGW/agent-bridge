@@ -516,8 +516,9 @@ select what it holds and sends a key for each character. With `clear: false`,
 or where there is no text field, it leaves out Control+A. Without a `ref` the
 keys go to what has the focus in the page, such as an editor that a real click
 was sent to. If that is no field but brings one up for the first key, as a cell
-of a sheet does, the rest goes there. A text can have line breaks, which go as
-Shift+Enter, but no Tab or other control characters. Those are for `press_key`.
+of a sheet does, the rest goes there, and after a line break to the next one. A
+text can have line breaks, which go as Shift+Enter, but no Tab or other control
+characters. Those are for `press_key`.
 
 Code editors need this. Monaco and CodeMirror keep the text themselves and take
 input only at their own caret, so without `real: true` new text may end up
@@ -527,10 +528,11 @@ Up to 500 characters go at once, or fewer if they need more spare keycodes than
 there are. The rest follows once the page has had their keys and if the focus
 is still there. So a text that moves the focus, or a tab switch by the user,
 can lead no more than one such part astray, and the result says so. It does too
-if the field holds the whole text, as one can that fills in a name itself and
-then hands on the focus. Firefox itself counts the keys a page gets
-(`performance.eventCounts`), and listeners of the add-on's own tell how many of
-them had come when the focus left. Nothing in the page is hooked for that.
+if the field holds the whole text or has the focus again, as one can that fills
+in a name itself and hands on the focus for some keys. Firefox itself counts
+the keys a page gets (`performance.eventCounts`), and listeners of the add-on's
+own see of each whether it went to that field. Nothing in the page is hooked
+for that.
 
 `verified` says that the field held exactly the text after all of its keys. If
 not, `value` is what it held. In an editor there may be more line breaks than
