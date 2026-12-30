@@ -905,6 +905,13 @@ for (const [what, at, sees, setOff, options] of [
       { others, on: !!i, signedIn: true, back },
     ]),
   ),
+  ...[true, false].map((back) => [
+    `a scroll that Bitwarden is told of${back ? ', in a background tab' : ''}`,
+    150,
+    'After',
+    () => (web.scroll(), show('After')),
+    { others: bitwarden, on: null, signedIn: true, back },
+  ]),
   [
     'a change that Bitwarden is told of, and that an observer of the page works on',
     500,
@@ -2277,14 +2284,17 @@ test('what the pointer gets to already is not scrolled, which in a frame is up t
       ['set_checked', { checked: true }],
     ]) {
       let asked // then it is in reach
+      const heard = [] // the pages asked whether they heard of that
       during = (name, args) => {
-        if (name === 'scroll') asked = [args.unless, args.at]
+        if (name === 'scroll') return ((asked = [args.unless, args.at]), { scrolled: true })
+        if (name === 'scrolled') heard.push(args.documentId)
         return name === 'frameAt' && !asked ? around[args.documentId]?.() : undefined
       }
       did = []
       const { error } = await settled(send(method, { ref: target, ...more }))
       assert.equal(error, undefined, what)
       assert.deepEqual(asked, [unless, more.at], `${method}, ${what}`)
+      assert.deepEqual(heard, target === ref ? ['doc10'] : ['inner10', 'doc10'], `${method}, ${what}`)
       // What isn't in a frame costs no more than the step itself.
       if (target === ref) assert.ok(!did.includes('hitCheck') && !did.includes('screen'), method)
     }

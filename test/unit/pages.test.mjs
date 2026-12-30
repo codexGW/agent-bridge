@@ -190,7 +190,7 @@ function isolated({ document = { documentElement: { scrollWidth: 800 } }, ...mor
     browser: { runtime },
     crypto,
     document: Object.assign(document, { createTreeWalker: () => ({}) }),
-    ...{ navigator: {}, NodeFilter: {} },
+    ...{ navigator: {}, NodeFilter: {}, scrollX: 0, scrollY: 0 },
     visualViewport: { width: 600, height: 400 },
     performance: { now: () => Date.now() },
     ...{ setTimeout: () => 0, clearTimeout() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {} },
@@ -437,8 +437,9 @@ test('a page in a background tab tells whether it is between two steps', (t) => 
   const none = () => {}
   const wait = (ms) => t.mock.timers.tick(ms)
   // What the page tells from its first step on, a second after the action, for as long as it
-  // is told. at: what it did right at the action. early: its server had answered before.
-  function told(step, { at: acts = none, hidden = true, early = false, others } = {}) {
+  // is told. at: what it did right at the action. answered: how long after that step its server
+  // did, if at all.
+  function told(step, { at: acts = none, hidden = true, answered = Infinity, others } = {}) {
     const page = watchedPage({ hidden: () => hidden, delay: (ms) => Math.max(ms, 1000), others })
     const pulse = (args) => page.pulse({ blocker: !!others, ...args })
     pulse({ fresh: true })
@@ -451,7 +452,7 @@ test('a page in a background tab tells whether it is between two steps', (t) => 
     page.draw()
     const at = []
     for (let ms = 0; ms <= 300; ms += 25) {
-      const { midway, rested } = pulse({ early })
+      const { midway, rested } = pulse({ early: ms >= answered })
       assert.equal(rested, 1)
       if (midway) at.push(ms)
       wait(25)
@@ -469,15 +470,16 @@ test('a page in a background tab tells whether it is between two steps', (t) => 
     [sets('style'), {}, null],
     [both, { hidden: false }, null],
     [changes, {}, null],
-    [changes, { early: true }, null],
+    [changes, { answered: 0 }, null],
     [asks, {}, null],
     [asks, { at: changes }, null],
     // What it asked for at the action is there by then, even if that isn't known for sure yet.
     [none, { at: asks }, null],
     [none, { at: both }, [0, 25]],
     // It may be at work on an answer, with nothing to show for it yet.
-    [asks, { early: true }, [0, 300]],
-    [asks, { early: true, hidden: false }, null],
+    [asks, { answered: 0 }, [0, 300]],
+    [asks, { answered: 0, hidden: false }, null],
+    [asks, { answered: 25 }, null],
     // It isn't known yet whether an observer of its own asked, or uBlock Origin.
     [changes, { others: ({ timer }) => [() => timer(none, 300)] }, [0, 300]],
     [changes, { others: ({ timer }) => [() => timer(none, 300)], hidden: false }, null],
@@ -616,6 +618,7 @@ test("what uBlock Origin asks for as a page changes isn't the page's, but all el
       assert.deepEqual(due(t, act, { held }), [0, held ? 1000 : 500], `${act}`)
   assert.deepEqual(due(t, all(news, later(60, asks))), [75, 575])
   assert.deepEqual(due(t, all(news, later(1, asks), later(1, asks))), [0, 500])
+  assert.deepEqual(due(t, gone, { others: own(later(1, all(asks, frame))) }), [0, 500])
   // ...or an observer of its own, whether it hears of a change before uBlock's or after them,
   // and in each round or only in one while uBlock's wait for their frame.
   let times
@@ -679,6 +682,9 @@ test("what uBlock Origin asks for as a page changes isn't the page's, but all el
   page.pulse({ blocker: true })
   page.change(undefined, 10_001)
   assert.equal(page.watched().length, 2)
+  // Without an add-on to tell from the page, one is enough.
+  page.pulse({ fresh: true })
+  assert.equal(page.watched().length, 3)
 })
 
 test("a timer and a frame are the page's if uBlock Origin has nothing to ask for them", (t) => {
@@ -775,6 +781,7 @@ test("what Bitwarden asks for as a page changes isn't the page's, but all else i
       page.fire(type, { ...(type === 'toggle' && { target: page.dialog }), ...more })
   const click = all(event('mouseup'), event('click'))
   const opens = event('toggle', { newState: 'open' })
+  const [scrolls, area] = [true, false].map((page) => (to) => to.scroll({ page }))
   const often = all(...[0, 100, 499.5, 501.5, 700, 1200].map((ms) => later(ms, news)))
   const together = (page) => [...ublock(page), ...bitwarden(page)]
   // In a shadow tree it hears of any change, and asks for a timer each time.
@@ -788,12 +795,14 @@ test("what Bitwarden asks for as a page changes isn't the page's, but all else i
   // It is known to have waited for nothing in the minute before.
   const alone = { others: bitwarden, blocker: false, vault: true, ready: news, root }
   const besides = { ...alone, others: together, blocker: true }
+  const noForm = { ...alone, others: (page) => bitwarden(page, { form: false }) }
   for (const how of [alone, besides])
     for (const held of [false, true])
       for (const idle of [30, 61])
         for (const act of [
-          ...[news, text, gone, names('new'), often, click, opens],
-          all(click, later(20, news), later(40, opens)),
+          ...[news, text, gone, names('new'), often, click, opens, scrolls, area],
+          all(click, later(20, news), later(40, opens), later(60, scrolls)),
+          all(area, area, later(300, scrolls), later(600, area)),
           ...[inside(comes), inside({}), inside(set('class', 'new')), inside(styled), deep],
           all(news, inside(styled), later(100, all(inside(comes), gone))),
           (page) => page.change([comes, set('class', 'new'), { ...comes, root }, { ...styled, root }]),
@@ -811,11 +820,11 @@ test("what Bitwarden asks for as a page changes isn't the page's, but all else i
     others: (page) => [...own(asks, ...roots)(page), ...how.others(page), ...own(asks, ...roots)(page)],
   })
   const once = (how, asks) => ({ ...how, others: (page) => [...own(asks)(page), ...how.others(page)] })
-  const listens = (how, type, on) => ({
+  const listens = (how, type, on = 'document', capture = false) => ({
     ...how,
     others(page) {
-      const to = on === 'dialog' ? page.dialog : on === 'html' ? page.document.documentElement : page.document
-      to.addEventListener(type, () => asks(page))
+      const to = on === 'html' ? page.document.documentElement : page[on]
+      to.addEventListener(type, () => asks(page), capture)
       return how.others(page)
     },
   })
@@ -833,28 +842,64 @@ test("what Bitwarden asks for as a page changes isn't the page's, but all else i
       all(asks, click),
       all(click, asks),
       all(opens, asks),
+      all(asks, scrolls),
+      all(scrolls, asks),
+      all(area, area, asks),
+      all(frame, area),
     ])
       assert.deepEqual(due(t, act, how), [0, 500], `${act}`)
-    for (const [act, type, on] of [
+    // One less than usual isn't told from the page's, as at the next scroll 50 ms later.
+    assert.deepEqual(due(t, all(scrolls, later(100, scrolls)), how), [100, 600])
+    for (const [act, type, on, capture] of [
       [click, 'mouseup'],
       [click, 'mouseup', 'html'],
       [click, 'click'],
       [opens, 'toggle', 'dialog'],
       [event('toggle', { newState: 'closed' }), 'toggle', 'dialog'],
+      [(page) => opens({ ...page, dialog: page.document.documentElement }), 'toggle', 'html'],
+      ...[scrolls, area].flatMap((act) => [
+        [act, 'scroll', 'window', true],
+        [act, 'scroll', act === area ? 'dialog' : 'window'],
+      ]),
     ])
-      assert.deepEqual(due(t, act, listens(how, type, on)), [0, 500], `${type} ${on}`)
-    // Bitwarden asks for nothing where it waits already, so one timer is the page's there.
+      assert.deepEqual(due(t, act, listens(how, type, on, capture)), [0, 500], `${type} ${on}`)
+    // Bitwarden asks for nothing where it waits already, or at the first change at another
+    // address that it hears of, so one timer is the page's there.
     let times
     const nth = (n) => (page) => ++times === n && asks(page)
-    for (const [act, n] of [
-      [all(news, later(400, news)), 2],
-      [all(news, later(400, text)), 2],
-      [all(inside(comes), later(400, news)), 1],
+    for (const [act, n, expected] of [
+      [all(news, later(400, news)), 2, [400, 900]],
+      [all(news, later(400, text)), 2, [400, 900]],
+      [all(inside(comes), later(400, news)), 1, [400, 900]],
+      [all(moves, names('new'), news), 2, [0, 500]],
+      [all(news, later(100, all(moves, news)), later(200, news), later(600, news)), 4, [600, 1100]],
+      // It isn't waiting after a change that brought nothing.
+      [all(gone, later(300, news)), 1, [0, 500]],
     ]) {
       times = 0
-      assert.deepEqual(due(t, act, { ...once(how, nth(n)), ready: undefined }), [400, 900], `${act}`)
+      assert.deepEqual(due(t, act, { ...once(how, nth(n)), ready: undefined }), expected, `${act}`)
     }
   }
+  // Where it found no form, it doesn't ask at a click.
+  assert.deepEqual(due(t, all(click, asks), noForm), [0, 500])
+  for (const on of ['html', 'window'])
+    assert.deepEqual(due(t, click, listens(noForm, 'mouseup', on)), [0, 500], on)
+  // Nor is a listener of the page's taken for it where only uBlock Origin is at work.
+  for (const more of [{ vault: false }, { signedIn: false }])
+    assert.deepEqual(due(t, click, { ...listens({ others: ublock }, 'mouseup'), ...more }), [0, 500])
+
+  // uBlock Origin is on, but not at work in this page.
+  const only = { ...alone, blocker: true, held: true }
+  for (const act of [news, all(news, later(100, inside(styled)))]) assert.deepEqual(due(t, act, only), [])
+  assert.deepEqual(due(t, news, once(only, all(asks, frame))), [0, 1000])
+  let times = 0
+  const second = once({ ...only, held: false }, (page) => ++times === 2 && asks(page))
+  // ...which only the timer a millisecond later tells here.
+  assert.deepEqual(due(t, all(news, later(100, news)), { ...second, ready: undefined }), [100, 625])
+  // Bitwarden hasn't found this shadow tree yet, so it asks for less than it could.
+  const less = { ...only, held: false, others: (page) => bitwarden({ ...page, roots: [] }) }
+  const both = (page) => page.change([comes, { ...styled, root }])
+  assert.deepEqual(due(t, all(both, later(1.5, asks)), less), [0, 500])
 })
 
 test('what the two add-ons wait for is known from when a page is first read on', (t) => {
@@ -883,10 +928,18 @@ test("a timer isn't taken for one of Bitwarden's where that has none", (t) => {
   // It is in a page where nobody is signed in, or where Bitwarden isn't on.
   for (const more of [{ signedIn: false }, { vault: false }, { off: 50 }])
     assert.deepEqual(due(t, later(100, news), { ...how, ...more }), [100, 600], JSON.stringify(more))
+  // ...and so are two that the page asks for as it scrolls.
+  const listens = (page) => (page.window.addEventListener('scroll', () => all(asks, asks)(page), true), [])
+  const scrolls = (page) => page.scroll()
+  assert.deepEqual(due(t, scrolls, { ...how, others: listens }), [])
+  for (const more of [{ signedIn: false }, { vault: false }])
+    assert.deepEqual(due(t, scrolls, { ...how, others: listens, ...more }), [0, 500], JSON.stringify(more))
   // ...and at what Bitwarden doesn't ask for one.
   const moved = (page) => (page.document.URL += '?next')
   for (const act of [gone, names('new'), all(moved, news)])
     assert.deepEqual(due(t, act, how), [0, 500], `${act}`)
+  // ...and if the page asks for it a moment after the change.
+  assert.deepEqual(due(t, all(news, asks, sets('style')), { ...how, others: () => [] }), [0, 500])
   // For half a second it may be waiting: after nobody looked for over a minute, in which the
   // page asked for something.
   const waits = { ...how, others: (page) => [...own(asks)(page), ...bitwarden(page)] }

@@ -83,12 +83,22 @@ export function ublock({ timer, noTimer, frame, noFrame }, had = []) {
 // half a second after anything came, and through the page a moment after the last change in one,
 // but not at the first change at another address. It has one timer hold back what it does at the
 // next clicks, once it found a form to fill in, and asks for one as a popover or a dialog opens.
-export function bitwarden({ timer, noTimer, document, dialog, roots }, { form = true } = {}) {
+// As something scrolls it has one hold back the next 50 ms of that, and if the page itself has,
+// another one the next 250 ms.
+export function bitwarden(page, { form = true } = {}) {
+  const { timer, noTimer, window, document, dialog, roots, place } = page
   let [at, scan, held, check] = [document.URL]
   const over = () => (scan = undefined)
   const hold = () => (held ??= timer(() => (held = undefined), 150))
   if (form) for (const type of ['click', 'mouseup']) document.addEventListener(type, hold)
   dialog.addEventListener('toggle', ({ newState }) => newState === 'open' && timer(() => {}, 100))
+  let [last, soon, later] = [place()]
+  function scrolls() {
+    if (last !== place()) later ??= timer(() => (later = undefined), 250)
+    last = place()
+    soon = timer(() => (soon = undefined), 50)
+  }
+  window.addEventListener('scroll', () => soon ?? scrolls(), true)
   function hears(list) {
     if (list.every((r) => r.attributeName === 'class' && r.target.getRootNode() === document)) return
     if (at !== document.URL) return ((at = document.URL), noTimer(scan), over())
@@ -142,6 +152,7 @@ export function watchedPage({
   const window = target()
   const world = createContext({
     ...window,
+    ...{ scrollX: 0, scrollY: 0 },
     document,
     navigator: { credentials },
     performance: { now: () => Date.now() },
@@ -178,8 +189,10 @@ export function watchedPage({
     noTimer: world.clearTimeout,
     frame: world.requestAnimationFrame,
     noFrame: world.cancelAnimationFrame,
+    window,
     document,
     dialog,
+    place: () => world.scrollY,
     roots: [...shadowRootsIn(document).roots],
   }
   if (others) {
@@ -209,8 +222,10 @@ export function watchedPage({
     // An event that nothing stops on its way to its target and, but for some kinds, back.
     fire(type, more) {
       const event = { type, target: document.documentElement, isTrusted: true, button: 0, ...more }
-      const around = [window, document, ...(event.target === dialog ? [document.documentElement] : [])]
-      const back = type === 'toggle' ? [] : around.toReversed()
+      const all = [window, document, document.documentElement, dialog]
+      const around = all.slice(0, all.indexOf(event.target))
+      const bubbles = type === 'scroll' ? event.target === document : type !== 'toggle'
+      const back = bubbles ? around.toReversed() : []
       const way = [...around.map((on) => [on, true]), [event.target, true], [event.target, false]]
       for (const [on, capture] of [...way, ...back.map((on) => [on, false])])
         for (const l of [...listeners]) {
@@ -218,6 +233,11 @@ export function watchedPage({
           if (l.how?.once) listeners.delete(l)
           l.fn(event)
         }
+    },
+    // The page scrolls, or only something in it. All hear of that on the way there.
+    scroll({ page = true } = {}) {
+      if (page) world.scrollY += 100
+      this.fire('scroll', { target: page ? document : dialog })
     },
     // Those who watch the page, or a shadow tree by its root, hear of changes there, in the order
     // they were made: of a new element, unless the records say otherwise. value: what an

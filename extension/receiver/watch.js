@@ -151,8 +151,9 @@
   //
   // Bitwarden's one observer asks for a timer of half a second once anything came, and for no
   // more until that has come. It asks for another one at each change in a shadow tree that it has
-  // found, whatever that is. It also asks for a timer each time that a popover or a dialog opens,
-  // and as a mouse button is released, once it has found a form that it could fill in.
+  // found, whatever that is. It also asks for a timer as something scrolls, and for a second if
+  // that is the page, each time that a popover or a dialog opens, and as a mouse button is
+  // released, once it has found a form that it could fill in.
   function createOthers(clock) {
     let on = {} // which of them are at work in this page: { blocker, vault }
     let seen = false // whether uBlock Origin was seen at work in it
@@ -219,12 +220,23 @@
       scan()
     }
     lost()
-    // Bitwarden listens for these on the document and on what opens. What is asked for there
-    // is counted from right before to right after its listener.
+    // Bitwarden is the first to hear that something scrolls. What was asked for is counted from
+    // the last look at the page to right after its listener.
+    let looked // how many timers had been then, until something scrolls
+    let place // where the page was as something last scrolled, or as the watch began
+    const where = () => `${scrollX} ${scrollY}`
+    function scrolls() {
+      const its = place === where() ? 1 : 2
+      if (clock.timers() - looked === its) clock.leaveOut(its)
+      place = where()
+      looked = undefined
+    }
+    // It listens for these on the document and on what opens. What is asked for there is counted
+    // from right before to right after its listener.
     let asked
     const begin = () => (asked = clock.timers())
     function end() {
-      if (clock.timers() - asked === 1) clock.leaveOut(1)
+      if (clock.timers() > asked) clock.leaveOut(1)
       asked = undefined
     }
     function opens({ newState, target }) {
@@ -236,6 +248,7 @@
       [document.documentElement, 'mouseup', begin],
       [document, 'mouseup', end],
       [globalThis, 'toggle', opens, true],
+      [globalThis, 'scroll', scrolls, true],
     ]
     return {
       lost,
@@ -244,7 +257,11 @@
       // would tell of it may never come: a page can cancel all there are.
       anew: () => (doubt = false),
       are: (those) => (on = those),
-      listen: () => listeners.forEach(([to, ...listener]) => to?.addEventListener(...listener)),
+      look: () => (looked = clock.timers()),
+      listen() {
+        place = where()
+        listeners.forEach(([to, ...listener]) => to?.addEventListener(...listener))
+      },
       deafen: () => listeners.forEach(([to, ...listener]) => to?.removeEventListener(...listener)),
       // The first observer is told of a change.
       told(list) {
@@ -350,6 +367,8 @@
       clock.clearTimeout(quit)
       quit = clock.setTimeout(stop, 60_000)
     }
+    // From now on, so that it is known what each waits for as an action begins. uBlock Origin may
+    // be at work, for all that is known yet.
     watch({ blocker: true, vault: signedIn() })
     // A shadow root attached since the start (to an element already there) is no
     // mutation of the trees watched. null if that can't be told.
@@ -396,6 +415,7 @@
       if (began) ((framed = frame), halfSecond(() => (rested = Math.max(rested, began))))
       const last = asked
       asked = clock.asked()
+      others.look()
       if (fresh && !goesOn) ((due = null), others.anew())
       else if (asked > last) {
         const half = (due = { at: clock.now(), early })
