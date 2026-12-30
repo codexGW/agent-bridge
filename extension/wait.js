@@ -92,7 +92,7 @@ export function createWait(browser, pages, { load, downloads }, where) {
     const as = last === null ? { urls: false, whole: true } : { urls: last?.urls }
     let before = last?.lines && (ref == null ? last.lines : linesUnder(ref, last.lines))
     before &&= content(before)
-    let showing = [] // the items that hold one of the texts
+    let showing = [] // the items that hold one of the texts, as the page was last read
     let blank = false // whether a new page has nothing to show yet
 
     // Whether it is as is waited for.
@@ -120,16 +120,14 @@ export function createWait(browser, pages, { load, downloads }, where) {
         // Without this, a page that isn't selected may draw nothing at all.
         if (!tab.active) browser.tabs.warmup(tabId).catch(() => {})
         let ms = 0
+        showing = []
         try {
           const page = await pages.read(tabId, { ref, fewRefs, ...as, busy, tell: true }, until)
           if (met(page)) return { first, gaps: page.gaps }
           ms = page.ms
           problem = null
         } catch (e) {
-          if (e.code === ERRORS.STALE_REF && (gone || !texts)) {
-            showing = []
-            return { first, left: true }
-          }
+          if (e.code === ERRORS.STALE_REF && (gone || !texts)) return { first, left: true }
           const comingIn = e.code === ERRORS.NO_ACCESS && tab.status === 'loading'
           if (e.code && e.code !== ERRORS.PAGE_TIMEOUT && !comingIn) throw e
           // It may just be too large to be read so.

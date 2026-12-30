@@ -55,7 +55,10 @@ export async function waits({ m, site, ok }) {
 
   // Meanwhile the other tab gets a page that shows nothing for longer than it is waited for.
   const blank = (async (tabId) => {
-    await run(tabId, "(document.body.textContent = 'Working'), void (location = '/halves?blank&ms=5000')")
+    await run(
+      tabId,
+      "(document.body.textContent = 'Working'), void setTimeout(() => (location = '/halves?blank&ms=5000'), 300)",
+    )
     const waits = [1, 10].map((seconds) => ({ tabId, text: ['working'], gone: true, seconds }))
     return Promise.all(waits.map((args) => m.call('wait', args)))
   })(back.json.tabId)
@@ -160,6 +163,7 @@ export async function waits({ m, site, ok }) {
     'wait: what is to be gone is not said to be while its page is still loading and shows nothing yet',
     /^waited \d\.\d s, and "working" may still show$/.test(r[0].json?.done) &&
       r[0].json.verified === false &&
+      r[0].json.found === undefined &&
       r[0].json.note === 'The page is still loading, and shows nothing yet.' &&
       /^waited \d\.\d s until "working" no longer showed$/.test(r[1].json?.done) &&
       r[1].json.verified === true,
