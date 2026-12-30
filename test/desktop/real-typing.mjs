@@ -191,12 +191,16 @@ export async function realTyping({
   )
   r = [await p.type('Digit 6', '7'), await p.type('Digit 5', '8')]
   const focused = await p.run(`document.activeElement.ariaLabel`)
-  r.push(await p.type('Initial', 'G'))
+  for (const [name, key] of [
+    ['Initial', 'G'],
+    ['Grade', 'A'],
+  ]) {
+    r.push(await p.type(name, key))
+    if ((await p.run(`document.activeElement.id`)) !== 'notes') r.push({ text: `${name} kept the focus` })
+  }
   ok(
     '...while of one digit, all went to its box, though that hands on the focus as well',
-    r.every(({ json }) => json?.verified === true && json.note === undefined) &&
-      focused === 'Digit 6' &&
-      (await p.run(`document.activeElement.id`)) === 'notes',
+    r.every(({ json }) => json?.verified === true && json.note === undefined) && focused === 'Digit 6',
     r.map(({ text }) => text).join('\n'),
   )
   for (const [city, elsewhere] of [
@@ -253,6 +257,7 @@ export async function realTyping({
   // A field that a cell brings up hands on the focus, or an area ends its editing for a field in it.
   for (const [what, into] of [
     ['relay', { tabId: p.tabId }],
+    ['brief', { tabId: p.tabId }],
     ['ends', { ref: refOf(p.s, 'textbox', 'Ends') }],
   ]) {
     await p.type('Notes', '-')
@@ -268,6 +273,14 @@ export async function realTyping({
       `${r.text}\n${JSON.stringify(keys.slice(-3))}`,
     )
   }
+  await p.type('Notes', '-')
+  await p.run(`document.getElementById('subject').focus(), true`)
+  r = await m.call('type', { tabId: p.tabId, text: 'ab\ncd', real: true })
+  ok(
+    '...nor does what comes after a line break go on from one field to the next',
+    movedOn.test(r.json?.note) && (await p.value('subject')) === 'ab',
+    `${r.text}\n${await p.value('notes')}`,
+  )
   await p.run(`document.querySelector('#sheet > div').focus(), true`)
   r = await m.call('type', { tabId: p.tabId, text: 'one\ntwo\nthree', real: true, submit: true })
   ok(

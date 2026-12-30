@@ -174,6 +174,56 @@ export async function places({ m, site, ok }) {
       r.show,
     )
   }
+  // The same in a frame.
+  r = await on('generic', 'Filled card')
+  ok(
+    'places: a click on a card in a frame that only shows a button goes there',
+    same(
+      r.of('click').map((e) => e[0]),
+      ['drop'],
+    ) && / events at its centre, on a <button> there,/.test(r.json?.done),
+    r.show,
+  )
+  r = await on('canvas', 'Sketch', { at: [20, 10] })
+  ok('places: ...to a point asked for, in it', same(r.of('click'), [['sketch', 20, 10]]), r.show)
+  r = await on('button', 'Far', { count: 2 })
+  ok(
+    'places: ...to the far end of one that is zoomed, twice, though something is right beside that',
+    same(
+      r.got.map((e) => e.slice(0, 2)),
+      ['click', 'click', 'dblclick'].map((type) => [type, 'far']),
+    ),
+    r.show,
+  )
+  r = await on('button', 'Swaps', { count: 2 })
+  ok(
+    'places: ...and the second of a double click to what the first has put there',
+    same(
+      r.of('click').map((e) => e[0]),
+      ['swaps', 'swapped'],
+    ),
+    r.show,
+  )
+  // Any time until the press is too early for what comes up.
+  const late = []
+  for (let i = 0; i < 5; i++) {
+    await run("document.querySelector('[title=Zoomed]').contentDocument.getElementById('wipe').hidden = true")
+    late.push(await on('generic', 'Late card'))
+  }
+  ok(
+    'places: a button that comes up a moment after the pointer is never clicked instead of the card it is in',
+    late.every((r) =>
+      r.isError
+        ? /as the pointer came over it, that changed what is there: a <button> in it takes the click now\./.test(
+            r.text,
+          ) && !r.got.length
+        : same(
+            r.of('click').map((e) => e[0]),
+            ['late'],
+          ),
+    ),
+    late.map((r) => r.show).join('\n'),
+  )
   // What is around a frame counts as well.
   const veil = 'in the page around its frame, something else covers it (a <p>).'
   let other

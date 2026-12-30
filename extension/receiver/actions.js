@@ -439,7 +439,6 @@
     function followKeys(within) {
       keysGo = { within }
       const on = { capture: true, signal: AbortSignal.timeout(60_000) }
-      const away = () => void (keysGo.away = true)
       // (The page may have moved the focus on already for a key that did come there.)
       const heard = (e) => {
         if (!follow() && e.composedPath()[0] !== keysGo.to) keysGo.lost = true
@@ -447,8 +446,8 @@
       }
       window.addEventListener('keydown', heard, on)
       window.addEventListener('keypress', heard, on)
-      window.addEventListener('focusin', () => follow() || away(), on)
-      window.addEventListener('blur', (e) => e.target === window && away(), on)
+      window.addEventListener('focusin', follow, on)
+      window.addEventListener('blur', (e) => e.target === window && (keysGo.away = true), on)
     }
     // How it is while they are sent: how many went down and up in this document so far (which
     // counts those that a page keeps from its listeners too), and what became of the focus.

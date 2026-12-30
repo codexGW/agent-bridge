@@ -1072,6 +1072,31 @@ export async function actions({ t, m, site, ok, snap }) {
       (await edText('tidy')) === 'first\n\nsecond',
     `${r.text}\n${await inPage(ed, "document.getElementById('tidy').innerHTML")}`,
   )
+  // Of each text, whether its lines are there, or if not, those that are.
+  for (const [what, text, html, right] of [
+    ['an empty one between paragraphs', 'a\n\nb', '<p>a</p><p><br></p><p>b</p>', true],
+    ['one that a picture holds open', 'a\n\nb', '<p>a</p><p><img></p><p>b</p>', true],
+    ['space between paragraphs', 'a\n\nb', '<p>a</p>\n  <p>b</p>', 'a\nb'],
+    ['a paragraph that is not displayed', 'a\n\nb', '<p>a</p><p hidden>Gone</p><p>b</p>', 'a\nb'],
+    ['a line of several elements', 'a b\n\nc', '<p><b>a</b> <i>b</i></p><p>c</p>', 'a b\nc'],
+    ['a line break in the source alone', 'a b\n\nc', '<p>a\nb</p><p>c</p>', 'a b\nc'],
+    ['...or one that shows', 'a\nb\n\nc', '<p style="white-space: pre-line">a\nb</p><p>c</p>', 'a\nb\nc'],
+    ['a <br> in a line', 'a\nb\n\nc', '<p>a<br>b</p><p>c</p>', 'a\nb\nc'],
+    [
+      'a hint that is hidden, with which all are given as innerText has them',
+      'a\n\nb',
+      '<p style="visibility: hidden">Hint</p><p>a</p><p><br></p><p>b</p>',
+      'a\n\n\n\n\nb',
+    ],
+  ]) {
+    await inPage(ed, `window.shown = ${JSON.stringify(html)}`)
+    r = await m.call('type', { ref: R('generic', 'Own editor'), text })
+    ok(
+      `editors: the lines that it shows are what counts: ${what}`,
+      r.json?.verified === (right === true) && (right === true || r.json.value === right),
+      `${r.text}\n${JSON.stringify(await edText('own'))}`,
+    )
+  }
   await inPage(
     ed,
     "(() => { const t = document.getElementById('sel').firstChild; getSelection().setBaseAndExtent(t, 1, t, 2); })()",

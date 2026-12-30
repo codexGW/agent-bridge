@@ -32,10 +32,16 @@
 <div id="couple" contenteditable role="textbox" aria-label="Two lines"></div>
 <!-- It puts in the key itself, and hands on the focus as that is let go. -->
 <label>Initial <input id="initial"></label>
+<!-- The page hears its keys before anyone else, puts them in itself and hands on the focus. -->
+<label>Grade <input id="grade"></label>
+<!-- Enter leads on from it. -->
+<label>Subject <textarea id="subject" rows="1"></textarea></label>
 <!-- As a cell of a sheet: the first key brings up a field beside it. -->
 <div id="cell" tabindex="0" role="application" aria-label="Cell"></div>
 <!-- As that, but the field hands on the focus at its first character. -->
 <div id="relay" tabindex="0" role="application" aria-label="Relay"></div>
+<!-- As that, but the field gets the key's character, and hands on the focus as that key is let go. -->
+<div id="brief" tabindex="0" role="application" aria-label="Brief"></div>
 <!-- A sheet: a key brings up a field in its cell, and Enter puts the text there and goes to the next. -->
 <div id="sheet" role="application" aria-label="Sheet"><div tabindex="0"></div><div tabindex="0"></div><div tabindex="0"></div><div tabindex="0"></div></div>
 <!-- It fills in the rest of a name, and has the focus go elsewhere for some keys. -->
@@ -86,6 +92,10 @@
   const lone = (e) => e.key.length === 1 && !e.ctrlKey
   $('initial').onkeydown = (e) => void (lone(e) && (e.preventDefault(), (e.target.value = e.key)))
   $('initial').onkeyup = (e) => lone(e) && $('notes').focus()
+  addEventListener('keydown', (e) => {
+    if (e.target === $('grade') && lone(e)) (e.preventDefault(), (e.target.value = e.key), $('notes').focus())
+  }, true)
+  $('subject').onkeydown = (e) => void (e.key === 'Enter' && (e.preventDefault(), $('notes').focus()))
   $('single').onkeydown = (e) => void (e.key === 'Enter' && e.preventDefault())
   $('couple').onkeydown = (e) => void (e.key === 'Enter' && $('couple').innerText.includes('\n') && e.preventDefault())
   $('cell').onkeydown = (e) => {
@@ -98,6 +108,14 @@
     const field = document.createElement('input')
     field.oninput = () => $('notes').focus()
     $('relay').after(field)
+    field.focus()
+  }
+  $('brief').onkeydown = (e) => {
+    if (!lone(e)) return
+    e.preventDefault()
+    const field = Object.assign(document.createElement('input'), { value: e.key })
+    field.onkeyup = () => $('notes').focus()
+    $('brief').after(field)
     field.focus()
   }
   $('sheet').onkeydown = (e) => {

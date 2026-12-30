@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Places in a frame</title>
+<style>
+  body { margin: 0; display: flex; gap: 10px; height: 60px; font: 16px/24px sans-serif }
+  .card { width: 120px; background: #eee }
+  .card > button { width: 100%; height: 100% }
+  /* Its middle is at 796 px in the page around, or at 803 without the rounding of the zoom. */
+  #far { position: absolute; left: 700px; width: 60px; height: 30px }
+</style></head>
+<body>
+<div class="card" id="filled" tabindex="0" aria-label="Filled card"><button id="drop">Drop</button></div>
+<!-- A button comes up in it a moment after the pointer. -->
+<div class="card" id="late" tabindex="0" aria-label="Late card"><button id="wipe" hidden>Wipe</button></div>
+<canvas id="sketch" width="100" height="60" title="Sketch"></canvas>
+<button id="swaps">Swaps</button>
+<button id="far">Far</button>
+<script>
+  for (const type of ['click', 'dblclick'])
+    addEventListener(type, (e) => top.got.push([type, e.target.id, Math.round(e.offsetX), Math.round(e.offsetY)]), true)
+  const $ = (id) => document.getElementById(id)
+  $('late').onmousemove = () => setTimeout(() => ($('wipe').hidden = false), 1)
+  $('swaps').onclick = (e) => e.target.replaceWith(Object.assign(e.target.cloneNode(true), { id: 'swapped' }))
+</script>
+</body></html>
