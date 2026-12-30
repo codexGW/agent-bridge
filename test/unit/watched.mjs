@@ -53,10 +53,10 @@ export const node = (more) => ({ nodeType: 1, localName: 'p', parentElement: {},
 // What uBlock Origin does in a page as its two observers hear of a change, like its version
 // 1.78. Each looks at what is new with the next frame, or after 20 seconds if none comes.
 // had: the classes and ids that the page had before, all of which it has met.
-export function ublock({ timer, noTimer, frame }, had = []) {
+export function ublock({ timer, noTimer, frame, noFrame }, had = []) {
   function looks() {
     let timed, framed
-    const over = () => (noTimer(timed), (timed = framed = undefined))
+    const over = () => (noTimer(timed), noFrame(framed), (timed = framed = undefined))
     const now = () => ((framed ??= frame(over)), (timed ??= timer(over, 20_000)))
     const soon = () => (timed ?? framed) || (timed = timer(() => ((timed = undefined), now()), 1))
     return { now, soon }
@@ -145,6 +145,7 @@ export function watchedPage({
     performance: { now: () => Date.now() },
     setTimeout(fn, ms) {
       const real = setTimeout(() => alive() && fn(), delay(ms))
+      real.unref?.() // it doesn't hold up the end of the tests
       timers.set(++timer, { real, due: Date.now() + ms })
       return timer
     },
@@ -169,6 +170,7 @@ export function watchedPage({
     timer: world.setTimeout,
     noTimer: world.clearTimeout,
     frame: world.requestAnimationFrame,
+    noFrame: world.cancelAnimationFrame,
     document,
     dialog,
   }

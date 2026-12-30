@@ -506,8 +506,9 @@ const all =
 // when that began and ended. held: in a background tab, where timers and frames come
 // once a second. ready: what happened in the page, with the bridge looking, before that.
 // idle: for how many seconds nobody looked then. unseen: what the page did at the end of it,
-// or some seconds (ago) before. drawn: when its next frame comes. off: when uBlock Origin is
-// turned off. vault: whether Bitwarden is on, and signedIn: ...with someone signed in.
+// or some seconds (ago) before. drawn: when its next frame comes, or null in a minimized
+// window, where none does. off: when uBlock Origin is turned off. vault: whether Bitwarden is
+// on, and signedIn: ...with someone signed in.
 function due(t, act, options = {}) {
   const {
     held,
@@ -524,6 +525,7 @@ function due(t, act, options = {}) {
     off = Infinity,
   } = options
   const wait = (ms) => t.mock.timers.tick(ms)
+  const draws = (at) => drawn !== null && (!held || (at >= drawn && at % 1000 === 0))
   wait(1000 - (Date.now() % 1000))
   const page = watchedPage({
     delay: (ms) => (held ? 1000 * Math.ceil((Date.now() + ms) / 1000) - Date.now() : ms),
@@ -538,7 +540,7 @@ function due(t, act, options = {}) {
     wait(2)
     const all = []
     for (let at = 0; at < 4000; at += 25) {
-      if (!held || (at >= drawn && at % 1000 === 0)) page.draw()
+      if (draws(at)) page.draw()
       const on = { blocker: blocker && at < off, vault: vault && at < off }
       if (page.pulse(on).due !== !!(all.length % 2)) all.push(at)
       wait(at === 3975 ? 23 : 25)
@@ -546,7 +548,7 @@ function due(t, act, options = {}) {
     return all
   }
   if (ready) runs(ready)
-  for (let second = 0; second < idle; second++) (page.draw(), wait(1000))
+  for (let second = 0; second < idle; second++) (draws(1e6) && page.draw(), wait(1000))
   unseen?.(page)
   wait(1000 * ago)
   return runs(act)
@@ -739,6 +741,19 @@ test("a timer and a frame are the page's if uBlock Origin has nothing to ask for
   // Nor once it is off.
   const options = { others: own(both), off: 50 }
   assert.deepEqual(due(t, later(100, names('open')), options), [100, 600])
+})
+
+test('uBlock Origin waits for a frame for 20 seconds, and asks again after that', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  let times
+  const once = (nth) => (page) => ++times === nth && page.timer(none, 300)
+  for (const idle of [0, 10, 25, 50]) {
+    const minimized = { held: true, drawn: null, ready: news, idle }
+    for (const act of [news, gone, names('new'), all(news, later(300, gone))])
+      assert.deepEqual(due(t, act, minimized), [], `${act} ${idle}`)
+    times = 0
+    assert.deepEqual(due(t, news, { ...minimized, others: besides(once(2)) }), [0, 1000], `${idle}`)
+  }
 })
 
 test("what Bitwarden asks for as a page changes isn't the page's, but all else is", (t) => {

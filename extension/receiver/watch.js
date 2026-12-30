@@ -146,9 +146,8 @@
   // once anything came or went, and as that comes for a frame and another timer, which is
   // counted between two timers right before and after its own. The second asks for a frame and a
   // timer at once: at new elements, and at a class or an id that it hasn't met. Neither asks for
-  // more until its frame has come. (If none does in 20 seconds, as in a minimized window, it
-  // goes on without. What it asks for from then until a frame comes counts as the page's.) At a
-  // hundred additions one by one the first asks for a frame at once, which doesn't fit.
+  // more until its frame has come, or for 20 seconds if none does, as in a minimized window. At
+  // a hundred additions one by one the first asks for a frame at once, which doesn't fit.
   //
   // Bitwarden's one observer asks for a timer of half a second once anything came, and for no
   // more until that has come. It also asks for a timer each time that a popover or a dialog
@@ -200,11 +199,18 @@
       if (moved) ((address = document.URL), (scanning = null))
       return !moved && !scanning && comes(list)
     }
+    // Goes on as uBlock Origin does, once its frame has come or its 20 seconds are over.
+    function drawn(over) {
+      let waits = true
+      const end = () => waits && ((waits = false), clock.clearTimeout(late), over())
+      const late = clock.setTimeout(end, 20_000)
+      clock.requestAnimationFrame(end)
+    }
     // Either may have begun to wait with nobody watching. For uBlock Origin that is over once a
-    // timer and then a frame have come.
+    // timer has come and then a frame, if one does.
     function lost() {
       looking = null
-      clock.setTimeout(() => clock.requestAnimationFrame(() => (looking ??= false)), 1)
+      clock.setTimeout(() => drawn(() => (looking ??= false)), 1)
       address = document.URL
       scan()
     }
@@ -255,7 +261,7 @@
         if (fits) clock.leaveOut(timers + frames)
         if (reads) {
           reading = true
-          clock.requestAnimationFrame(() => (reading = false))
+          drawn(() => (reading = false))
         }
         if (on.vault && comes(list) && timers > (scans ? 0 : looks + reads)) scan()
         // Without a timer uBlock Origin didn't ask: it waits already, or isn't at work here.
@@ -271,7 +277,7 @@
             seen = true
           } else if (fits) clock.leaveOut(scans - timers - frames)
           doubt = false
-          clock.requestAnimationFrame(() => (looking = false))
+          drawn(() => (looking = false))
         }, 1)
       },
     }
