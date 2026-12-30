@@ -649,6 +649,22 @@ async function references({ t, m, site, snap, page }, outlineTab) {
       refOf(backFull.text, 'button', 'Other') === bfRef,
     `persisted: ${persisted}\n${back.text}\n${backFull.text}`,
   )
+  // A page may send itself the event of one that leaves.
+  await t.evaluate(bfCtx, "dispatchEvent(new PageTransitionEvent('pagehide')) && null")
+  r = await snap({ ref: bfRef })
+  ok('refs: they hold in a page that only says that it leaves', !r.isError, r.text)
+  // Firefox puts a page there in the middle of a click too, and that then never answers.
+  const start = Date.now()
+  r = await m.call('click', { ref: refOf(backFull.text, 'button', 'Leave'), snapshot: 'full' })
+  const ms = Date.now() - start
+  ok(
+    'back/forward cache: a click whose page leaves in the middle of it is answered with the next page',
+    ms < 2000 &&
+      /; the page went away before it said how they went$/.test(r.json?.done) &&
+      r.json.observed.navigated === true &&
+      /\nTab \d+: Away\n/.test(r.page),
+    `${ms} ms\n${r.text}`,
+  )
 
   // A page that never reloads and keeps making elements: 5 rounds of 3,000
   // buttons, past the 10,000 ids a page keeps at once.

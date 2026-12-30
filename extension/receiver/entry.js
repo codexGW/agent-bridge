@@ -141,8 +141,8 @@
   })
   // The back/forward cache: the background suspends this document's refs
   // while it's away and restores them if it comes back; a document that is
-  // gone for good loses them.
-  addEventListener('pagehide', (e) => say('pagehide', { persisted: e.persisted }))
+  // gone for good loses them. (A page may send itself such an event, and stays.)
+  addEventListener('pagehide', (e) => e.isTrusted && say('pagehide', { persisted: e.persisted }))
   addEventListener('pageshow', (e) => e.persisted && say('pageshow'))
   return { receiverId, existing: false }
 })()

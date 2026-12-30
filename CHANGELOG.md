@@ -13,7 +13,9 @@
   now, unless the click only changes a text.
 - Don't wait for what a page does as it is scrolled to get to what is clicked.
 - Answer a click at once when its page gives way to another in the middle of
-  it. It could take five seconds until now, and end in an error.
+  it, as one that goes on at the press. That took five seconds until now, and
+  could end in an error.
+- Keep the refs of a page that sends itself the event of one that leaves.
 - Say that a tab was unloaded, and had to be loaded first, also when the page
   comes back in the same reply.
 

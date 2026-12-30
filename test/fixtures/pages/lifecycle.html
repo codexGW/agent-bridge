@@ -3,7 +3,14 @@
 <body>
 <h1>Lifecycle</h1>
 <button>Other</button>
+<button id="leave">Leave</button>
 <script>
+  // It is at work until the next page has come.
+  document.getElementById("leave").addEventListener("pointerdown", () => {
+    location.href = "/page?title=Away";
+    const end = performance.now() + 200;
+    while (performance.now() < end);
+  });
   addEventListener("pageshow", (e) => { window.lastPageshowPersisted = e.persisted; });
 </script>
 </body></html>

@@ -241,8 +241,9 @@ test('ordered classic scripts reuse one isolated receiver and accept only backgr
   assert.equal((await read({ op: 'realDisarm' }, runtime)).value, null)
   assert.match((await read({ op: 'step', args: { name: 'constructor' } }, runtime)).error, /unknown step/)
   assert.match((await read({ op: 'constructor' }, runtime)).error, /unknown operation/)
-  events.pagehide({ persisted: true })
-  events.pageshow({ persisted: true })
+  events.pagehide({ persisted: false, isTrusted: false })
+  events.pagehide({ persisted: true, isTrusted: true })
+  events.pageshow({ persisted: true, isTrusted: true })
   assert.deepEqual(
     sent.map((x) => x.type),
     ['pagehide', 'pageshow'],
