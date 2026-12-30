@@ -220,7 +220,7 @@ test('a page is told whether uBlock Origin and Bitwarden are on, from the start 
       addon = now
       if (name) heard[name]()
       await tick()
-      await going.start([{}])
+      await going.start({ recs: [{}] })
       assert.deepEqual([told[its], told[other]], [on, false], `${its} ${name}`)
     }
   }

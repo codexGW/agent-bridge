@@ -2617,6 +2617,44 @@ test('what a new page does is none of what a click changed', async () => {
   }
 })
 
+test('a page that leaves as it is scrolled to what is clicked has been left', async () => {
+  for (const [comes, least, most] of [
+    [0, 0, 60],
+    [300, 300, 350],
+    // It has nothing more to do, though its timers go on.
+    [1000, 500, 560],
+  ]) {
+    const comesIn = () => (says('pagehide'), arrive('new54'), parse())
+    const goes = () => {
+      const old = web
+      const goesOn = () => web === old && web.timer(goesOn, 100)
+      goesOn()
+      leave()
+      if (comes) later(comes, comesIn)
+      else comesIn()
+    }
+    const { result, took } = await act(goes, { step: 'scroll', slow: 20, snapshot: null })
+    assert.equal(/; the page went away before it said how they went$/.test(result.done), !comes)
+    assert.equal(result.observed.navigated, true)
+    assert.ok(took >= least && took <= most, `${comes}: ${took} ms`)
+  }
+})
+
+test('what a scroll sets off in a tab that had to be loaded for it is waited for', async () => {
+  web = newPage()
+  show('Before')
+  tabs[1].discarded = true
+  during = (name) => {
+    if (name === 'frames') return new Promise((resolve) => later(10, resolve))
+    if (name === 'scroll') web.timer(() => show('After'), 400)
+  }
+  const { result } = await settled(send('scroll', { tabId: 20, to: 'down', snapshot: 'full' }))
+  during = null
+  assert.match(result.loaded, /was unloaded; it was loaded again/)
+  assert.equal(result.observed.navigated, false)
+  assert.equal(shows(result), 'After')
+})
+
 test('a page that is put away in the middle of a step is asked no longer', async () => {
   for (const [i, persisted, slow, gone] of [
     // Its answer may still be on its way.

@@ -46,6 +46,7 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
     let acted = null // ...those of the page the step is on, while they answer
     let changed = false // whether that page's DOM did since the step began
     let started // when the first step that is watched did
+    let there = since // ...and when the tab was last known to show the page that it is on
     let before = null // the page is told of a step: a promise
     let resting = -Infinity // when the page's half second last began
     let rests = 0 // how often it has, for the action and for answers
@@ -140,22 +141,22 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
       for (;;) {
         until.throwIfAborted()
         const { left, parsed } = pageOf(tabId)
-        if (seen.closed || (left >= started && parsed)) return
+        if (seen.closed || (left >= there && parsed)) return
         const now = Date.now()
         // A page that the tab is leaving has nothing more to do.
-        const due = s?.due && s.rested < first && left < started
+        const due = s?.due && s.rested < first && left < there
         if (now - done >= (due ? LONG_MS : HALF_MS)) return
         const begun = downloads.since(started)
         const last = Math.max(done, shown, lastAnswer(tabId, started), ...begun.map((d) => d.at))
         // A page that can't be asked may be up to something, unless the tab has left it.
-        const quiet = s ? s.quiet : left >= started ? Infinity : 0
+        const quiet = s ? s.quiet : left >= there ? Infinity : 0
         const calm = Math.min(quiet, now - last)
         // What it opened or downloads is waited for, to tell what came of that.
         const opening =
           seen.newWindows.length ||
           seen.newTabs.some((id) => !gone.has(id) && !pageOf(id).parsed) ||
           begun.some((d) => !d.over)
-        if (calm >= CALM_MS && !due && !opening && !(await coming(started).catch(() => false))) return
+        if (calm >= CALM_MS && !due && !opening && !(await coming(there).catch(() => false))) return
         await pause(calm)
         // Where the page is read next, what an answer sets off is waited for from now on.
         if (s) s = await ask(() => (look ? renew(lastAnswer(tabId, since)) : pulse()))
@@ -259,12 +260,13 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
       stop,
       seen: sofar,
       // What happens from now on is told as the step's. What an earlier one left due still
-      // is. The page hears of it at once, so a step sent next finds it watched.
-      start(of = null, { windows = false } = {}) {
+      // is. The page hears of it at once, so a step sent next finds it watched. recs: whom
+      // to ask of it, if that is known. there: when the tab was last known to show it.
+      start({ recs: of = null, there: at = Date.now() } = {}, { windows = false } = {}) {
         listen(windows)
         recs = of
         const goesOn = started !== undefined
-        started ??= Date.now()
+        if (!goesOn) ((started = Date.now()), (there = at))
         before = pulse({ fresh: true, goesOn }).then(
           () => (acted = recs),
           () => null,
@@ -292,7 +294,7 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
         const same = !changed && acted && recs === acted
         const told = same && (await ask(() => waiting(() => pulse({ end: true }))))
         const domChanged = changed || (told || {}).newRoot
-        const { navigated, noPage } = await went(tabId, seen.from).catch(() => ({ navigated: true }))
+        const { navigated, noPage } = await went(tabId, there).catch(() => ({ navigated: true }))
         return { ...sofar(), navigated, noPage, domChanged, ms: Date.now() - started }
       },
     }

@@ -221,6 +221,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
   // and reads and steps that say truthfully how far the action got when the
   // page stops answering, goes away or loses the element.
   async function begin(tool, ref, action, args = {}, signal) {
+    const there = Date.now() // its page still was, if the ref holds
     const { b, rec, recs } = await targetOf(ref)
     const ran = [] // steps the page answered
     const sofar = () =>
@@ -230,6 +231,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       b,
       rec,
       recs,
+      there,
       ran,
       tabId: b.tabId,
       // A check: changes nothing.
@@ -418,7 +420,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
 
   async function scrollTo(ref, { going, signal, drawn }) {
     const a = await begin('scroll', ref, 'scroll', {}, signal)
-    going.start(a.recs)
+    going.start(a)
     const { told } = await a.step('scroll', { drawn })
     const observed = await observedOf(going)
     const now = await stateThen(a, going, async () => ({ why: await unreached(a) }))
@@ -442,7 +444,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     const way = WAYS[to]
     // In a page, and if a frame is where it looks, first in that.
     async function within(rec, args) {
-      going.start(rec === main ? [rec] : [rec, main])
+      going.start({ recs: rec === main ? [rec] : [rec, main] })
       signal?.throwIfAborted()
       const r = await ask(rec, 'scroll', { ...args, way, all: to !== way, drawn }).catch((e) => {
         if (e.code === ERRORS.PAGE_TIMEOUT) e.message += ' It may have scrolled all the same.'
@@ -500,7 +502,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
   // The click sequence and what followed it; a page that went away as the
   // click ran (it navigated or closed) still gets its observations.
   async function clickAndWatch(a, going, args, windows = false) {
-    going.start(a.recs, { windows })
+    going.start(a, { windows })
     const pc = await clickStep(a, args)
     return { pc, observed: await observedOf(going, { windows }) }
   }
@@ -666,7 +668,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
   }
   const notOver = (ref, why) => failure(`the pointer wasn't put over ${ref}: ${why}.`)
   async function hoverEvents(a, at, going) {
-    going.start(a.recs)
+    going.start(a)
     const r = await a.step('hover', { at })
     if (r.refused) throw notOver(a.ref, r.refused)
     return {
@@ -749,7 +751,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     let second = null
     let stopped = null
     try {
-      going.start(a.recs, { windows: true })
+      going.start(a, { windows: true })
       first = await clickStep(a, events)
       if (!first.gone) {
         await sleep(DOUBLE_GAP_MS)
@@ -866,7 +868,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
   async function type({ ref, text, clear = true, submit = false }, { going, signal } = {}) {
     text = String(text ?? '')
     const a = await begin('type', ref, 'type', { text, clear }, signal)
-    if (going.wantsPage) going.start(a.recs)
+    if (going.wantsPage) going.start(a)
     const id = a.b.localId
     const how = clear === false ? 'inserted at the caret' : 'replacing what it held'
     // Before Enter, as the page may well empty the field for that.
@@ -941,7 +943,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       ...(submit && !enter ? { submitted: 'no: its element left the page before Enter was pressed' } : {}),
     }
     if (enter) {
-      going.start(a.recs)
+      going.start(a)
       const en = await a.step('pressEnter')
       result.submitted = en.keyCancelled
         ? en.pageSubmitted
@@ -972,7 +974,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         verified: true,
         ...(await where(a.tabId)),
       }
-    if (going.wantsPage) going.start(a.recs)
+    if (going.wantsPage) going.start(a)
     // The steps act on the select, which is the ref or holds the option the ref names.
     const on = (name, more = {}) => a.step(name, { ...more, id: sid })
     await on('focus')
@@ -1056,7 +1058,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     const a = await begin('upload_file', ref, 'upload', { count: paths.length }, signal)
     const files = []
     for (const p of paths) files.push(await readFromDisk(p, askHost, deadline, signal))
-    if (going.wantsPage) going.start(a.recs)
+    if (going.wantsPage) going.start(a)
     // The steps act on the file input: the ref, or the input its label is
     // for, or the only one next to the button it names.
     const on = (name, more = {}) => a.step(name, { ...more, id: a.pre.inputId })
@@ -1116,7 +1118,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       documentId = (await framesOf(tabId)).top.documentId
       place = 'the page'
     }
-    if (going.wantsPage) await going.start(recs)
+    if (going.wantsPage) await going.start({ recs })
     else going.listen()
     signal?.throwIfAborted()
     // Firefox answers with one entry per document it ran the code in: the
@@ -1322,7 +1324,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       key,
       { activate, wanted, signal },
       async ({ send }) => {
-        await going.start(await focusedReceivers(tabId))
+        await going.start({ recs: await focusedReceivers(tabId) })
         sent = await send('sendKey', { key }, key)
       },
     )
@@ -1419,7 +1421,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       })
     async function use({ send, menuOpen }) {
       recs ??= await focusedReceivers(tabId)
-      going.start(recs)
+      going.start({ recs })
       last = first = a ? await a.step('focus', { keys: { text, clear } }) : await look(true)
       // (A frame may hear only a moment later that it has the keyboard focus.)
       if (!last.reached) await until(async () => (last = await look()).reached || last.why, 500)
@@ -1450,7 +1452,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       } while (typed < chars.length)
       if (!submit) return
       if (astray()) return void (entered = `no: ${astray()}, so Enter wasn't sent`)
-      going.start(recs)
+      going.start({ recs })
       entered = await send('sendKey', { key: 'Enter' }, 'Enter').then(
         (r) =>
           r.strayed
@@ -1636,7 +1638,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
           ERRORS.TAB_CHANGED,
         )
       await ready?.()
-      const watch = () => going.start(a.recs, { windows })
+      const watch = () => going.start(a, { windows })
       if (going.wantsPage || !press) await watch() // what the hover sets off shows there too
       let sentAt = 0
       let cameAt = null // when it was first seen there

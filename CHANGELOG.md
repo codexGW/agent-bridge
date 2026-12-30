@@ -14,6 +14,8 @@
 - Don't wait for what a page does as it is scrolled to get to what is clicked.
 - Answer a click at once when its page gives way to another in the middle of
   it. It could take five seconds until now, and end in an error.
+- Say that a tab was unloaded, and had to be loaded first, also when the page
+  comes back in the same reply.
 
 ## 1.4.1
 
