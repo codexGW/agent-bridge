@@ -85,9 +85,9 @@ const loads = (tabId) =>
 // tab isn't selected or its window is minimized, and its frames come every 20 ms, or then,
 // once it is warmed up, every second. In a minimized window none do.
 let warm = false
-const says = (type) =>
+const says = (type, more) =>
   browser.runtime.onMessage.fire(
-    { type, receiverId: 'receiver' },
+    { type, receiverId: `in ${documents[10]}`, ...more },
     { id: browser.runtime.id, tab: { id: 10 } },
   )
 function newPage(others) {
@@ -248,9 +248,9 @@ const browser = (globalThis.browser = {
   }),
   userScripts: { execute: () => answer('execute', [{ result: 1 }]) },
   scripting: {
-    async executeScript({ target }) {
-      if (target.documentIds[0].startsWith('closed')) throw Error('Missing host permission')
-      return [{ result: { receiverId: 'receiver' } }]
+    async executeScript({ target: { documentIds } }) {
+      if (documentIds[0].startsWith('closed')) throw Error('Missing host permission')
+      return [{ result: { receiverId: `in ${documentIds[0]}` } }]
     },
   },
   webRequest: api(),
@@ -1233,6 +1233,8 @@ test('an element whose frame goes away leaves the page around it to be waited fo
   assert.match(result.snapshot, /"After"/)
   assert.equal(result.observed.navigated, false)
   assert.ok(Date.now() - start >= 1150 && Date.now() - start <= 1300, `${Date.now() - start} ms`)
+  // Its refs went with it.
+  assert.equal((await settled(send('click', { ref: target }))).error?.code, 'STALE_REF')
 })
 
 test('an action waits some 10 seconds at most for its page, and says if that was not done', async () => {
@@ -2613,6 +2615,38 @@ test('what a new page does is none of what a click changed', async () => {
     const unknown = "unknown (the page went away or didn't answer)"
     assert.deepEqual([i, result.observed.domChanged], [i, unknown])
   }
+})
+
+test('a page that is put away in the middle of a step is asked no longer', async () => {
+  for (const [i, persisted, slow, gone] of [
+    // Its answer may still be on its way.
+    [0, true, 60, false],
+    [1, true, 1e6, true],
+    [2, false, 1e6, true],
+  ]) {
+    documents[10] = 'doc10'
+    const goes = () => (leave(), says('pagehide', { persisted }), arrive(`new5${i}`), parse())
+    const { result, took } = await act(() => later(20, goes), { slow, snapshot: 'full' })
+    assert.ok(took < 1000, `${i}: ${took} ms`)
+    assert.equal(/; the page went away before it said how they went$/.test(result.done), gone, result.done)
+    assert.equal(result.observed.navigated, true)
+    // Its refs hold again once it is back, if it was kept for that.
+    documents[10] = 'doc10'
+    says('pageshow')
+    const { error } = await settled(send('click', { ref }))
+    assert.equal(error?.code, persisted ? undefined : 'STALE_REF', `${i}: ${error?.message}`)
+  }
+  // So is one that two calls ask at once.
+  documents[10] = 'doc10'
+  web = newPage()
+  during = (name, { documentId } = {}) =>
+    name === 'snapshot' && documentId === 'doc10' && new Promise(() => {})
+  const start = Date.now()
+  const both = [1, 2].map(() => send('wait', { tabId: 10, text: ['New'] }))
+  later(20, () => (leave(), says('pagehide'), arrive('new53'), now(text('New')), parse()))
+  for (const one of both) assert.equal((await settled(one)).result?.verified, true)
+  during = null
+  assert.ok(Date.now() - start < 1000, `${Date.now() - start} ms`)
 })
 
 // ---------- wait ----------

@@ -12,6 +12,8 @@
   sooner, with uBlock Origin in the browser. What it waits for is known by then
   now, unless the click only changes a text.
 - Don't wait for what a page does as it is scrolled to get to what is clicked.
+- Answer a click at once when its page gives way to another in the middle of
+  it. It could take five seconds until now, and end in an error.
 
 ## 1.4.1
 

@@ -156,10 +156,12 @@ runs. No asynchronous `import()` needs to finish before the first message.
 The packaged scripts need no page-visible URLs or
 `web_accessible_resources` declaration. The page receives no ref attributes.
 
-Messages target both the frame and the document. Injection and receiver
-calls each have a five-second deadline with dialog checks. Reads recheck
-the document ids before returning. A frame id alone could point at a new
-document by then.
+Messages target both the frame and the document. Injection and receiver calls
+each have a five-second deadline with dialog checks. A call also ends a tenth
+of a second after its page has said that it leaves. Firefox reports no failure
+for one that it puts into the back/forward cache before it could answer. Reads
+recheck the document ids before returning. A frame id alone could point at a
+new document by then.
 
 ## Ref lifetime and the back/forward cache
 
