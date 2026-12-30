@@ -235,8 +235,10 @@ the click.
   done, as the page may have changed it by then or put another element in its
   place. If the page has gone on to another one by then, the first reading
   counts, and `note` says so. With `submit` it is the one from right before
-  Enter, since that often empties the field. A click returns `verified: false`
-  even when the expected click event arrived.
+  Enter, since that often empties the field. If the page takes the element away
+  as soon as it is set, `verified` is false, `note` says why and no Enter
+  follows. A click returns `verified: false` even when the expected click event
+  arrived.
 - `observed` records evidence such as navigation, an address change, tab
   closure, child tabs and DOM changes. The watch starts before the step and
   ends [once that has calmed down](#when-a-page-is-done), about half a second

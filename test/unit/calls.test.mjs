@@ -1154,12 +1154,13 @@ test('what was set is read back once the page is done, if that is wanted', async
       for (const op of reads) Object.defineProperty(page, op, { value: { stale: true }, configurable: true })
     }, 300)
   }
-  // By then there is nothing more to read, and it was right.
+  // By then there is nothing more to read: it was right, or the page had changed it already.
   const goesOn = () => {
     set = true
     leave()
     later(100, () => (arrive('new50'), show('New'), parse(), load()))
   }
+  const changesAndGoesOn = () => (goesOn(), (set = false))
   for (const [method, step, params] of [
     ['type', 'change', { text: 'a' }],
     ['type', 'insertText', { text: 'a', kind: 'editable' }],
@@ -1171,14 +1172,16 @@ test('what was set is read back once the page is done, if that is wanted', async
       [replaces, 'full', false, 'Replaced'],
       [takesBack, null, true],
       [goesOn, 'full', true, 'New'],
+      [changesAndGoesOn, 'full', false, 'New'],
     ]) {
       for (const op of reads) Object.defineProperty(page, op, state)
       const { result } = await act(setOff, { method, step, ...params, snapshot })
       assert.equal(result.verified, verified, `${method}, ${snapshot}`)
       assert.equal(/^Its element has left the page since/.test(result.note), setOff === replaces, method)
-      assert.equal(/^That is how it was right after: /.test(result.note), setOff === goesOn, method)
+      const once = [goesOn, changesAndGoesOn].includes(setOff)
+      assert.equal(/\bThat is how it was right after: /.test(result.note), once, method)
       const why = /^The (page|editor) changed|^The file input doesn't hold exactly/
-      assert.equal(why.test(result.note), setOff === takesBack && !verified, method)
+      assert.equal(why.test(result.note), !verified && setOff !== replaces, method)
       if (snapshot) assert.equal(shows(result), sees)
       // Without its page that isn't read twice.
       const last = did.slice(did.lastIndexOf(step))
@@ -1201,6 +1204,35 @@ test('what was set is read back once the page is done, if that is wanted', async
   const { result } = await act(() => ((set = false), show('Sent')), sent)
   assert.deepEqual([result.verified, shows(result)], [true, 'Sent'])
   for (const op of [...reads, 'insertText']) delete page[op]
+})
+
+test('an element that the page takes away as it hears of its input is told, with the page', async () => {
+  const left = ['readState', 'selectedAre', 'fileState', 'change', 'pressEnter']
+  const takesAway = () => {
+    for (const op of left) if (op !== did.at(-1)) page[op] = { stale: true }
+    show('Taken away')
+  }
+  page.insertText = { applied: true, before: { stored: '', start: 0, end: 0 } }
+  for (const [method, steps, params] of [
+    ['type', ['input', 'change'], { text: 'a' }],
+    ['type', ['input', 'change'], { text: 'a', submit: true }],
+    ['type', ['insertText'], { text: 'a', kind: 'editable', submit: true }],
+    ['select_option', ['input', 'change'], { option: 'one' }],
+    ['upload_file', ['input', 'change'], { paths: ['/a.txt'] }],
+  ])
+    for (const step of steps)
+      for (const snapshot of ['full', null]) {
+        for (const op of left) delete page[op]
+        const { result } = await act(takesAway, { method, step, ...params, snapshot })
+        assert.equal(result.verified, false, method)
+        assert.match(result.note, /^Its element has left the page since/)
+        if (snapshot) assert.equal(shows(result), 'Taken away')
+        assert.equal(/^no: its element left the page before Enter/.test(result.submitted), !!params.submit)
+        assert.ok(!did.includes('pressEnter') && !/Enter/.test(result.done), result.done)
+        if (method === 'upload_file')
+          assert.ok(result.done.endsWith(step === 'input' ? 'fired input' : 'fired input and change'))
+      }
+  for (const op of [...left, 'insertText']) delete page[op]
 })
 
 test('what was set in a frame that the page then takes out is not verified', async () => {

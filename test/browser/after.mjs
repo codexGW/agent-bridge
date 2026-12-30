@@ -70,6 +70,8 @@ export async function after({ t, m, site, ok }) {
     ['set_checked', { ref: R('checkbox', 'Allow all'), checked: true }, 'text: Saving', 'text: Refused'],
     ['set_checked', { ref: R('checkbox', 'Keep all'), checked: true }, 'text: Drawn anew'],
     ['upload_file', { ref: R('button', 'Attachment'), paths: [file] }, 'text: Got after.txt'],
+    ['select_option', { ref: R('combobox', 'Format'), option: 'Paper' }, 'text: Format chosen'],
+    ['type', { ref: R('textbox', 'One-time code'), text: '123' }, 'text: Code taken'],
     ['evaluate', { tabId, expression: "document.getElementById('now').click()" }, 'text: Shown now'],
     ['click', { ref: R('button', 'Start a stream') }, 'text: Streamed one'],
     ['click', { ref: R('button', 'Draw in frames') }, 'text: Drawn'],
@@ -93,9 +95,9 @@ export async function after({ t, m, site, ok }) {
         r.json?.verified === false && /\bdidn't leave it checked\b/.test(r.json.note),
         r.text,
       )
-    if (last === 'text: Drawn anew')
+    if (['text: Drawn anew', 'text: Format chosen', 'text: Code taken'].includes(last))
       ok(
-        '...and that another element took its place',
+        '...and that its element is gone',
         r.json?.verified === false && /^Its element has left the page since/.test(r.json.note),
         r.text,
       )
@@ -173,6 +175,15 @@ export async function after({ t, m, site, ok }) {
   ok(
     'click: a page that it leads to within its watch is shown once that has calmed down too',
     r.json?.observed.navigated === true && r.page.includes(drawn),
+    r.text,
+  )
+  r = await m.call('type', { ref: refOf(r.page, 'textbox', 'Coupon'), text: 'x', snapshot: 'full' })
+  ok(
+    'type: that the page changed the text is told, and that it was read only before the page went on',
+    r.json?.verified === false &&
+      r.json.value === 'Used' &&
+      /^The page changed the value .*\. That is how it was right after: /.test(r.json.note) &&
+      /\nTab \d+: Left\n/.test(r.page),
     r.text,
   )
   await m.call('close_tab', { tabId: front })

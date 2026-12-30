@@ -44,6 +44,9 @@
   it.
 - Say in the result when what was set could be read back only right after, as
   its page had gone on to another one by the time it was done.
+- Return a result, and the page with it, when the page takes a field or list
+  away as soon as it is set. That was reported as an error, although the action
+  had taken effect.
 - Leave out of `network_requests` what the browser still asks for, such as an
   icon, after it has unloaded the tab.
 

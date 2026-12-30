@@ -25,6 +25,9 @@
 <label><input id="refused" type="checkbox"> Allow all</label>
 <label><input id="replaced" type="checkbox"> Keep all</label>
 <label>Attachment <input id="file" type="file"></label>
+<label>Format <select id="format"><option>None</option><option>Paper</option></select></label>
+<label>One-time code <input id="once"></label>
+<label>Coupon <input id="coupon"></label>
 <section id="part" aria-label="Part"><button id="inner">Change the part</button> <button id="close">Close the part</button></section>
 <main id="out" aria-label="Out"></main>
 <ul id="list"></ul>
@@ -77,6 +80,13 @@
   $('replaced').onchange = (e) =>
     setTimeout(() => (e.target.replaceWith(e.target.cloneNode()), show('Drawn anew')), 300)
   $('file').onchange = async (e) => show(await ask(700, `Got ${e.target.files[0].name}`))
+  // Answered, they are taken away at once.
+  $('format').onchange = (e) => (e.target.parentNode.remove(), show('Format chosen'))
+  $('once').oninput = (e) => (e.target.parentNode.remove(), show('Code taken'))
+  $('coupon').oninput = (e) => {
+    e.target.value = 'Used'
+    setTimeout(() => (location.href = '/page?title=Left'), 60)
+  }
   $('inner').onclick = () => $('part').prepend('The part changed ')
   $('close').onclick = () => ($('part').remove(), show('The part closed'))
   const asked = new URLSearchParams(location.search)

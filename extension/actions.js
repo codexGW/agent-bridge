@@ -274,12 +274,15 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
             ERRORS.PAGE_TIMEOUT,
           )
         }
-        if (v?.stale)
+        if (v?.stale) {
+          // One that the page took away on hearing of its input gets no change either.
+          if (name === 'change') return {}
           throw ran.length
             ? failure(
                 `${ref}'s element left the page during the ${tool}, ${sofar()}, so its ${name} step didn't run; the ${tool} may have had part of its effect. Take a new snapshot.`,
               )
             : stale(ref, 'its element left the page; nothing was done')
+        }
         ran.push(name)
         return v ?? {}
       },
@@ -583,12 +586,18 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       const same = top?.documentId === a.recs.at(-1).documentId
       return e.left || (same && !byId.has(a.b.frameId)) ? { left: true } : null
     })
+  // How it is right after it was set: left too if the page has taken it away on hearing of that.
+  const stateNow = (read) =>
+    read().catch((e) => {
+      if (e.left) return { left: true }
+      throw e
+    })
   // What was set as the page reads it back: right after, and with its page wanted, once that
   // is done and has been read, as the page may have changed it by then, or put another
   // element in its place. If that can't be told any more, what it was at first (once).
   async function readBack(a, going, read) {
-    const first = await read()
-    if (!going.wantsPage) return first
+    const first = await stateNow(read)
+    if (first.left || !going.wantsPage) return first
     await going.watched()
     return (await stateThen(a, going, read)) ?? { ...first, once: true }
   }
@@ -596,9 +605,9 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     'Its element has left the page since: the page may have put another one in its place. Check what that holds.'
   const ONCE =
     "That is how it was right after: its page couldn't be asked again once it was done, as when it goes on to another one."
-  // What a result says of a readback: why it isn't verified, or if it is, whether once only.
+  // What a result says of a readback: why it isn't verified, and whether that is from right after.
   const readNote = (verified, after, why) => {
-    const note = after.left ? LEFT : verified ? after.once && ONCE : why
+    const note = after.left ? LEFT : [!verified && why, after.once && ONCE].filter(Boolean).join(' ')
     return note ? { note } : {}
   }
 
@@ -610,7 +619,8 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
     const how = clear === false ? 'inserted at the caret' : 'replacing what it held'
     // Before Enter, as the page may well empty the field for that.
     const read = () => a.read('readState', { id })
-    const typed = () => (submit ? read() : readBack(a, going, read))
+    const typed = () => (submit ? stateNow(read) : readBack(a, going, read))
+    let after
     let verified
     let extra
     if (a.pre.kind === 'editable') {
@@ -622,7 +632,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       if (sel.refused) throw a.turnedDown(sel.refused, 'nothing was typed')
       const ins = await a.step('insertText', { text })
       if (ins.refused) throw a.turnedDown(ins.refused, 'nothing was typed')
-      const after = await typed()
+      after = await typed()
       // Verified only if the command ran and the whole text read back is
       // exactly what it should be.
       const readable = (s) => s.editable === true && !s.textCut && typeof s.text === 'string'
@@ -665,7 +675,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       if (sv.refused) throw a.turnedDown(sv.refused, 'nothing was typed')
       await a.step('input', { data: text })
       await a.step('change')
-      const after = await typed()
+      after = await typed()
       if (after.type === 'password' || after.wasPassword !== false) password = true
       verified = after.matchesSet === true
       extra = readNote(
@@ -677,13 +687,15 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         extra.note = `the field keeps it in its own form: ${JSON.stringify(after.value)}${extra.note ? `. ${extra.note}` : ''}`
       if (!verified && !password && typeof after.value === 'string') extra.value = after.value.slice(0, 200)
     }
+    const enter = submit && !after.left
     const result = {
       tabId: a.tabId,
-      done: `typed ${text.length} character${text.length === 1 ? '' : 's'} into ${ref}, ${how}${submit ? ', then pressed Enter (synthetic keydown, keypress and keyup)' : ''}`,
+      done: `typed ${text.length} character${text.length === 1 ? '' : 's'} into ${ref}, ${how}${enter ? ', then pressed Enter (synthetic keydown, keypress and keyup)' : ''}`,
       verified,
       ...extra,
+      ...(submit && !enter ? { submitted: 'no: its element left the page before Enter was pressed' } : {}),
     }
-    if (submit) {
+    if (enter) {
       going.start(a.recs)
       const en = await a.step('pressEnter')
       result.submitted = en.keyCancelled
@@ -822,7 +834,7 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
       }[a.pre.via] ?? 'the file input'
     return {
       tabId: a.tabId,
-      done: `put ${files.map((f) => `${f.name} (${KB(f.bytes.length)})`).join(', ')} on ${which}, ${ref}, and fired input and change`,
+      done: `put ${files.map((f) => `${f.name} (${KB(f.bytes.length)})`).join(', ')} on ${which}, ${ref}, and fired input${a.ran.includes('change') ? ' and change' : ''}`,
       verified,
       ...readNote(
         verified,
