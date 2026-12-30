@@ -328,24 +328,27 @@ after the server's last answer, the page is done even if it goes on changing or
 asking for timers, as one with an animation does. What a longer timer brings
 shows up in a later snapshot.
 
-What uBlock Origin asks for as the page changes is left out too. It looks
-through new elements a moment after each change, and every such click would
-wait half a second for that. It asks for timers and frames in a fixed pattern:
-some as the mutation observers are told of the change, and some a millisecond
-later. Firefox tells observers in the order they were made. `first.js` makes
-one before all others and `watch.js` one after them, so that what the observers
-in between ask for can be counted. Only what fits the pattern exactly is left
-out, and only while uBlock Origin is on. If the page asks for something of its
-own there, all of it is waited for. So is what other add-ons ask for.
+What uBlock Origin asks for as the page changes is left out too. A moment after
+each change it looks through what is new, such as elements and classes, and
+every such click would wait half a second for that. It asks for timers and
+frames in a fixed pattern: some as the mutation observers are told of the
+change, and some a millisecond later. Firefox tells observers in the order they
+were made. `first.js` makes one before all others and `watch.js` one after
+them, so that what the observers in between ask for can be counted. Only what
+fits the pattern exactly is left out, at a change that uBlock Origin looks at,
+and only while it is on. If the page asks for something of its own there, all
+of it is waited for. So is what other add-ons ask for, and what uBlock Origin
+does in other ways, as when a page adds a hundred things or more one by one.
 
 Two things follow from that. Sometimes only the part a millisecond later tells
 whose the first was: when that is a lone timer, until uBlock Origin was seen at
 work in the page, and when the page asked for something while nobody looked.
 Until then it counts as the page's, which can take a second or two in a
 background tab. And an observer of the page's own that asks for just one timer
-and one frame can't be told apart from uBlock Origin's. A page that was open
-before Agent Bridge was installed or updated has no such first observer until
-it is loaded again, so there it all counts as the page's.
+and one frame at such a change can't always be told apart from uBlock Origin's.
+What it does then may be missing from the reply. A page that was open before
+Agent Bridge was installed or updated has no such first observer until it is
+loaded again, so there it all counts as the page's.
 
 Firefox runs a background tab's timers once a second and its frames less and
 less often, so half a second of such a page's time can take one and a half.

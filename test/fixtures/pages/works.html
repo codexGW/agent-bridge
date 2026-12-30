@@ -4,14 +4,22 @@
 <!-- What the page does once its box is checked is told by ?by. In each way but the last it
      takes the check back a moment later, from a timer. -->
 <label><input id="box" type="checkbox"> Approve</label>
-<p id="out"></p>
+<p id="out" class="note idle"></p>
 <script>
   const box = document.getElementById('box')
   const out = document.getElementById('out')
   const show = (text) => out.replaceChildren(Object.assign(document.createElement('b'), { textContent: text }))
   const refuse = () => ((box.checked = false), show('Refused'))
   const later = () => setTimeout(refuse, 300)
+  const draws = () => (requestAnimationFrame(() => (out.style.color = 'red')), later())
+  const steps = () => setTimeout(() => setTimeout(refuse, 30), 30)
   const none = () => {}
+  const observe = (asks, options) => new MutationObserver(asks).observe(out, options)
+  // What shows that it is at work: an element, unless told.
+  const signs = {
+    text: () => (out.textContent = 'Saving'),
+    name: () => out.classList.remove('idle'),
+  }
   // Each makes ready what it needs, and gives what runs as the box is checked.
   const ways = {
     itself: () => later,
@@ -22,7 +30,10 @@
       return () => port2.postMessage(null)
     },
     // The page's own observers hear of the change.
-    observer: () => (new MutationObserver(() => box.checked && later()).observe(out, { childList: true }), none),
+    observer: () => (observe(() => box.checked && later(), { childList: true }), none),
+    // ...in which they ask for a frame too, as uBlock Origin would at an element.
+    text: () => (observe(() => box.checked && draws(), { childList: true }), none),
+    name: () => (observe(() => box.checked && draws(), { attributeFilter: ['class'] }), none),
     shadow() {
       const part = document.createElement('i')
       document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'closed' }).append(part)
@@ -33,11 +44,17 @@
     answer: () => async () => {
       setTimeout(none)
       await fetch('/slow?ms=90')
-      setTimeout(() => setTimeout(refuse, 30), 30)
+      steps()
+    },
+    // ...and comes while the page is still at work on the check.
+    soon: () => () => {
+      fetch('/slow?ms=1').then(steps)
+      const end = performance.now() + 40
+      while (performance.now() < end);
     },
     // It changes all the time for some seconds, and an observer asks for a timer each time.
     busy() {
-      new MutationObserver(() => setTimeout(none, 1)).observe(out, { childList: true })
+      observe(() => setTimeout(none, 1), { childList: true })
       return () => {
         const end = performance.now() + 4000
         const go = () => performance.now() < end && (show('Busy'), setTimeout(go, 7))
@@ -45,7 +62,8 @@
       }
     },
   }
-  const does = ways[new URLSearchParams(location.search).get('by')]()
-  box.onchange = () => (show('Saving'), does())
+  const by = new URLSearchParams(location.search).get('by')
+  const does = ways[by]()
+  box.onchange = () => ((signs[by] ?? (() => show('Saving')))(), does())
 </script>
 </body></html>

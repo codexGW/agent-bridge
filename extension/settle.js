@@ -60,7 +60,9 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
     // tab, it is between two steps.
     async function pulse(args = {}) {
       const asked = (recs ??= [await pages.topReceiver(tabId)])
-      const told = { ...args, blocker, early: rests > 1 && Date.now() - done < STEP_MS }
+      // It may be at work on an answer, with nothing to show for that yet.
+      const early = lastAnswer(tabId, since) >= since && Date.now() - done < STEP_MS
+      const told = { ...args, blocker, early }
       const all = await Promise.all(asked.map((rec) => pages.ask(rec, 'pulse', told)))
       if (asked === acted) changed ||= all.some((s) => s.changed)
       const last = was

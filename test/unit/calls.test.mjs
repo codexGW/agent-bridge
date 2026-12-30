@@ -770,6 +770,16 @@ for (const [what, at, sees, setOff, options] of [
     },
     { back: true },
   ],
+  [
+    '...also if it comes while the page is still at work on the action',
+    2150,
+    'After',
+    () => {
+      ask(0, 20)
+      later(20, () => web.timer(() => web.timer(() => show('After'), 0), 0))
+    },
+    { back: true, slow: 40 },
+  ],
   // Its half second ends only after the second frame was asked for, as timers have their own time.
   [
     'an early answer that is worked on in two frames, of which the first changes nothing',

@@ -47,12 +47,13 @@ export const classes = {
   TreeWalker: like(calls({ nextNode: null })),
 }
 
-// The root of a shadow tree.
-export class ShadowRoot {}
+// What came into the page: an element, unless said otherwise.
+export const node = (more) => ({ nodeType: 1, localName: 'p', parentElement: {}, ...more })
 
 // What uBlock Origin does in a page as its two observers hear of a change, like its version
 // 1.78. Each looks at what is new with the next frame, or after 20 seconds if none comes.
-export function ublock({ timer, noTimer, frame }) {
+// had: the classes and ids that the page had before, all of which it has met.
+export function ublock({ timer, noTimer, frame }, had = []) {
   function looks() {
     let timed, framed
     const over = () => (noTimer(timed), (timed = framed = undefined))
@@ -61,11 +62,16 @@ export function ublock({ timer, noTimer, frame }) {
     return { now, soon }
   }
   const [first, second] = [looks(), looks()]
-  const known = new Set()
-  const isNew = ({ addedNodes, name }) => addedNodes.length || (name && !known.has(name) && known.add(name))
+  const skipped = new Set(['br', 'head', 'link', 'meta', 'script', 'style'])
+  const met = new Set(had)
+  const isNew = (name) => !met.has(name) && met.add(name)
+  const named = ({ target, attributeName: kind }) =>
+    (kind === 'class' || kind === 'id') &&
+    (target.getAttribute(kind) ?? '').split(' ').filter((name) => name && isNew(`${kind} ${name}`)).length
+  const read = (n) => n.nodeType === 1 && n.parentElement !== null && !skipped.has(n.localName)
   return [
     (list) => list.some((r) => r.type === 'childList') && first.soon(),
-    (list) => list.some(isNew) && second.now(),
+    (list) => list.filter((r) => r.addedNodes.some(read) || named(r)).length && second.now(),
   ]
 }
 
@@ -94,7 +100,6 @@ export function watchedPage({
   const world = createContext({
     document: Object.defineProperty({}, 'hidden', { get: hidden }),
     performance: { now: () => Date.now() },
-    ShadowRoot,
     setTimeout(fn, ms) {
       const real = setTimeout(() => alive() && fn(), delay(ms))
       timers.set(++timer, { real, due: Date.now() + ms })
@@ -114,8 +119,8 @@ export function watchedPage({
     MutationObserver: class {
       constructor(fn) {
         const nth = ++made
-        this.observe = (root) =>
-          observers.set(this, { nth, fn, roots: [...(observers.get(this)?.roots ?? []), root] })
+        this.observe = (root, { attributeFilter: only, attributeOldValue: old } = {}) =>
+          observers.set(this, { nth, fn, only, old, roots: [...(observers.get(this)?.roots ?? []), root] })
       }
       disconnect = () => observers.delete(this)
       takeRecords = () => []
@@ -150,12 +155,20 @@ export function watchedPage({
     fire(type, more) {
       for (const l of [...listeners]) if (l.type === type) l.fn({ type, isTrusted: true, button: 0, ...more })
     },
-    // Those who watch the tree of that root hear of a change, in the order they were made:
-    // of new elements, unless the record says otherwise.
-    change({ root = world.document, ...more } = { addedNodes: [{}] }, times = 1) {
-      const record = { type: 'childList', addedNodes: [], target: { getRootNode: () => root }, ...more }
+    // Those who watch the tree of that root hear of changes, in the order they were made: of
+    // a new element, unless the records say otherwise. value: what an attribute has now.
+    change(changes = { addedNodes: [node()] }, times = 1) {
+      const all = Array(times).fill(changes).flat()
+      const { root = world.document } = all[0]
+      const records = all.map(({ value = null, ...more }) => ({
+        ...{ type: 'childList', addedNodes: [], target: { getAttribute: () => value } },
+        ...more,
+      }))
       const told = [...observers.values()].filter(({ roots }) => roots.includes(root))
-      for (const { fn } of told.sort((a, b) => a.nth - b.nth)) fn(Array(times).fill(record))
+      for (const { fn, only, old } of told.sort((a, b) => a.nth - b.nth)) {
+        const its = records.filter((r) => r.type !== 'attributes' || !only || only.includes(r.attributeName))
+        if (its.length) fn(its.map((r) => (old ? r : { ...r, oldValue: null })))
+      }
     },
     cancelled,
     watched: () => [...observers.values()].flatMap(({ roots }) => roots),

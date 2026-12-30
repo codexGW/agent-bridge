@@ -139,24 +139,35 @@
     }
   }
   // uBlock Origin looks through what changes in a page. What it asks for to do so isn't the
-  // page's. One of its two observers asks for a timer of 1 ms once elements came or went,
-  // and as that comes for a frame and another timer, and for no more until that frame has
-  // come. The second asks for a frame and a timer at new elements, classes and ids.
+  // page's. One of its two observers asks for a timer of 1 ms once anything came or went,
+  // and as that comes for a frame and another timer. The second asks for a frame and a timer
+  // at once: at new elements, and at a class or an id that it hasn't met. Neither asks for
+  // more until its frame has come.
   // Observers are told of a change in the order they were made, so both ask between the
   // first of all and the last. The page's own may ask there too, so only what fits is left
-  // out: in a round of observers, and between two timers right before and after its own.
+  // out: in a round of observers, and between two timers right before and after its own. At a
+  // hundred additions one by one the first asks for a frame at once, which doesn't fit.
   function createUBlock(clock) {
     let seen = false // whether it was seen at work in this page
     let looking // whether the first of its observers waits for its timer or frame, if known
+    let reading = false // whether the second is known to wait for its frame
+    const met = new Set() // the classes and ids that it is known to have met
     let doubt = false // whether it is still to be told if what was asked for was its own
     let round = null // while observers are told of a change: what had been asked for before
     let between // what had been asked for right before its timer came
     const count = () => [clock.timers(), clock.frames()]
     const since = ([timers, frames]) => [clock.timers() - timers, clock.frames() - frames]
-    // It doesn't see into shadow trees.
-    const some = (list, does) => list.some((r) => does(r) && !(r.target.getRootNode() instanceof ShadowRoot))
-    const moved = (r) => r.type === 'childList'
-    const named = (r) => r.addedNodes.length || r.attributeName === 'class' || r.attributeName === 'id'
+    // Whether the second asks at that: an element that is there, but for some kinds, and a
+    // class or an id that it hasn't met, which is none that the element had before.
+    const skipped = ['br', 'head', 'link', 'meta', 'script', 'style']
+    const read = (n) => n.nodeType === 1 && n.parentElement && !skipped.includes(n.localName)
+    const names = (value) => value?.match(/\S+/g) ?? []
+    function news({ addedNodes, target, attributeName: kind, oldValue }) {
+      if (!kind) return [].some.call(addedNodes, read)
+      const had = names(oldValue)
+      const isNew = (name) => !met.has(`${kind} ${name}`) && met.add(`${kind} ${name}`) && !had.includes(name)
+      return names(target.getAttribute(kind)).filter(isNew).length > 0
+    }
     // It may have begun to wait with nobody watching. That is over once a timer and then a
     // frame have come.
     function lost() {
@@ -167,23 +178,31 @@
     return {
       lost,
       unsure: () => doubt,
+      // An action begins, for which what was asked for before doesn't count. The timer that
+      // would tell of it may never come: a page can cancel all there are.
+      anew: () => (doubt = false),
       // The first observer is told of a change.
       told(list) {
-        const looks = !looking && some(list, moved)
-        round = { before: count(), looks, named: some(list, named) }
+        const looks = !looking && list.some((r) => r.type === 'childList')
+        round = { before: count(), looks, reads: list.filter(news).length > 0 && !reading }
         if (looks) clock.setTimeout(() => (between = count()), 1)
       },
       // The last one is.
       heard() {
         if (!round) return
-        const { before, looks, named } = round
-        round = null
+        const { before, looks } = round
         const [timers, frames] = since(before)
-        const reads = named && frames > 0
+        const reads = round.reads && timers > looks && frames > 0
+        round = null
         const its = looks + 2 * reads
         const fits = timers === looks + reads && frames === +reads
         if (fits) clock.leaveOut(its)
-        if (!looks) return
+        if (reads) {
+          reading = true
+          clock.requestAnimationFrame(() => (reading = false))
+        }
+        // Without a timer it didn't ask: it waits already, or isn't at work in this page.
+        if (!looks || !timers) return
         // If it was waiting already, it asked for less and the page made up for that. And
         // one timer alone may be the page's, unless it was seen at work there.
         doubt = looking === null || !(reads || seen)
@@ -231,7 +250,9 @@
       if (!first || !blocker) return
       if (clock.asked() > known) ublock.lost()
       first.told = ublock.told
-      observe(first.mo, watching.roots)
+      // Like uBlock Origin's own two, so of shadow trees it isn't told either.
+      const names = { attributeFilter: ['class', 'id'], attributeOldValue: true }
+      first.mo.observe(document, { subtree: true, childList: true, ...names })
     }
     function unwatch() {
       watching?.mo.disconnect()
@@ -270,8 +291,8 @@
     // fresh: a step starts, and goesOn: of an action that had one before, whose timers count
     // too. rest: a half second begins, at that time by the add-on's clock, and frame: with the
     // page's next frame, as in any that follows. end: tells of new shadow roots too. early:
-    // the page had one step at most since its server answered. blocker: whether uBlock Origin
-    // is in the browser.
+    // its server may have answered, and it had one step at most since. blocker: whether
+    // uBlock Origin is on. Once it isn't, nothing is left out.
     return function pulse({
       fresh = false,
       goesOn = false,
@@ -282,12 +303,13 @@
       blocker = false,
     } = {}) {
       if (fresh || !watching) start(blocker)
+      else if (!blocker) first?.mo.disconnect()
       clock.clearTimeout(quit)
       quit = clock.setTimeout(stop, 5000)
       if (began) ((framed = frame), halfSecond(() => (rested = Math.max(rested, began))))
       const last = asked
       asked = known = clock.asked()
-      if (fresh && !goesOn) due = null
+      if (fresh && !goesOn) ((due = null), ublock.anew())
       else if (asked > last) {
         const half = (due = { at: clock.now(), early })
         halfSecond(() => half === due && (due = null))

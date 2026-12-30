@@ -262,7 +262,7 @@ export async function after({ t, m, site, ok }) {
     return { r, what: `${by}, ${active ? 'selected' : 'in the background'}` }
   }
   async function works() {
-    const ways = ['itself', 'promise', 'message', 'observer', 'shadow', 'answer']
+    const ways = ['itself', 'promise', 'message', 'observer', 'text', 'name', 'shadow', 'answer', 'soon']
     const all = await Promise.all(ways.map((by) => approve(by, false)))
     for (const by of ways) all.push(await approve(by, true))
     const missed = all.filter(({ r }) => r.json?.verified !== false || !r.page.includes('text: Refused'))
@@ -299,21 +299,22 @@ export async function after({ t, m, site, ok }) {
   await t.bidi.send('browsingContext.close', { context })
   const others = []
   for (const active of [true, false])
-    for (const name of ['Show now', 'Change the part']) {
-      r = await m.call('open_tab', { url: site.url('/pages/after.html'), active, snapshot: 'interactive' })
+    for (const [name, query = ''] of [['Show now'], ['Change the part'], ['Show now', '?off']]) {
+      const url = site.url(`/pages/after.html${query}`)
+      r = await m.call('open_tab', { url, active, snapshot: 'interactive' })
       const { tabId } = r.json
       const ref = refOf(r.page, 'button', name)
       const took = []
       for (let i = 0; i < 3; i++) took.push((await m.call('click', { ref })).json.observed.watchedMs)
       const steps = await m.call('click', { ref: refOf(r.page, 'button', 'Show in steps'), snapshot: 'diff' })
-      others.push({ active, name, took, shown: steps.page.match(/Step \w+/g) })
+      others.push({ active, name, query, took, shown: steps.page.match(/Step \w+/g) })
       await m.call('close_tab', { tabId })
     }
   const together = await works()
   await t.bidi.send('webExtension.uninstall', { extension })
   ok('setup: the add-on asks for as much as uBlock Origin at new elements', theirs === '3,2', theirs)
   // A lone timer is known as its own once that has come, which in the background takes up to
-  // a second, but only the first time in a page.
+  // a second, but only the first time in a page. Where it is turned off it asks for nothing.
   ok(
     'click: what uBlock Origin asks for as the page changes is not waited for',
     others.every(({ took }) => took.sort((a, b) => a - b)[1] < 400),

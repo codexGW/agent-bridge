@@ -5,7 +5,7 @@ import { createContext, runInContext } from 'node:vm'
 import { createDialogs, dialogs } from '../../extension/dialogs.js'
 import { capLines, createPages, diffLines } from '../../extension/pages.js'
 import { createRefs, RefError } from '../../extension/refs.js'
-import { answered, classes, ShadowRoot, ublock, watchedPage } from './watched.mjs'
+import { answered, classes, node, ublock, watchedPage } from './watched.mjs'
 
 function storage(initial = {}) {
   return {
@@ -435,17 +435,18 @@ test('a page in a background tab tells whether it is between two steps', (t) => 
   // is told. at: what it did right at the action. early: its server had answered before.
   function told(step, { at: acts = none, hidden = true, early = false, others } = {}) {
     const page = watchedPage({ hidden: () => hidden, delay: (ms) => Math.max(ms, 1000), others })
-    page.pulse({ fresh: true, blocker: !!others })
+    const pulse = (args) => page.pulse({ blocker: !!others, ...args })
+    pulse({ fresh: true })
     page.frame(() => step(page))
-    page.pulse({ rest: 1, frame: true })
+    pulse({ rest: 1, frame: true })
     acts(page)
     wait(50)
-    page.pulse()
+    pulse()
     wait(950)
     page.draw()
     const at = []
     for (let ms = 0; ms <= 300; ms += 25) {
-      const { midway, rested } = page.pulse({ early })
+      const { midway, rested } = pulse({ early })
       assert.equal(rested, 1)
       if (midway) at.push(ms)
       wait(25)
@@ -487,68 +488,83 @@ test("looking at a page doesn't put its timers off", (t) => {
   page.pulse({ fresh: true, blocker: true })
   for (let at = 0; at < 2000; at += 25) {
     if (at % 400 < 100) page.change()
-    page.pulse(at === 500 ? { rest: at, frame: true } : {})
+    page.pulse({ blocker: true, ...(at === 500 && { rest: at, frame: true }) })
     t.mock.timers.tick(25)
   }
   assert.ok(page.cancelled.length > 100)
   assert.ok(Math.min(...page.cancelled) > 4900, `${Math.min(...page.cancelled)} ms`)
 })
 
+// ---------- a page that uBlock Origin looks through ----------
+const none = () => {}
+const later = (ms, act) => (page) => setTimeout(() => act(page), ms)
+const all =
+  (...acts) =>
+  (page) =>
+    acts.forEach((act) => act(page))
+// Whether something is due as the page is asked every 25 ms from an action on, as runs:
+// when that began and ended. held: in a background tab, where timers and frames come
+// once a second. ready: what happened in the page, with the bridge looking, before that.
+// idle: for how many seconds nobody looked then. unseen: what the page did at the end of it,
+// or some seconds (ago) before. drawn: when its next frame comes. off: when uBlock Origin is
+// turned off.
+function due(t, act, options = {}) {
+  const {
+    held,
+    others = ublock,
+    blocker = true,
+    ready,
+    root,
+    idle = 6,
+    unseen,
+    ago = 0,
+    drawn = 0,
+    off = Infinity,
+  } = options
+  const wait = (ms) => t.mock.timers.tick(ms)
+  wait(1000 - (Date.now() % 1000))
+  const page = watchedPage({
+    delay: (ms) => (held ? 1000 * Math.ceil((Date.now() + ms) / 1000) - Date.now() : ms),
+    hidden: () => held,
+    others,
+    ...(root && { shadowRootsIn: () => ({ roots: new Set([root]), complete: true }) }),
+  })
+  function runs(act) {
+    page.pulse({ fresh: true, blocker })
+    act(page)
+    wait(2)
+    const all = []
+    for (let at = 0; at < 4000; at += 25) {
+      if (!held || (at >= drawn && at % 1000 === 0)) page.draw()
+      if (page.pulse({ blocker: blocker && at < off }).due !== !!(all.length % 2)) all.push(at)
+      wait(at === 3975 ? 23 : 25)
+    }
+    return all
+  }
+  if (ready) runs(ready)
+  for (let second = 0; second < idle; second++) (page.draw(), wait(1000))
+  unseen?.(page)
+  wait(1000 * ago)
+  return runs(act)
+}
+const news = (page) => page.change()
+const gone = (page) => page.change({ type: 'childList' })
+const set = (attributeName, value, oldValue) => ({ type: 'attributes', attributeName, value, oldValue })
+const sets =
+  (...args) =>
+  (page) =>
+    page.change(set(...args))
+const names = (...values) => sets('class', ...values)
+// What the page asks for itself: a timer or a frame, or as one of its own observers hears of
+// a change, before those of uBlock Origin or after them.
+const asks = (page) => page.timer(none, 100)
+const frame = (page) => page.frame(none)
+const own = (asks, root) => (page) => [[() => asks(page), root]]
+const besides = (asks, root) => (page) => [...own(asks, root)(page), ...ublock(page)]
+const after = (asks) => (page) => [...ublock(page), ...own(asks)(page)]
+
 test("what uBlock Origin asks for as a page changes isn't the page's, but all else is", (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
-  const none = () => {}
-  const wait = (ms) => t.mock.timers.tick(ms)
-  const later = (ms, act) => (page) => setTimeout(() => act(page), ms)
-  const all =
-    (...acts) =>
-    (page) =>
-      acts.forEach((act) => act(page))
-  // Whether something is due as the page is asked every 25 ms from an action on, as runs:
-  // when that began and ended. held: in a background tab, where timers and frames come
-  // once a second. ready: what happened in the page, with the bridge looking, before that.
-  // idle: for how many seconds nobody looked then. unseen: what the page did at the end of it,
-  // or some seconds (ago) before. drawn: when its next frame comes.
-  function due(act, options = {}) {
-    const {
-      held,
-      others = ublock,
-      blocker = true,
-      ready,
-      root,
-      idle = 6,
-      unseen,
-      ago = 0,
-      drawn = 0,
-    } = options
-    wait(1000 - (Date.now() % 1000))
-    const page = watchedPage({
-      delay: (ms) => (held ? 1000 * Math.ceil((Date.now() + ms) / 1000) - Date.now() : ms),
-      hidden: () => held,
-      others,
-      ...(root && { shadowRootsIn: () => ({ roots: new Set([root]), complete: true }) }),
-    })
-    function runs(act) {
-      page.pulse({ fresh: true, blocker })
-      act(page)
-      wait(2)
-      const all = []
-      for (let at = 0; at < 4000; at += 25) {
-        if (!held || (at >= drawn && at % 1000 === 0)) page.draw()
-        if (page.pulse({ blocker }).due !== !!(all.length % 2)) all.push(at)
-        wait(at === 3975 ? 23 : 25)
-      }
-      return all
-    }
-    if (ready) runs(ready)
-    for (let second = 0; second < idle; second++) (page.draw(), wait(1000))
-    unseen?.(page)
-    wait(1000 * ago)
-    return runs(act)
-  }
-  const news = (page) => page.change()
-  const gone = (page) => page.change({ type: 'childList' })
-  const sets = (attributeName, name) => (page) => page.change({ type: 'attributes', attributeName, name })
-  const names = (name) => sets('class', name)
   const often = all(...[0, 3, 40, 300, 1500].map((ms) => later(ms, news)), later(700, names('new')))
   // The second time, one of its observers still waits for its frame.
   const twice = all(gone, later(1.5, news))
@@ -562,43 +578,39 @@ test("what uBlock Origin asks for as a page changes isn't the page's, but all el
     all(names('open'), news),
     often,
   ])
-    assert.deepEqual(due(act), [], `${act}`)
+    assert.deepEqual(due(t, act), [], `${act}`)
   // A background tab gets to its timers once a second. What only a timer was asked for is
   // known as its own then, and from then on at once.
-  assert.deepEqual(due(gone, { held: true }), [0, 1000])
+  assert.deepEqual(due(t, gone, { held: true }), [0, 1000])
   for (const act of [news, names('open'), all(news, later(300, gone), later(1500, news))])
-    assert.deepEqual(due(act, { held: true }), [], `${act}`)
-  for (const ready of [news, gone]) assert.deepEqual(due(gone, { held: true, ready }), [], `${ready}`)
+    assert.deepEqual(due(t, act, { held: true }), [], `${act}`)
+  for (const ready of [news, gone]) assert.deepEqual(due(t, gone, { held: true, ready }), [], `${ready}`)
 
   // What the page asks for still is due: itself, before a change or after one, and also
   // right as uBlock's own timer comes.
-  const asks = (page) => page.timer(none, 100)
   const soon = later(0.5, asks)
   for (const act of [all(asks, news), all(news, asks), all(news, soon), all(names('open'), soon)])
-    for (const held of [false, true]) assert.deepEqual(due(act, { held }), [0, held ? 1000 : 500], `${act}`)
-  assert.deepEqual(due(all(news, later(60, asks))), [75, 575])
-  assert.deepEqual(due(all(news, later(1, asks), later(1, asks))), [0, 500])
+    for (const held of [false, true])
+      assert.deepEqual(due(t, act, { held }), [0, held ? 1000 : 500], `${act}`)
+  assert.deepEqual(due(t, all(news, later(60, asks))), [75, 575])
+  assert.deepEqual(due(t, all(news, later(1, asks), later(1, asks))), [0, 500])
   // ...or an observer of its own, whether it hears of a change before uBlock's or after them,
   // and in each round or only in one while uBlock's wait for their frame.
-  const own = (asks, root) => (page) => [[() => asks(page), root]]
-  const besides = (asks, root) => (page) => [...own(asks, root)(page), ...ublock(page)]
-  const after = (asks) => (page) => [...ublock(page), ...own(asks)(page)]
   let times
   const once = (nth) => (page) => ++times === nth && page.timer(none, 300)
-  const frame = (page) => page.frame(none)
   for (const act of [news, gone, names('open'), names()])
     for (const others of [own(asks), besides(asks), after(asks), after(frame)])
-      assert.deepEqual(due(act, { others }), [0, 500], `${act}`)
-  for (const act of [gone, sets('title')])
+      assert.deepEqual(due(t, act, { others }), [0, 500], `${act}`)
+  for (const act of [gone, sets('title', 'Save')])
     for (const others of [own(all(asks, frame)), besides(all(asks, frame))])
-      assert.deepEqual(due(act, { others }), [0, 500], `${act}`)
+      assert.deepEqual(due(t, act, { others }), [0, 500], `${act}`)
   for (const others of [own(once(1)), besides(once(1)), after(once(2))]) {
     times = 0
-    assert.deepEqual(due(all(news, news), { others }).slice(0, 2), [0, 500])
+    assert.deepEqual(due(t, all(news, news), { others }).slice(0, 2), [0, 500])
   }
   // In a background tab too, where what is left out at first is only counted a second later.
-  const root = new ShadowRoot()
-  const inside = (page) => page.change({ addedNodes: [{}], root })
+  const root = {} // of a shadow tree
+  const inside = (page) => page.change({ addedNodes: [node()], root })
   const again = (act) => own((page) => page.timer(() => act(page), 1))
   // ...in a page where uBlock was at work as the bridge's script came in.
   function waits(asks) {
@@ -629,25 +641,96 @@ test("what uBlock Origin asks for as a page changes isn't the page's, but all el
     [news, { others: waits(once(1)), idle: 0 }, [0, 2000]],
   ]) {
     times = 0
-    assert.deepEqual(due(act, { held: true, ...options }), expected, `${options.others}`)
+    assert.deepEqual(due(t, act, { held: true, ...options }), expected, `${options.others}`)
   }
   // Without uBlock in the browser, all of it is the page's.
-  assert.deepEqual(due(news, { blocker: false }), [0, 500])
+  assert.deepEqual(due(t, news, { blocker: false }), [0, 500])
   // So it seems in a page that was there before the add-on, whose first observer isn't.
-  assert.deepEqual(
-    due((page) => (page.change(), asks(page)), { others: undefined }),
-    [0, 500],
-  )
+  assert.deepEqual(due(t, all(news, asks), { others: undefined }), [0, 500])
 
   // Neither the first nor the last to hear of a change goes on watching when nobody asks.
   const page = watchedPage({ others: ublock })
   page.pulse({ blocker: true })
   assert.equal(page.watched().length, 4)
-  wait(5000)
+  t.mock.timers.tick(5000)
   assert.equal(page.watched().length, 2)
   page.pulse({ blocker: true })
   page.change(undefined, 10_001)
   assert.equal(page.watched().length, 2)
+})
+
+test("a timer and a frame are the page's if uBlock Origin has nothing to ask for them", (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const both = all(asks, frame)
+  const had = ['class btn', 'class open', 'id new']
+  const alone = (page) => ublock(page, had)
+  const besides = (asks) => (page) => [...own(asks)(page), ...alone(page)]
+  const brings = (more) => (page) => page.change({ addedNodes: [node(more)] })
+  for (const act of [
+    // It doesn't look through these.
+    brings({ nodeType: 3 }), // a text
+    brings({ nodeType: 8 }), // a comment
+    brings({ localName: 'style' }),
+    brings({ parentElement: null }), // gone again
+    // Nor at a class or an id that goes.
+    names(null, 'open'),
+    names('', 'open'),
+    names('btn', 'btn open'),
+    sets('id', '', 'new'),
+  ]) {
+    assert.deepEqual(due(t, act, { others: alone }), [], `${act}`)
+    for (const held of [false, true])
+      assert.deepEqual(due(t, act, { held, others: besides(both) }), [0, held ? 1000 : 500], `${act}`)
+  }
+  // Nor at one that it has met. A page may add the same one twice in a row.
+  const ready = (page) =>
+    page.change([
+      set('class', 'btn more most', 'btn'),
+      set('class', 'btn last', 'btn'),
+      set('class', 'btn last', 'btn last'),
+    ])
+  assert.deepEqual(due(t, ready, { others: alone }), [])
+  assert.deepEqual(due(t, sets('id', 'more'), { ready, others: alone }), [])
+  for (const name of ['more', 'most', 'last'])
+    assert.deepEqual(due(t, names(`btn ${name}`, 'btn'), { ready, others: besides(both) }), [0, 500], name)
+  // Nor at anything until its next frame has come.
+  let times
+  const once = (nth, asks) => (page) => ++times === nth && asks(page)
+  for (const held of [false, true])
+    for (const act of [news, names('more')]) {
+      times = 0
+      const options = { held, others: besides(once(2, both)) }
+      assert.deepEqual(due(t, all(news, later(1.5, act)), options), [0, held ? 1000 : 500], `${act}`)
+    }
+  // It doesn't wait for one that only the page asked for.
+  times = 0
+  const act = all(names('btn open', 'btn'), later(600, news))
+  const lone = { held: true, drawn: 1000, others: besides(once(1, frame)) }
+  assert.deepEqual(due(t, act, lone), [0, 1000])
+  // Nor once it is off.
+  const options = { others: own(both), off: 50 }
+  assert.deepEqual(due(t, later(100, names('open')), options), [100, 600])
+})
+
+test('a page is waited for no longer than it takes to tell what is its own', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  // Where uBlock Origin isn't at work, nobody asks for anything.
+  for (const act of [news, gone, names('open')])
+    for (const held of [false, true]) assert.deepEqual(due(t, act, { held, others: () => [] }), [], `${act}`)
+  // A page can cancel all timers, also the one by which that is told.
+  function clears(page) {
+    for (let id = page.timer(none, 0); id > 0; id--) page.noTimer(id)
+  }
+  for (const held of [false, true]) {
+    assert.deepEqual(due(t, none, { held, ready: all(gone, clears) }), [])
+    // What happened right before an action is none of that.
+    assert.deepEqual(due(t, none, { held, ready: none, idle: 0, unseen: gone }), [])
+  }
+  // ...but then uBlock Origin is still waiting, so another timer is the page's.
+  let times = 0
+  const second = (page) => ++times === 2 && asks(page)
+  const options = { held: true, others: besides(second), ready: none, idle: 0, unseen: gone }
+  assert.deepEqual(due(t, gone, options), [0, 1000])
 })
 
 test('a page tells once that it has changed, wherever, each time it is asked to', () => {

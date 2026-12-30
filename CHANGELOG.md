@@ -7,8 +7,9 @@
   now, not once the click's own is over.
 - Don't wait for what uBlock Origin does as the page changes. With it in the
   browser, a click that adds something to the page took up to half a second
-  longer, and up to 2.4 seconds in a background tab. A small script runs in
-  every page for this now. Load a page again that was open before the update.
+  longer, and up to 2.4 seconds in a background tab. One that adds a hundred
+  things or more one by one still does. A small script runs in every page for
+  this now. Load a page again that was open before the update.
 - Get what a page in a background tab shows from a timer up to half a second
   sooner. The bridge's own looks at the page put its timers off.
 - Get what a click in a background tab shows only in a second step, such as an
