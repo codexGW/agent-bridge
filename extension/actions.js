@@ -55,7 +55,9 @@ export function pointGiven(at) {
 // after = A + text + B where before = A + (the selection) + B. Texts are
 // compared as rendered. An editor can add empty lines of its own, so of the
 // typed line breaks there have to be at least as many, and of the others some
-// where there were some. At either end there may always be.
+// where there were some. At either end there may always be. inLine: nothing
+// selected was a line break, so where the text went in, those that were there
+// have to be there besides its own.
 // (Zero-width spaces, which some editors keep in empty lines, don't count.)
 const plain = (s) => s.replace(/\u00a0/g, ' ').replace(/[\u200b\ufeff]/g, '')
 function asRendered(s) {
@@ -77,7 +79,9 @@ export function replacedExactly(before, after, text) {
     flat(before.stored.slice(0, before.start)) + flat(text) + flat(before.stored.slice(before.end))
   )
 }
-export function editableMatches(before, after, text, clear) {
+const breaksAt = ({ breaks }, ...places) =>
+  [...new Set(places)].reduce((n, at) => n + (breaks.get(at) ?? 0), 0)
+export function editableMatches(before, after, text, clear, inLine = false) {
   ;[before, after, text] = [clear === false ? before : '', after, text].map(asRendered)
   const end = after.text.length
   const t = text.text.length
@@ -101,7 +105,8 @@ export function editableMatches(before, after, text, clear) {
       const around = at === i || at === i + t
       return text.breaks.has(at - i) || (around && (before.breaks.has(i) || before.breaks.has(i + gone)))
     }) &&
-    had.every((at) => (at >= i && at <= i + gone) || after.breaks.has(at < i ? at : at - gone + t))
+    had.every((at) => (at >= i && at <= i + gone) || after.breaks.has(at < i ? at : at - gone + t)) &&
+    (!inLine || breaksAt(after, i, i + t) >= breaksAt(before, i, i + gone) + breaksAt(text, 0, t))
   for (let i = Math.max(0, end - t - s); i <= Math.min(p, end - t); i++)
     if (after.text.startsWith(text.text, i) && fits(i)) return true
   return false
@@ -839,7 +844,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
   const editedRight = (prior, before, after, text, clear) =>
     readable(after) &&
     (clear !== false || readable(prior)) &&
-    editableMatches(prior.text ?? '', after.text, text, clear) &&
+    editableMatches(prior.text ?? '', after.text, text, clear, before?.inLine) &&
     replacedExactly(before, after.stored, text)
 
   async function type({ ref, text, clear = true, submit = false }, { going, signal } = {}) {

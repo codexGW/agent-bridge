@@ -1097,6 +1097,32 @@ export async function actions({ t, m, site, ok, snap }) {
       `${r.text}\n${JSON.stringify(await edText('own'))}`,
     )
   }
+  // At the caret, or in place of a word: one that is there already is none of the text's. It may
+  // be if it was selected as well.
+  const [line, both] = ['<p>a</p><p>b</p>', '<p>c</p><p>b</p>']
+  const [word, wide, broken] = ['own.firstChild.firstChild', 'own.lastChild.firstChild', 'own.firstChild']
+  const lines = '<pre>a\nb</pre>'
+  for (const [text, had, selected, html, right] of [
+    ['\n', line, [word, 1, word, 1], line, 'a\nb'],
+    ['\n', line, [word, 1, word, 1], '<p>a</p><p><br></p><p>b</p>', true],
+    ['c\n', line, [word, 0, word, 1], both, 'c\nb'],
+    ['c\n', line, [word, 0, word, 1], '<p>c</p><p><br></p><p>b</p>', true],
+    ['c', line, [word, 0, wide, 1], '<p>c</p>', true],
+    ['c', line, [word, 1, wide, 1], '<p>ac</p>', true],
+    ['\n', '<p>a<br>b</p>', [broken, 1, broken, 2], '<p>a<br>b</p>', true],
+    ['\n', lines, [word, 1, word, 2], lines, true],
+  ]) {
+    await inPage(
+      ed,
+      `(() => { own.innerHTML = ${JSON.stringify(had)}; window.shown = ${JSON.stringify(html)}; getSelection().setBaseAndExtent(${selected}) })()`,
+    )
+    r = await m.call('type', { ref: R('generic', 'Own editor'), text, clear: false })
+    ok(
+      `editors: a line break is told from the one after it: ${JSON.stringify([text, had, html])}`,
+      r.json?.verified === (right === true) && (right === true || r.json.value === right),
+      `${r.text}\n${JSON.stringify(await edText('own'))}`,
+    )
+  }
   await inPage(
     ed,
     "(() => { const t = document.getElementById('sel').firstChild; getSelection().setBaseAndExtent(t, 1, t, 2); })()",

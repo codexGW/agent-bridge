@@ -34,6 +34,7 @@ export async function realTyping({
   }
   const movedOn =
     /^The keyboard focus moved on before it had all of the text, so some of that may have gone elsewhere/
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   const written = (keys) =>
     keys
       .filter(([key]) => key !== 'Shift' && key !== 'Control')
@@ -223,6 +224,25 @@ export async function realTyping({
     'real typing of line breaks that a page turns down: not verified',
     r.json?.verified === false && r.json.value === 'one' && /doesn't hold exactly that now/.test(r.json.note),
     r.text,
+  )
+  await p.type('Two lines', 'one\ntwo')
+  const atOne = `document.getElementById('couple').focus(), getSelection().collapse(document.getElementById('couple').firstChild, 3), true`
+  r = []
+  for (const text of ['\n', '!\n', '?']) {
+    await p.run(atOne)
+    r.push(await p.type('Two lines', text, { clear: false }))
+  }
+  ok(
+    '...nor does one that is there already pass for it, at the caret beside that',
+    same(
+      r.map(({ json }) => [json?.verified, json?.value]),
+      [
+        [false, 'one\ntwo'],
+        [false, 'one!\ntwo'],
+        [true, undefined],
+      ],
+    ) && (await p.text('couple')) === 'one?!\ntwo',
+    `${r.map(({ text }) => text).join('\n')}\n${JSON.stringify(await p.text('couple'))}`,
   )
   r = [await p.type('Two lines', 'one\n'), await p.type('Two lines', 'one\n\n')]
   ok(

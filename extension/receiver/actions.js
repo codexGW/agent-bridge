@@ -403,7 +403,8 @@
       })
     }
     // What typing into an editable area now replaces: its stored text, and the selection's place
-    // in it (where nothing is selected, the caret's). null if that can't be told.
+    // in it (where nothing is selected, the caret's). inLine: it holds no line break for sure.
+    // null if that can't be told.
     function replacing(el) {
       const doc = el.ownerDocument
       const sel = doc.getSelection()
@@ -414,7 +415,10 @@
       head.selectNodeContents(el)
       head.setEnd(r.startContainer, r.startOffset)
       const start = head.toString().length
-      return { stored, start, end: start + r.toString().length }
+      const text = r.toString()
+      const { startContainer: node } = r
+      const inLine = r.collapsed || (node.nodeType === 3 && node === r.endContainer && !text.includes('\n'))
+      return { stored, start, end: start + text.length, inLine }
     }
     // Whether a node is an element, or in it.
     function inside(el, node) {

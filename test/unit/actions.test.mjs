@@ -61,6 +61,31 @@ test('editableMatches: what an editable area should read after typing, as render
   ])
     assert.equal(editableMatches(before, after, text, false), right, JSON.stringify([before, after, text]))
   assert.equal(editableMatches('a\u00a0b', 'a b!', '!', false), true)
+  // With the text put within a line, all of those that were there come besides its own.
+  for (const [before, after, text, right] of [
+    ['a\nb', 'a\nb', '\n', false],
+    ['a\nb', 'a\n\nb', '\n', true],
+    ['a\nb', 'a\nb', '\n\n', false],
+    ['a\nb', '\na\nb', '\n', true],
+    ['a\nb', 'aX\nb', 'X\n', false],
+    ['a\nb', 'aX\n\nb', 'X\n', true],
+    ['a\nb', 'a\nX\nb', 'X\n', true],
+    ['a\nb', 'a\nXb', '\nX', false],
+    ['a\nb', 'aXb', 'X', false],
+    ['a\nb', 'a\n\nXb', 'X', true],
+    ['a\nword\nb', 'a\nX\nb', 'X\n', false],
+    ['a\nword\nb', 'a\nX\n\nb', 'X\n', true],
+    ['a\n', 'a\n', '\n', false],
+    ['a\n', 'a\n\n', '\n', true],
+    ['', 'a\nb', 'a\nb', true],
+  ])
+    assert.equal(
+      editableMatches(before, after, text, false, true),
+      right,
+      JSON.stringify([before, after, text]),
+    )
+  // Of what was selected there, some may have been a part.
+  assert.equal(editableMatches('a\nb', 'a\nb', '\n', false), true)
 })
 
 test('replacedExactly: the typed text in place of exactly what was selected, line breaks aside', () => {

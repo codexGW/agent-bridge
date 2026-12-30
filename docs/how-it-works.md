@@ -542,10 +542,11 @@ for that.
 not, `value` is what it held. In an editor there may be more empty lines than
 were typed, but not fewer. They are counted as they show: its `innerText` has
 two line breaks after a paragraph, and one for the `<br>` that keeps an empty
-last line open. What a page draws itself can't be read back. Then `verified` is
-false, and a `screenshot` shows the text. `observed` is left out if the text is
-there as sent and neither `submit` nor `snapshot` is asked for, since that
-takes another 150 ms.
+last line open. A line break that was next to the caret before doesn't count as
+typed. What a page draws itself can't be read back. Then `verified` is false,
+and a `screenshot` shows the text. `observed` is left out if the text is there
+as sent and neither `submit` nor `snapshot` is asked for, since that takes
+another 150 ms.
 
 ## Real clicks and gestures
 
