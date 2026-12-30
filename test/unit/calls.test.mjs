@@ -3628,7 +3628,7 @@ function keyedField({ kind = 'text', held = 'old', takes = 1000, each = 0, becom
   const it = { sent: [], keys: 7, held, waiting: 0, more: { reached: true, ...more } }
   let wanted
   const typed = () => ({
-    ...{ downs: it.keys, keys: it.keys },
+    ...{ downs: it.keys, keys: it.keys, heard: it.keys - 7 },
     ...{ value: it.held, valueLength: it.held.length, matchesSet: it.held === wanted },
     ...it.more,
   })
@@ -3791,6 +3791,21 @@ test('what became of a text typed with real keys is told as it was seen', async 
       at('abc', () => ({ reached, lost: true, away: true })),
       { done: over, verified: true, note: moved },
     ]),
+    ...[
+      ['the focus moves on between two keys, and comes back', { away: true }],
+      ['a page keeps its keys to itself', { heard: 0 }],
+      [
+        'a page keeps those to itself that come while the focus is elsewhere',
+        { away: true, heard: 2 },
+        moved,
+      ],
+    ].map(([what, more, note]) => [
+      what,
+      10,
+      {},
+      at('abc', () => more),
+      { done: over, verified: true, note },
+    ]),
     [
       'the focus goes to another frame, and the text with it',
       190,
@@ -3806,7 +3821,7 @@ test('what became of a text typed with real keys is told as it was seen', async 
         'a',
         (it) => (
           later(20, () => (it.more.reached = true)),
-          { reached: false, away: true, downs: 9, keys: 9 }
+          { reached: false, away: true, downs: 9, keys: 9, heard: 2 }
         ),
       ),
       { done: over, value: 'a', note: moved },

@@ -34,6 +34,9 @@
 <label>Initial <input id="initial"></label>
 <!-- The page hears its keys before anyone else, puts them in itself and hands on the focus. -->
 <label>Grade <input id="grade"></label>
+<!-- The same, but nobody else gets to hear them. In the second, the browser puts them in, and it keeps the focus. -->
+<label>Mark <input id="mark"></label>
+<label>Keeps <input id="keeps"></label>
 <!-- Enter leads on from it. -->
 <label>Subject <textarea id="subject" rows="1"></textarea></label>
 <!-- As a cell of a sheet: the first key brings up a field beside it. -->
@@ -42,11 +45,22 @@
 <div id="relay" tabindex="0" role="application" aria-label="Relay"></div>
 <!-- As that, but the field gets the key's character, and hands on the focus as that key is let go. -->
 <div id="brief" tabindex="0" role="application" aria-label="Brief"></div>
+<!-- As that, but the field gives the focus back to the cell after its first character. The cell takes one for itself and returns it. -->
+<div id="fickle" tabindex="0" role="application" aria-label="Fickle"></div>
 <!-- A sheet: a key brings up a field in its cell, and Enter puts the text there and goes to the next. -->
 <div id="sheet" role="application" aria-label="Sheet"><div tabindex="0"></div><div tabindex="0"></div><div tabindex="0"></div><div tabindex="0"></div></div>
+<!-- The same, but the page hears its keys before anyone else, and the field is in a box that gets the focus first. -->
+<div id="early" role="application" aria-label="Early sheet"><div tabindex="0"></div><div tabindex="0"></div><div tabindex="0"></div><div tabindex="0"></div></div>
 <!-- It fills in the rest of a name, and has the focus go elsewhere for some keys. -->
 <label>Town <input id="town"></label>
 <label>Visits <input id="visits"></label>
+<!-- They fill in the rest, and have the focus go elsewhere for a key that the page takes for itself, once before anyone else hears it. -->
+<label>Region <input id="region"></label>
+<label>Country <input id="country"></label>
+<!-- For each character it gives another field the focus and a key of the page's own, and takes the focus back. -->
+<label>Echoes <input id="echoes"></label>
+<!-- A field that nobody else gets to. -->
+<div id="sealed" role="group" aria-label="Sealed"></div>
 <!-- It ends its editing for a field of its own. -->
 <div id="ends" contenteditable role="textbox" aria-label="Ends"></div>
 <!-- It goes by the keys, and draws its text itself. -->
@@ -65,6 +79,8 @@
   window.work = 30
   $('slow').onkeydown = () => { for (const end = performance.now() + work; performance.now() < end; ); }
   $('boxed').attachShadow({ mode: 'open', delegatesFocus: true }).innerHTML = '<input value="held">'
+  window.sealed = $('sealed').attachShadow({ mode: 'closed', delegatesFocus: true })
+  sealed.innerHTML = '<input>'
   // What a character typed here sets off.
   $('reacts').oninput = ({ data, target }) => {
     if (data === '?') confirm('Go on?')
@@ -93,7 +109,9 @@
   $('initial').onkeydown = (e) => void (lone(e) && (e.preventDefault(), (e.target.value = e.key)))
   $('initial').onkeyup = (e) => lone(e) && $('notes').focus()
   addEventListener('keydown', (e) => {
-    if (e.target === $('grade') && lone(e)) (e.preventDefault(), (e.target.value = e.key), $('notes').focus())
+    if (e.target === $('mark') || e.target === $('keeps')) e.stopImmediatePropagation()
+    if ((e.target === $('grade') || e.target === $('mark')) && lone(e))
+      (e.preventDefault(), (e.target.value = e.key), $('notes').focus())
   }, true)
   $('subject').onkeydown = (e) => void (e.key === 'Enter' && (e.preventDefault(), $('notes').focus()))
   $('single').onkeydown = (e) => void (e.key === 'Enter' && e.preventDefault())
@@ -110,6 +128,13 @@
     $('relay').after(field)
     field.focus()
   }
+  let own = null
+  $('fickle').onkeydown = (e) => {
+    if (own) e.preventDefault()
+    else $('fickle').after((own = document.createElement('input')))
+    own.oninput = () => own.value.length === 1 && $('fickle').focus()
+    own.focus()
+  }
   $('brief').onkeydown = (e) => {
     if (!lone(e)) return
     e.preventDefault()
@@ -118,16 +143,22 @@
     $('brief').after(field)
     field.focus()
   }
-  $('sheet').onkeydown = (e) => {
-    const cell = e.target.closest('#sheet > div')
+  const inSheet = (e, boxed) => {
+    const cell = e.target.closest('[role] > div')
     if (e.key === 'Enter') {
       if (e.target !== cell) cell.textContent = e.target.value
       cell.nextElementSibling?.focus()
+      if (boxed) e.preventDefault()
     } else if (e.key.length === 1 && e.target === cell) {
-      cell.replaceChildren(document.createElement('input'))
-      cell.firstChild.focus()
+      const field = document.createElement('input')
+      const box = Object.assign(document.createElement('div'), { tabIndex: -1 })
+      cell.replaceChildren(boxed ? box : field)
+      if (boxed) (box.append(field), box.focus())
+      field.focus()
     }
   }
+  $('sheet').onkeydown = (e) => inSheet(e, false)
+  addEventListener('keydown', (e) => $('early').contains(e.target) && inSheet(e, true), true)
   $('town').oninput = ({ data, target }) => {
     if (data !== 'P') return
     target.value = 'Paris'
@@ -139,6 +170,22 @@
     const field = document.querySelector('iframe').contentDocument.getElementById('fname')
     field.addEventListener('input', () => target.focus(), { once: true })
     field.focus()
+  }
+  let taking = null
+  $('region').oninput = $('country').oninput = ({ data, target }) => {
+    if (data === 'a') ((target.value = 'ab'), (taking = target), $('notes').focus())
+  }
+  addEventListener('keydown', (e) => {
+    if (!taking) return
+    e.preventDefault()
+    if (taking === $('country')) e.stopImmediatePropagation()
+    taking.focus()
+    taking = null
+  }, true)
+  $('echoes').oninput = ({ target }) => {
+    $('notes').focus()
+    $('notes').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true }))
+    target.focus()
   }
   $('ends').oninput = ({ target }) => {
     if (target.contentEditable !== 'true') return

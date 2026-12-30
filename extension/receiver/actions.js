@@ -425,40 +425,56 @@
       for (let n = node, i = 0; n && i < 10_000; n = parentOf(n), i++) if (n === el) return true
       return false
     }
-    // Where real keys go (to) that are sent to an element (within), or without one, to what has
-    // the focus. The first text field to get it there (field) has to keep it. What is none
-    // (handsOn) may hand it on to one, as a cell of a sheet does, and after a line break to the
-    // next. lost: a key went elsewhere. away: the focus was elsewhere, as in a frame.
-    let keysGo = {}
+    // Where real keys go that are sent to an element (within), or without one, to what has the
+    // focus. places: all that has had it rightly since the last key, and last what is to have it
+    // now. The first text field to get it (field) has to keep it. What is none (handsOn) may
+    // hand it on to one, as a cell of a sheet does, and after a line break to the next. lost: a
+    // key went elsewhere. away: the focus was elsewhere, as in a frame. heard: how many went down,
+    // but for those that the page keeps to itself.
+    let keysGo = { places: [], heard: 0 }
+    let following = null // has the listeners of the last text stop
     // Whether the next key goes there.
     function follow() {
       const at = document.hasFocus() ? deepActive() : null
-      const { within, to, field } = keysGo
+      const { within, places, field } = keysGo
+      const to = places.at(-1)
       if (!at || field || (within && !inside(within, at))) return at !== null && at === to
-      keysGo.to = at
+      if (at !== to) places.push(at)
       keysGo.field = typeKind(at).kind !== 'unsupported'
       if (!to) keysGo.handsOn = !keysGo.field
       return true
     }
     function followKeys(within) {
-      keysGo = { within }
-      const on = { capture: true, signal: AbortSignal.timeout(60_000) }
-      // (The page may have moved the focus on already for a key that did come there.)
+      keysGo = { within, places: [], heard: 0 }
+      following?.abort()
+      following = new AbortController()
+      const on = { capture: true, signal: AbortSignal.any([following.signal, AbortSignal.timeout(60_000)]) }
+      // The key itself names where it went, as the page may have moved the focus since: on, for
+      // that key, or back to where it should be. (originalTarget is what is in a closed shadow
+      // root too.)
       const heard = (e) => {
-        if (!follow() && e.composedPath()[0] !== keysGo.to) keysGo.lost = true
-        if (e.key === 'Enter' && keysGo.handsOn) keysGo.field = false
+        if (!e.isTrusted) return
+        if (e.type === 'keydown') keysGo.heard++
+        const there = follow()
+        const { places, handsOn } = keysGo
+        if (!places.includes(e.originalTarget)) keysGo.lost = true
+        places.splice(0, places.length - 1)
+        if (e.key !== 'Enter' || !handsOn) return
+        keysGo.field = false
+        if (!there) follow()
       }
       window.addEventListener('keydown', heard, on)
       window.addEventListener('keypress', heard, on)
-      window.addEventListener('focusin', follow, on)
+      window.addEventListener('focusin', () => follow() || (keysGo.away = true), on)
       window.addEventListener('blur', (e) => e.target === window && (keysGo.away = true), on)
     }
     // How it is while they are sent: how many went down and up in this document so far (which
     // counts those that a page keeps from its listeners too), and what became of the focus.
     function typed(el) {
       const count = (type) => performance.eventCounts?.get(type) ?? Infinity
-      const { lost, away } = keysGo
-      const state = { downs: count('keydown'), keys: count('keyup'), reached: follow(), lost, away }
+      const reached = follow()
+      const { lost, away, heard } = keysGo
+      const state = { downs: count('keydown'), keys: count('keyup'), reached, lost, away, heard }
       return { ...state, ...(el && readState(el)) }
     }
     // The files a file input holds: names and sizes.

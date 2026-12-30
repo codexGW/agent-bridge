@@ -171,6 +171,13 @@ export async function realTyping({
     !r.isError && boxed === 'and more, held',
     `${r.text}\n${boxed}`,
   )
+  r = await p.type('Sealed', 'in there', { role: 'group' })
+  ok(
+    '...or in one that is closed, which is where the keys are seen to go',
+    r.json?.note?.startsWith("What became of the text can't be confirmed") &&
+      (await p.run('sealed.firstChild.value')) === 'in there',
+    r.text,
+  )
 
   // ---------- where synthetic typing has no effect, or isn't enough ----------
   r = await p.type('Chat', 'hello\nthere', { submit: true })
@@ -195,6 +202,7 @@ export async function realTyping({
   for (const [name, key] of [
     ['Initial', 'G'],
     ['Grade', 'A'],
+    ['Mark', 'B'],
   ]) {
     r.push(await p.type(name, key))
     if ((await p.run(`document.activeElement.id`)) !== 'notes') r.push({ text: `${name} kept the focus` })
@@ -293,6 +301,13 @@ export async function realTyping({
       `${r.text}\n${JSON.stringify(keys.slice(-3))}`,
     )
   }
+  await p.run(`document.getElementById('fickle').focus(), true`)
+  r = await m.call('type', { tabId: p.tabId, text: 'abc', real: true })
+  ok(
+    '...or gives it back for a key to where it came from, which is told as well',
+    movedOn.test(r.json?.note),
+    r.text,
+  )
   await p.type('Notes', '-')
   await p.run(`document.getElementById('subject').focus(), true`)
   r = await m.call('type', { tabId: p.tabId, text: 'ab\ncd', real: true })
@@ -301,21 +316,29 @@ export async function realTyping({
     movedOn.test(r.json?.note) && (await p.value('subject')) === 'ab',
     `${r.text}\n${await p.value('notes')}`,
   )
-  await p.run(`document.querySelector('#sheet > div').focus(), true`)
-  r = await m.call('type', { tabId: p.tabId, text: 'one\ntwo\nthree', real: true, submit: true })
-  ok(
-    'real typing into a sheet: each line goes to the next cell, and Enter follows the last',
-    r.json?.verified === false &&
-      /^What became of the text can't be confirmed/.test(r.json.note) &&
-      /^Enter was sent/.test(r.json.submitted) &&
-      (await p.run(`[...document.querySelectorAll('#sheet > div')].map((x) => x.innerHTML).join()`)) ===
-        'one,two,three,',
-    `${r.text}\n${await p.run(`document.getElementById('sheet').innerHTML`)}`,
-  )
-  // The page had the focus elsewhere for a key or two: in the document, or in a frame.
+  for (const [sheet, what] of [
+    ['sheet', 'a sheet'],
+    ['early', 'one that hears the keys before anyone else'],
+  ]) {
+    await p.run(`document.querySelector('#${sheet} > div').focus(), true`)
+    r = await m.call('type', { tabId: p.tabId, text: 'one\ntwo\nthree', real: true, submit: true })
+    ok(
+      `real typing into ${what}: each line goes to the next cell, and Enter follows the last`,
+      r.json?.verified === false &&
+        /^What became of the text can't be confirmed/.test(r.json.note) &&
+        /^Enter was sent/.test(r.json.submitted) &&
+        (await p.run(`[...document.querySelectorAll('#${sheet} > div')].map((x) => x.innerHTML).join()`)) ===
+          'one,two,three,',
+      `${r.text}\n${await p.run(`document.getElementById('${sheet}').innerHTML`)}`,
+    )
+  }
+  // The page had the focus elsewhere for a key or two: in the document, in a frame, or only until
+  // it had seen the key itself.
   for (const [name, text, value] of [
     ['Town', 'Paris', 'Parisris'],
     ['Visits', 'a>bcd', 'a>cd'],
+    ['Region', 'ab', 'ab'],
+    ['Country', 'ab', 'ab'],
   ]) {
     await p.keys()
     r = await p.type(name, text, { submit: true })
@@ -328,6 +351,23 @@ export async function realTyping({
       `${r.text}\n${await p.value(name.toLowerCase())}`,
     )
   }
+  await p.keys()
+  r = await p.type('Echoes', 'abc', { submit: true })
+  keys = await p.keys()
+  ok(
+    "a key of the page's own on another field is none of the text's",
+    r.json?.verified === true &&
+      r.json.note === undefined &&
+      /^Enter was sent/.test(r.json.submitted) &&
+      keys.filter(([, id, trusted]) => id === 'notes' && !trusted).length === 3,
+    `${r.text}\n${JSON.stringify(keys)}`,
+  )
+  r = await p.type('Keeps', 'abc', { submit: true })
+  ok(
+    '...and a page that keeps its keys to itself is no sign that they went elsewhere',
+    r.json?.verified === true && r.json.note === undefined && /^Enter was sent/.test(r.json.submitted),
+    r.text,
+  )
   const paper = { ref: refOf(p.s, 'application', 'Paper') }
   r = await m.call('type', { ...paper, text: 'x' })
   ok('setup: a page that draws its text itself takes no synthetic typing', r.isError, r.text)

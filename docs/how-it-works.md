@@ -536,7 +536,8 @@ if the field holds the whole text or has the focus again, as one can that fills
 in a name itself and hands on the focus for some keys. Firefox itself counts
 the keys a page gets (`performance.eventCounts`), and listeners of the add-on's
 own see of each whether it went to that field. Nothing in the page is hooked
-for that.
+for that. If the page keeps some of the keys from them, those count as gone
+astray if the focus was elsewhere meanwhile.
 
 `verified` says that the field held exactly the text after all of its keys. If
 not, `value` is what it held. In an editor there may be more empty lines than

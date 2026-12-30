@@ -1372,10 +1372,13 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         throw e
       })
     // Whether it did so before all of the keys: it may do so with the last one. Those that go to
-    // another frame don't go down in this document.
-    const strayed = () =>
-      !last.why &&
-      (last.lost || ((last.away || !last.reached) && last.downs - first.downs < due - first.keys))
+    // another frame don't go down in this document. If it has come back, those that weren't heard
+    // may have gone elsewhere.
+    const strayed = () => {
+      const { why, lost, reached, away, heard, downs } = last
+      const all = due - first.keys
+      return !why && (lost || (reached ? away && heard < all : downs - first.downs < all))
+    }
     const astray = () => last.why ?? (last.reached && !strayed() ? null : 'the keyboard focus moved on')
     const right = (s) =>
       a?.pre.kind === 'text'
