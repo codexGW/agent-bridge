@@ -20,6 +20,8 @@
 - Check once more right before a real click's press what is at the point, in
   the pages around an element's frame too. A page can put another button there
   as the pointer comes over the element, and that one got the click.
+- Aim a real click right in a frame that CSS `zoom` enlarges or shrinks. It
+  went beside the element, so the click was refused.
 - Refuse a click on a checkbox or field that is covered by a link or button in
   its own label. The link or button got the click.
 - Return from `open_tab` and `navigate` once the page is there. `loading: true`

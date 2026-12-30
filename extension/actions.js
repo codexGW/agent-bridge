@@ -1198,7 +1198,9 @@ export function createActions(browser, pages, { userOn, load }, dialogs = defaul
         const s = await seen()
         if (!s?.moved) {
           if (!s?.events.some((e) => HOVER.has(e.type))) return
-          const [now] = await Promise.all([stillThere(a, ref, point), watch()])
+          // (A mouse event says where in whole pixels only.)
+          const came = s.events.findLast((e) => e.type.startsWith('pointer'))
+          const [now] = await Promise.all([stillThere(a, ref, point, came), watch()])
           if (now.ok) return true
           over = now.why
         }

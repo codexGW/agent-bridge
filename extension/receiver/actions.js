@@ -1186,12 +1186,13 @@
           }
           return info
         }),
-      hitCheck: ({ id, at }) => withElement(id, (el) => hitCheck(el, at)),
+      hitCheck: ({ id, at }) => withElement(id, (el) => ({ ...hitCheck(el, at), ratio: devicePixelRatio })),
       // Where a point of the page in a frame is in this document, by the frame's box here,
       // or with here: true a point of this one, and whether the frame is what is there.
-      frameAt: ({ id, x, y, here }) =>
+      // ratio: the screen's pixels to one of the page in the frame, as that has it.
+      frameAt: ({ id, x, y, here, ratio }) =>
         withElement(id, (el) => {
-          const box = rectOf(el, true)
+          const box = rectOf(el, true, ratio)
           const at = here ? { x, y } : { x: box.left + x * box.scaleX, y: box.top + y * box.scaleY }
           return { ...box, ...at, ...hitCheck(el, at) }
         }),

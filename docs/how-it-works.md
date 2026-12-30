@@ -399,13 +399,14 @@ waits up to 1.5 seconds for trusted hover at that point. If hover fails, no
 press follows. A page may answer the hover by moving the element or showing
 something over it, such as a button. So the point is checked once more right
 before the press, in the element's document and in each page around its frame,
-and aimed at anew within the same 1.5 seconds. If it stays covered, nothing is
-pressed. The browser can move the page meanwhile. Zen, for example, puts its
-developer toolbar over a local site as its tab is first shown. So a page just
-brought forward gets two frames to learn where it is, and one that has moved or
-changed its size since is aimed at anew. Cleanup restores hover to the physical
-pointer or sends a leave event. Recorder listeners expire on disarm, page exit
-or after 15 seconds.
+and aimed at anew within the same 1.5 seconds. In the element's document that
+is where the browser says the pointer came, as a scaled frame can put it a few
+pixels off. If it stays covered, nothing is pressed. The browser can move the
+page meanwhile. Zen, for example, puts its developer toolbar over a local site
+as its tab is first shown. So a page just brought forward gets two frames to
+learn where it is, and one that has moved or changed its size since is aimed at
+anew. Cleanup restores hover to the physical pointer or sends a leave event.
+Recorder listeners expire on disarm, page exit or after 15 seconds.
 
 Button presses and releases carry modifier flags. Hover carries none and
 no modifier key is pressed. The result lists `received` events and notes

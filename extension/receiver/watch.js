@@ -63,6 +63,8 @@
         if (!e.isTrusted || !(Math.abs(e.clientX - x) <= tx && Math.abs(e.clientY - y) <= ty)) return
         active.got.push({
           type: e.type,
+          x: e.clientX,
+          y: e.clientY,
           button: e.button,
           detail: e.detail,
           alt: e.altKey,

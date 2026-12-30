@@ -63,8 +63,10 @@ let did = []
 let during = null
 let open = []
 let mute = false // the page can't be asked any more
+let aimed // the point of its page that a real click is to reach
 async function answer(name, value, args) {
   did.push(name)
+  if (name === 'realArm') aimed = args
   return (await during?.(name, args)) || value
 }
 const navigation = (name, more) =>
@@ -100,10 +102,13 @@ const page = {
   screen: { x: 0, y: 0, width: 800, height: 600, ratio: 1 },
   focusedId: 5,
   refocus: true,
-  // The element gets the pointer once its hover has been sent again.
+  // The element gets the pointer once its hover has been sent again, some way (off) from
+  // where it was aimed at.
+  off: 0,
   get realSeen() {
     const again = did.indexOf('hover') !== did.lastIndexOf('hover')
-    return { events: again ? [{ type: 'pointermove' }, { type: 'click' }, { type: 'dblclick' }] : [] }
+    const came = { type: 'pointermove', x: aimed.x + page.off, y: aimed.y + page.off }
+    return { events: again ? [came, { type: 'mousemove' }, { type: 'click' }, { type: 'dblclick' }] : [] }
   },
 }
 const field = { kind: 'text', inputId: 5, selectId: 5, labels: ['One'], chosen: ['one'], current: false }
@@ -1510,20 +1515,24 @@ test('a real click in a frame is not sent to what came over the frame, nor to wh
 test('a real click is checked where its pixel is, in its page and in those around its frame', async () => {
   page.preflight = field
   const frames = { doc10: 1, frame10: 2 }
-  // A frame in a frame, the inner one drawn smaller.
+  // A frame in a frame, the inner one drawn smaller, and a ratio that each page has.
   const boxes = {
     doc10: { left: 5, top: 3, scaleX: 1, scaleY: 1 },
-    frame10: { left: 10, top: 4, scaleX: 0.5, scaleY: 0.25 },
+    frame10: { left: 10, top: 4, scaleX: 0.5, scaleY: 0.25, ratio: 1.2 },
   }
   const { hitCheck, screen, frameAt } = page
   // Its centre is at 25.15, 17.225 in the tab. With two pixels to one, the nearest is at
-  // 25, 17, and with one to two at 26, 18.
-  for (const [ratio, pixel, inTab, inFrame, inside] of [
-    [2, [50, 34], [25, 17], [20, 14], [20, 40]],
-    [0.5, [13, 9], [26, 18], [21, 15], [22, 44]],
+  // 25, 17, and with one to two at 26, 18. The browser may have it elsewhere (off) in its
+  // page, and the outer frame may move a little (slid) once it is there.
+  for (const [ratio, off, slid, pixel, inTab, inFrame, inside] of [
+    [2, 0, 0, [50, 34], [25, 17], [20, 14], [20, 40]],
+    [0.5, 0, 0, [13, 9], [26, 18], [21, 15], [22, 44]],
+    [2, 0.75, 0, [50, 34], [25, 17], [20, 14], [20.75, 40.75]],
+    [2, 0.75, 0.25, [50, 34], [25, 17], [19.75, 14], [20.25, 40.75]],
   ]) {
     web = newPage()
-    Object.assign(page, { hitCheck: { ...hitCheck, x: 20.3, y: 40.9 }, screen: { ...screen, ratio } })
+    const centre = { ...hitCheck, x: 20.3, y: 40.9, ratio: 1.6 }
+    Object.assign(page, { off, hitCheck: centre, screen: { ...screen, ratio } })
     const asked = {}
     let pressed
     during = (name, { documentId, ...args } = {}) => {
@@ -1534,9 +1543,11 @@ test('a real click is checked where its pixel is, in its page and in those aroun
       if (name === 'hitCheck' && args.at) asked.inside = [args.at.x, args.at.y]
       if (name !== 'frameAt') return
       const { left, top, scaleX, scaleY } = boxes[documentId]
+      assert.equal(args.ratio, { frame10: 1.6, doc10: 1.2 }[documentId])
       if (args.here) asked[documentId] = [args.x, args.y]
       const at = args.here ? args : { x: left + args.x * scaleX, y: top + args.y * scaleY }
-      return { ...frameAt, ...boxes[documentId], x: at.x, y: at.y }
+      const box = { ...boxes[documentId], left: left + (args.here && documentId === 'doc10' ? slid : 0) }
+      return { ...frameAt, ...box, x: at.x, y: at.y }
     }
     const { result: before } = await settled(send('snapshot', { tabId: 10 }))
     const [, ref] = /"Inside" \[ref=(e\d+)\]/.exec(before)
@@ -1545,9 +1556,9 @@ test('a real click is checked where its pixel is, in its page and in those aroun
     during = null
     assert.match(result.done, /press and release .* were sent/)
     assert.deepEqual([pressed, asked], [pixel, { inside, frame10: inFrame, doc10: inTab }])
-    assert.equal(did.filter((name) => name === 'screen').length, 1, 'nothing has moved')
+    assert.equal(did.filter((name) => name === 'screen').length, 1, 'aimed once')
   }
-  Object.assign(page, { hitCheck, screen })
+  Object.assign(page, { off: 0, hitCheck, screen })
 })
 
 test('a cancelled call waits for its page no longer, nor does the next one on the tab', async () => {

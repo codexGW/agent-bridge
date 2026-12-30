@@ -109,7 +109,7 @@
       return out
     },
     viewport: () => dom.viewport(),
-    rect: ({ id, content = false }) => withElement(id, (el) => dom.rectOf(el, !!content)),
+    rect: ({ id, content = false, ratio }) => withElement(id, (el) => dom.rectOf(el, !!content, ratio)),
   }
   // Register only the fixed operations supplied by the isolated scripts.
   for (const factory of [globalThis.__agentBridgeActions, globalThis.__agentBridgeWatch]) {

@@ -12,6 +12,9 @@
   iframe { width: 600px; height: 200px; border: 0 }
   /* Up to half a pixel right of the middle of the button in the frame. */
   #slides button { left: 0; top: 0; width: 100.5px }
+  /* The middle of the button in it is at a fraction of a pixel, which another site's page isn't told. */
+  #other iframe { position: absolute; left: 100.4px; height: 50px }
+  #zoomed iframe { width: 900px; height: 40px; zoom: 1.1 }
 </style></head>
 <body>
 <!-- What each control does as the pointer comes over it, or as its press ends. -->
@@ -21,7 +24,11 @@
 <div><button id="moves">Moves away</button></div>
 <div><button id="hover">Works on the hover</button></div>
 <div><button id="release">Works on the release</button></div>
-<div id="slides"><iframe title="Slides" style="height: 50px" srcdoc="<body style='margin: 0'><button style='width: 200px; height: 40px; border: 0' onmouseenter='parent.slide()' onclick='parent.show(`Clicked in the frame`)'>Slides its frame</button>"></iframe><button hidden>Over its middle</button></div>
+<div id="slides"><iframe title="Slides" style="height: 50px" srcdoc="<body style='margin: 0'><button style='width: 200px; height: 40px; border: 0' onmouseenter='parent.slide(frameElement, frameElement.nextElementSibling)' onclick='parent.show(`Clicked in the frame`)'>Slides its frame</button>"></iframe><button hidden>Over its middle</button></div>
+<!-- Where the pointer is in the frame by then: at 99.25 pixels. -->
+<div><iframe title="Odd" style="width: 400.4px; height: 50px" srcdoc="<body style='margin: 0'><button style='width: 200px; height: 40px; border: 0' onmouseenter='parent.slide(frameElement, nextElementSibling)'>Slides and shows another</button><button hidden style='position: absolute; left: 99.2px; top: 0; height: 40px' onclick='parent.show(`Clicked Over half of it`)'>Over half of it</button>"></iframe></div>
+<div id="other"><iframe src="{{CROSS}}/pages/pointer-other.html" title="Other site"></iframe></div>
+<div id="zoomed"><iframe title="Zoomed" srcdoc="<body style='margin: 0'><button style='margin-left: 700px' onclick='parent.show(`Clicked far right`)'>Far right</button>"></iframe></div>
 <main id="out" aria-label="Out"></main>
 <section><iframe src="/pages/pointer-frame.html" title="Frame"></iframe><button hidden>Over the frame</button></section>
 <script>
@@ -38,9 +45,9 @@
   }
   $('good').onmouseenter = $('half').onmouseenter = cover
   $('moves').onmouseenter = (e) => (e.target.style.left = '300px')
-  function slide() {
-    $('slides').firstElementChild.style.transform = 'translateX(.75px)'
-    $('slides').lastElementChild.hidden = false
+  function slide(frame, other) {
+    frame.style.transform = 'translateX(.75px)'
+    other.hidden = false
   }
   $('hover').onmouseenter = () => setTimeout(() => show('Hovered'), 300)
   $('release').onmousedown = () =>

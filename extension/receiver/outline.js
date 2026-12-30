@@ -889,10 +889,11 @@
   // An element's border box in CSS pixels, from the top left of its
   // document's visible area, and how far that document is scrolled. With
   // content: true, the box inside the borders and padding, where a frame
-  // element draws its page, and how much it is scaled (its drawn size
-  // against its layout size). Also what its clipping ancestors let through:
-  // the part of the element (visible), or of its document (clip).
-  function rectOf(el, content = false) {
+  // element draws its page, and how large a pixel of that page is there.
+  // Also what its clipping ancestors let through: the part of the element
+  // (visible), or of its document (clip). ratio: the screen's pixels to one
+  // of the document, or of the page in the frame as that has it (inner).
+  function rectOf(el, content = false, inner = undefined) {
     const r = el.getBoundingClientRect()
     const out = {
       left: r.left,
@@ -901,21 +902,28 @@
       height: r.height,
       scrollX: visualViewport.pageLeft,
       scrollY: visualViewport.pageTop,
+      ratio: devicePixelRatio,
     }
-    const px = (v) => parseFloat(v) || 0
     const clip = clipOf(el)
     if (content) {
+      // By the style, as offsetWidth and the like leave out fractions of a pixel. CSS zoom
+      // goes for the page in the frame too, rounded as its ratio is.
       const cs = getComputedStyle(el)
-      const sx = el.offsetWidth ? r.width / el.offsetWidth : 1
-      const sy = el.offsetHeight ? r.height / el.offsetHeight : 1
-      out.left += (el.clientLeft + px(cs.paddingLeft)) * sx
-      out.top += (el.clientTop + px(cs.paddingTop)) * sy
-      out.width = (el.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight)) * sx
-      out.height = (el.clientHeight - px(cs.paddingTop) - px(cs.paddingBottom)) * sy
-      out.scaleX = sx
-      out.scaleY = sy
-      out.clip = clip
-      return out
+      const px = (name) => parseFloat(cs[name]) || 0
+      const zoom = el.currentCSSZoom ?? 1
+      const own = inner ? inner / devicePixelRatio / zoom : 1
+      const along = (start, size, from, to, scale) => {
+        const before = px(`border${from}Width`) + px(`padding${from}`)
+        const after = px(`border${to}Width`) + px(`padding${to}`)
+        const all = px(size) + (cs.boxSizing === 'border-box' ? 0 : before + after)
+        const drawn = r[size] / all || 1
+        out[start] += before * drawn
+        out[size] = (all - before - after) * drawn
+        out[scale] = drawn * own
+      }
+      along('left', 'width', 'Left', 'Right', 'scaleX')
+      along('top', 'height', 'Top', 'Bottom', 'scaleY')
+      return { ...out, clip }
     }
     const left = Math.max(r.left, clip.left)
     const top = Math.max(r.top, clip.top)

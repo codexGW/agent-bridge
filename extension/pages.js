@@ -692,7 +692,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const measure = async (rec, args) => {
       if (!rec || rec.receiverId !== args.receiverId) return { stale: true }
       try {
-        return await ask(rec, 'rect', { id: args.localId, content: args.content })
+        return await ask(rec, 'rect', { id: args.localId, content: args.content, ratio: args.ratio })
       } catch (e) {
         if (e.gone) return { stale: true }
         throw e
@@ -726,7 +726,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
       },
       CLIPPED,
     )
-    let scroll = el
+    let around = el // the element, or its frame, in the page looked at last
     let documentId = b.documentId
     // Up through each enclosing frame: its page is drawn in its element's
     // content box, at that box's scale, and the frame element can be cut off
@@ -737,7 +737,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
         throw failure(
           `can't place ${ref}'s frame in the page: take a snapshot that shows the frame, then try again`,
         )
-      const at = await measure(receivers.get(o.documentId), { ...o, content: true })
+      const at = await measure(receivers.get(o.documentId), { ...o, content: true, ratio: around.ratio })
       if (at.stale) throw stale(ref, 'the frame it is in left the page')
       box = {
         left: at.left + box.left * at.scaleX,
@@ -750,15 +750,15 @@ export function createPages(browser, dialogs = defaultDialogs) {
         'outside the visible part of the frame it is in',
       )
       cutTo(at.clip, CLIPPED)
-      scroll = at
+      around = at
       documentId = o.documentId
       frame = byId.get(o.frameId)
       if (frame?.documentId !== documentId) throw stale(ref, 'the frame it is in changed')
       frames.push(frame)
     }
     return {
-      x: box.left + scroll.scrollX,
-      y: box.top + scroll.scrollY,
+      x: box.left + around.scrollX,
+      y: box.top + around.scrollY,
       width: box.right - box.left,
       height: box.bottom - box.top,
       cut,
@@ -890,7 +890,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const nothing = 'Nothing was pressed or clicked.'
     const hit = await a.read('hitCheck', { id: a.b.localId })
     if (!hit.ok) throw failure(`${ref} wasn't clicked: ${hit.why ?? "it couldn't be checked"}. ${nothing}`)
-    let { x, y } = hit
+    let { x, y, ratio } = hit // ratio: the screen's pixels to one of that page
     let [scaleX, scaleY] = [1, 1] // the frames' scale, from the element's document to the top one
     const { top, byId } = await framesOf(a.tabId)
     let frame = byId.get(a.b.frameId)
@@ -905,9 +905,9 @@ export function createPages(browser, dialogs = defaultDialogs) {
         throw failure(
           `can't place ${ref}'s frame in the page: take a snapshot that shows the frame, then try again. ${nothing}`,
         )
-      const at = await outside(ref, owner, { x, y })
-      ;({ x, y } = at)
-      frames.push({ owner, ...at })
+      const at = await outside(ref, owner, { x, y, ratio })
+      frames.push({ owner, inner: ratio, ...at })
+      ;({ x, y, ratio } = at)
       scaleX *= at.scaleX
       scaleY *= at.scaleY
       const shown =
@@ -943,17 +943,20 @@ export function createPages(browser, dialogs = defaultDialogs) {
   }
 
   // Whether the pointer still gets to the element at the pixel that screenPoint gave: ok, or
-  // why not, or neither if a frame it is in has moved.
-  async function stillThere(a, ref, { inDoc, frames }) {
+  // why not, or neither if a frame it is in has moved. came: where it came in the element's
+  // document. Only the browser knows that exactly: in a frame of another site it can be some
+  // pixels off.
+  async function stillThere(a, ref, { inDoc, frames }, came = inDoc) {
     // From the tab's top document inwards, as a frame may have moved under that pixel.
     let at = frames.at(-1) ?? inDoc
-    for (const { owner } of frames.toReversed()) {
-      const { ok, why, ...box } = await outside(ref, owner, { x: at.x, y: at.y, here: true })
+    for (const { owner, inner } of frames.toReversed()) {
+      const { ok, why, ...box } = await outside(ref, owner, { x: at.x, y: at.y, here: true, ratio: inner })
       if (!ok) return { why }
       at = { x: (at.x - box.left) / box.scaleX, y: (at.y - box.top) / box.scaleY }
     }
-    if (Math.hypot(at.x - inDoc.x, at.y - inDoc.y) >= 1) return {}
-    return a.read('hitCheck', { id: a.b.localId, at: { x: at.x, y: at.y } })
+    const [dx, dy] = [at.x - inDoc.x, at.y - inDoc.y]
+    if (Math.hypot(dx, dy) >= 1) return {}
+    return a.read('hitCheck', { id: a.b.localId, at: { x: came.x + dx, y: came.y + dy } })
   }
 
   // The receivers of the tab's top document and of the frames in it, one in the other,

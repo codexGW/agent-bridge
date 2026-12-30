@@ -1812,6 +1812,27 @@ try {
         !slid.includes('Clicked Over its middle'),
       `${r.text}\n${slid}`,
     )
+    for (const [name, what] of [
+      ['Slides and shows another', 'is moved by less than a pixel, and is not a whole number of them wide'],
+      ['Shows another', 'is of another site, which has the pointer at whole pixels only'],
+    ]) {
+      r = await realOn(name)
+      const after = (await m.call('snapshot', { tabId: json.tabId })).text
+      ok(
+        `a real click is refused if something else then is within a pixel of its point, and that gets no press, in a frame that ${what}`,
+        r.isError &&
+          code(r) === 'NOT_REACHED' &&
+          /that changed what is there: something else covers it \(a <button>\)/.test(r.text) &&
+          !/Clicked (Over|Shows)/.test(after),
+        `${r.text}\n${after}`,
+      )
+    }
+    r = await realOn('Far right')
+    ok(
+      'a real click gets to the far end of a frame that CSS zooms',
+      /^clicked/.test(r.json?.done) && r.page.includes('Clicked far right'),
+      r.text,
+    )
     r = await realOn('Covers its frame')
     const around = (await m.call('snapshot', { tabId: json.tabId })).text
     ok(
