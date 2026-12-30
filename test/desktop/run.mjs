@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import { setup, sleep, until } from '../harness.mjs'
 import { startSite } from '../fixtures/server.mjs'
 import { realGestures } from './real-gestures.mjs'
+import { realTyping } from './real-typing.mjs'
 
 let failed = 0
 const ok = (label, cond, detail = '') => {
@@ -1515,7 +1516,7 @@ try {
     'a real click on an element the page covers is refused, and nothing is sent: the element gets nothing, nothing is pressed anywhere in the page',
     r.isError &&
       /something else covers it/.test(r.text) &&
-      /nothing was sent/.test(r.text) &&
+      /Nothing was sent/.test(r.text) &&
       got(await rc.events(), 'covered').length === 0 &&
       nothingPressed(await rc.events()),
     `${r.text}\n${JSON.stringify(await rc.events())}`,
@@ -1851,8 +1852,277 @@ try {
     )
     await m.call('close_tab', { tabId: json.tabId })
   }
+  // Where on an element a real click goes: places.html records what was under it.
+  {
+    const { page, json } = await m.call('open_tab', {
+      url: site.url('/pages/places.html'),
+      active: true,
+      snapshot: 'full',
+    })
+    const { tabId } = json
+    const evaluate = async (expression) => (await m.call('evaluate', { tabId, expression })).json?.value
+    async function realOn(role, name, more = {}) {
+      await evaluate(`got = []; history.replaceState(null, '', location.pathname); scrollTo(0, 0);
+        for (const x of document.querySelectorAll('input')) x.checked = false`)
+      const ref = new RegExp(`- ${role}${name ? ` "${name}"` : ''} \\[ref=(e\\d+)\\]`).exec(page)?.[1]
+      const answer = await m.call('click', { ref, real: true, ...more })
+      const then = await evaluate(
+        `({ hash: location.hash, checked: [...document.querySelectorAll('input:checked')].map((x) => x.id).join(), got })`,
+      )
+      const of = (type) => then.got.filter((e) => e[0] === type).map((e) => e.slice(1))
+      return { ...answer, ...then, of, show: `${answer.text}\n${JSON.stringify(then)}` }
+    }
+    const sentTo = (where, done) =>
+      new RegExp(
+        `^clicked e\\d+ with a real click: .* sent to its window ${where} \\(\\d+, \\d+ on the screen\\)`,
+      ).test(done)
+    for (const [name, hash, where] of [
+      ['a link that wraps', '#wrapped', 'at [\\d.]+, [\\d.]+ in it'],
+      ['Placed', '#placed', 'at its centre'],
+      ['No box', '#nobox', 'at its centre'],
+    ]) {
+      r = await realOn('link', name)
+      ok(
+        `a real click on a link goes to where it shows: ${name}`,
+        r.hash === hash && sentTo(where, r.json?.done),
+        r.show,
+      )
+    }
+    for (const [name, id] of [
+      ['Covered', 'covered'],
+      ['Beside', 'beside'],
+      ['Styled', 'styled'],
+    ]) {
+      r = await realOn('checkbox', name)
+      ok(
+        `a real click on a checkbox whose label covers it or shows for it goes to that, and ticks it once: ${name}`,
+        !r.isError &&
+          r.checked === id &&
+          r.hash === '' &&
+          sentTo('on its label', r.json.done) &&
+          r.json.received?.filter((type) => type === 'click').length === 1 &&
+          !r.json.clickedElsewhere,
+        r.show,
+      )
+    }
+    r = await realOn('checkbox', 'Styled', { count: 2 })
+    ok(
+      '...and a double click on it is one: it is ticked and unticked',
+      /^double-clicked/.test(r.json?.done) && r.checked === '' && r.of('dblclick').length === 1,
+      r.show,
+    )
+    const near = (a, b) => a?.length === 3 && a[0] === b[0] && [1, 2].every((i) => Math.abs(a[i] - b[i]) <= 1)
+    // As the pointer comes to it, something else is there.
+    for (const [role, name, id, what] of [
+      ['generic', 'Shy card', 'shy', 'a card in which a button comes up'],
+      ['link', 'Linked card', 'linked', '...a link in which one does'],
+      [
+        'generic',
+        'Menu card',
+        'menu',
+        "...a card with an item of the page's own menu, which no key gets to,",
+      ],
+      ['checkbox', 'Watched', 'watched', "...a checkbox with the page's own kind of button in its label"],
+    ]) {
+      r = await realOn(role, name)
+      const label = role === 'checkbox'
+      ok(
+        `a real click on ${what} for the pointer goes to the text beside that`,
+        r.of('click')[0]?.[0] === (label ? 'label' : id) &&
+          r.of('click').length === (label ? 2 : 1) &&
+          (label ? r.checked === id : r.hash === (role === 'link' ? `#${id}` : '')) &&
+          sentTo(label ? 'on its label' : 'at [\\d.]+, [\\d.]+ in it', r.json?.done),
+        r.show,
+      )
+    }
+    for (const name of ['Goes', 'Goes in there']) {
+      r = await realOn('button', name)
+      ok(
+        `...and what goes as the pointer comes over it isn't pressed, which the answer says: ${name}`,
+        r.isError &&
+          /wasn't clicked: as the pointer came over it, it left the page\. Nothing was pressed or clicked\. Take a new snapshot\./.test(
+            r.text,
+          ) &&
+          !r.of('pointerdown').length &&
+          !r.of('click').length,
+        r.show,
+      )
+    }
+    r = await realOn('generic', 'Bare card')
+    ok(
+      '...and with nothing beside it, it is refused, and the button gets no press',
+      r.isError &&
+        code(r) === 'NOT_REACHED' &&
+        /changed what is there: a <button> in it takes the click now\./.test(r.text) &&
+        !r.of('pointerdown').length,
+      r.show,
+    )
+    r = await realOn('generic', 'Full card')
+    ok(
+      '...but one that shows only a button from the start is clicked there',
+      r.of('click')[0]?.[0] === 'remove' && sentTo('at its centre, on a <button> there', r.json?.done),
+      r.show,
+    )
+    r = await realOn('canvas', 'Runner', { at: [60, 10] })
+    ok(
+      'a real click at a point goes to where that is once the pointer has come, though it moved for that',
+      near(r.of('click')[0], ['runner', 60, 10]) && sentTo('at 60, 10 in it', r.json?.done),
+      r.show,
+    )
+    r = await realOn('canvas', 'Dodger', { at: [60, 10] })
+    ok(
+      '...and not at all if it moves away each time',
+      r.isError && /changed what is there: it moves away each time\./.test(r.text) && !r.of('click').length,
+      r.show,
+    )
+    for (const [role, name, at, got] of [
+      ['canvas', '', [120, 45], ['canvas', 117, 42]], // its border is 3 px wide
+      ['canvas', 'Wide', [850, 40], ['wide', 850, 40]],
+      ['canvas', 'Tall', [10, 2900], ['tall', 10, 2900]],
+    ]) {
+      r = await realOn(role, name, { at })
+      ok(
+        `a real click goes to the point of a canvas that was asked for, which is scrolled to: ${got[0]}`,
+        r.of('click').length === 1 &&
+          near(r.of('click')[0], got) &&
+          sentTo(`at ${at.join(', ')} in it`, r.json.done),
+        r.show,
+      )
+    }
+    r = await realOn('image', 'Picture', { at: [150, 50] })
+    ok(
+      'a real click at a point of an image map goes to what is there',
+      r.hash === '#east' && r.of('click')[0]?.[0] === 'east',
+      r.show,
+    )
+    r = await realOn('canvas', '', { at: [400, 10] })
+    ok(
+      'a real click at a point outside of the element is refused, and nothing is sent',
+      r.isError &&
+        /400, 10 isn't in it: it is 306 by 156 CSS pixels\. Nothing was done/.test(r.text) &&
+        !r.got.length,
+      r.show,
+    )
+    await m.call('close_tab', { tabId })
+  }
+  // The pointer over elements: hover.html shows things as it comes, by its styles too.
+  {
+    const url = site.url('/pages/hover.html')
+    const { json, page } = await m.call('open_tab', { url, active: true, snapshot: 'full' })
+    const { tabId } = json
+    const ctx = await one(url)
+    const refIn = (text, role, name) =>
+      new RegExp(`- ${role}${name ? ` "${name}"` : ''} \\[ref=(e\\d+)\\]`).exec(text ?? '')?.[1]
+    // What a call came to, and what the page heard of the pointer.
+    async function over(ref, more = {}, tool = 'hover') {
+      await inPage(ctx, 'moves.length = clicks.length = 0')
+      const answer = await m.call(tool, { ref, real: true, snapshot: 'diff', ...more })
+      const then = JSON.parse(await inPage(ctx, 'JSON.stringify({ moves, clicks })'))
+      return { ...answer, ...then, show: `${answer.text}\n${answer.page}\n${JSON.stringify(then)}` }
+    }
+    pointerBefore = pointerNow()
+    r = await over(refIn(page, 'link', 'Styled menu'))
+    const first = refIn(r.page, 'link', 'First item')
+    ok(
+      "a real hover: what the page's styles show for the pointer is there with the answer, and the pointer itself where it was",
+      /^put the pointer over e\d+: X11 motion events, sent to its window at its centre \(\d+, \d+ on the screen\), which the element was seen to get; the pointer itself wasn't moved$/.test(
+        r.json?.done,
+      ) &&
+        !!first &&
+        r.moves.length > 0 &&
+        r.moves.every((e) => e[3]) &&
+        r.json.observed.domChanged === false &&
+        /a snapshot shows that\.$/.test(r.json.note) &&
+        pointerNow() === pointerBefore,
+      r.show,
+    )
+    await sleep(600)
+    const stays = await inPage(ctx, `document.querySelector('.styled').matches(':hover')`)
+    for (const real of [false, true]) {
+      r = await over(first, { real }, 'click')
+      ok(
+        `...it stays there, so ${real ? 'a real' : 'a synthetic'} click gets to what shows`,
+        stays && r.clicks[0]?.[0] === 'first',
+        r.show,
+      )
+    }
+
+    // The synthetic pointer has to tell a page just what the real one does.
+    const heard = {}
+    for (const real of [false, true]) {
+      r = await over(refIn(page, 'link', 'Scripted menu'), { real })
+      const second = refIn(r.page, 'link', 'Second item')
+      const steps = []
+      for (const ref of [
+        second,
+        refIn(page, 'link', 'Other menu'),
+        refIn(page, 'generic', 'tip'),
+        refIn(page, 'canvas'),
+      ])
+        steps.push(await over(ref, { real }))
+      heard[real] = steps.map(({ moves }) => moves.map((e) => [...e.slice(0, 3), e[6]].join(' ')))
+      ok(
+        `the pointer goes into a menu, on to another one, to a tip and away, ${real ? 'for real' : 'by events'}: each shows and goes`,
+        /^-.*link "Second item"[^]*^-.*link "Third item"[^]*^-.*tooltip/m.test(
+          steps.map((s) => s.page).join('\n'),
+        ),
+        steps.map((s) => s.show).join('\n'),
+      )
+    }
+    ok(
+      '...of which the page hears the same both ways, in the same order',
+      heard.false.every((step) => step.length >= 6) &&
+        JSON.stringify(heard.false) === JSON.stringify(heard.true),
+      JSON.stringify(heard, null, 1),
+    )
+
+    r = await over(refIn(page, 'row'))
+    const rename = refIn(r.page, 'button', 'Rename')
+    r = rename && (await over(rename, {}, 'click'))
+    ok(
+      'a button that shows only while the pointer is over its row can be clicked for real after a hover',
+      r?.json?.received.includes('click') && r.clicks[0]?.[0] === 'rename',
+      r?.show,
+    )
+    r = await over(refIn(page, 'button', 'In the frame'))
+    ok("a real hover reaches into a frame, for its page's styles too", /\+.*Frame tip/.test(r.page), r.show)
+    await m.call('close_tab', { tabId })
+
+    const userTab = await t.selectedUrl()
+    const back = await realTab('hovered')
+    await chromeBox()
+    r = await m.call('hover', { ref: back.R('Copy'), real: true })
+    await chromeBoxOff()
+    ok(
+      'a real hover that is refused: the tab selected before is selected again, and the page has no pointer over it',
+      r.isError &&
+        code(r) === 'NOT_REACHED' &&
+        /the pointer wasn't put over e\d+: the browser's window doesn't see it .* was selected again/s.test(
+          r.text,
+        ) &&
+        (await t.selectedUrl()) === userTab &&
+        !(await hovered(back.ctx, 'copy')),
+      `${r.text}\n${await t.selectedUrl()}`,
+    )
+    r = await m.call('hover', { ref: back.R('Copy'), real: true })
+    ok(
+      'a real hover in a background tab: the tab is made the selected one, which the result says',
+      /selected tab of its window/.test(r.json?.broughtForward) &&
+        (await t.selectedUrl()) === back.url &&
+        (await hovered(back.ctx, 'copy')) &&
+        nothingPressed(await back.events()),
+      r.text,
+    )
+    await m.call('browser_api', { method: 'tabs.update', args: [rb.tabId, { active: true }] })
+  }
   const quiet = await t.mcp(['--no-activate'])
   const rq = await realTab('no-activate')
+  r = await quiet.call('hover', { ref: rq.R('Copy'), real: true })
+  ok(
+    '--no-activate: nor is the pointer put over an element in a background tab',
+    r.isError && code(r) === 'NOT_IN_FRONT' && /--no-activate/.test(r.text),
+    r.text,
+  )
   r = await quiet.call('click', { ref: rq.R('Copy'), real: true })
   await sleep(300)
   ok(
@@ -1870,6 +2140,9 @@ try {
 
   // ---------- real clicks with a button, modifiers or a count (real-gestures.mjs) ----------
   await realGestures({ t, m, site, ok, one, inPage, allUrls, openDialogs, refOf, code, sleep, until })
+
+  // ---------- typing with real keys (real-typing.mjs) ----------
+  await realTyping({ t, m, site, ok, one, inPage, openDialogs, refOf, code, select, sleep, until })
 
   // ---------- the agents' window ----------
   // Another program holds the keyboard throughout; xev counts the keys and

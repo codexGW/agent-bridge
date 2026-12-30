@@ -92,7 +92,11 @@ export async function actions({ t, m, site, ok, snap }) {
   r = await m.call('type', { ref: R('textbox', 'Shout'), text: 'quiet' })
   ok(
     'type: a page that rewrites the value: not verified, with what the field holds',
-    !r.isError && r.json.verified === false && r.json.value === 'QUIET' && (await value('shout')) === 'QUIET',
+    !r.isError &&
+      r.json.verified === false &&
+      r.json.value === 'QUIET' &&
+      /use real: true/.test(r.json.note) &&
+      (await value('shout')) === 'QUIET',
     r.text,
   )
   r = await m.call('type', { ref: R('generic', 'Editable note'), text: 'Hello note' })
@@ -586,12 +590,19 @@ export async function actions({ t, m, site, ok, snap }) {
   r = await cl('Moves on hover')
   cc = await counts()
   ok(
-    "click: a button that moves away on hover isn't pressed, and the result says so",
-    cc.hmoveDown === 0 && !!(r.json?.clickedElsewhere || r.json?.clickSkipped),
+    "click: a button that moves out of view on hover isn't pressed, nor is what is there then, and the error says so",
+    cc.hmoveDown === 0 &&
+      r.isError &&
+      /wasn't clicked: as the pointer came over it, .*: it's outside the visible area\./.test(r.text),
     `${r.text} ${JSON.stringify(cc)}`,
   )
   r = await cl('Leaves on hover')
-  ok('click: a button removed on hover gets no pointerdown', (await counts()).hgoneDown === 0, r.text)
+  ok(
+    'click: a button removed on hover gets no pointerdown, and the error says that it has left',
+    (await counts()).hgoneDown === 0 &&
+      /as the pointer came over it, it left the page\. .*Nothing was pressed\./.test(r.text),
+    r.text,
+  )
   r = await cl('Inner removed on pointerdown')
   cc = await counts()
   ok(
@@ -699,15 +710,16 @@ export async function actions({ t, m, site, ok, snap }) {
   ok('click: with force, it gets the click', !r.isError && (await counts()).under === 1, r.text)
   // A label over its own checkbox passes a click on to it, but not one on a link in the label.
   for (const [name, id, what] of [
-    ['Accept terms', 'terms', 'a link of its label is refused'],
-    ['Accept rules', 'rules', 'a link of its label, in a drawing, is refused'],
     ['Get news', 'news', 'its label is checked'],
+    ['Accept terms', 'terms', 'a link of its label is checked by a click beside that'],
+    ['Accept rules', 'rules', 'a link of its label, in a drawing, is checked by a click beside that'],
+    ['Accept link', 'linked', 'a link that is all of its label is refused'],
   ]) {
-    const checked = id === 'news'
+    const checked = id !== 'linked'
     r = await cl(name, 'checkbox')
     ok(
       `click: a checkbox under ${what}`,
-      (checked ? !r.isError : /something else covers it \(a <(a|rect)>\)/.test(r.text)) &&
+      (checked ? / on its label, /.test(r.json?.done) : /something else covers it \(a <a>\)/.test(r.text)) &&
         (await inPage(c, `document.getElementById('${id}').checked`)) === checked &&
         (await inPage(c, 'location.hash')) !== '#terms',
       r.text,
@@ -1025,7 +1037,10 @@ export async function actions({ t, m, site, ok, snap }) {
   r = await m.call('type', { ref: R('generic', 'Rewriting editor'), text: '', clear: false }, { ms: 15_000 })
   ok(
     'editors: typing nothing over a selection in an editor that rewrites itself finishes, not verified, with what it holds',
-    r.json?.verified === false && r.json.value === 'AC!' && (await edText('rewrite')) === 'AC!',
+    r.json?.verified === false &&
+      r.json.value === 'AC!' &&
+      /use real: true/.test(r.json.note) &&
+      (await edText('rewrite')) === 'AC!',
     r.text,
   )
   r = await m.call('list_tabs', {}, { ms: 15_000 })
@@ -1042,6 +1057,72 @@ export async function actions({ t, m, site, ok, snap }) {
     r.json?.verified === true && /^first\n+second$/.test(await edText('paras')),
     `${r.text}\n${await inPage(ed, "document.getElementById('paras').innerHTML")}`,
   )
+  r = await m.call('type', { ref: R('generic', 'Paragraph editor'), text: 'first\n\nsecond\n' })
+  ok(
+    'editors: ...and with empty lines among them',
+    r.json?.verified === true,
+    `${r.text}\n${await inPage(ed, "document.getElementById('paras').innerHTML")}`,
+  )
+  // innerText has an empty line between two paragraphs, whether there is one or not.
+  r = await m.call('type', { ref: R('generic', 'Tidy editor'), text: 'first\n\nsecond' })
+  ok(
+    "editors: one that drops an empty line isn't verified, and the lines are given as they are",
+    r.json?.verified === false &&
+      r.json.value === 'first\nsecond' &&
+      (await edText('tidy')) === 'first\n\nsecond',
+    `${r.text}\n${await inPage(ed, "document.getElementById('tidy').innerHTML")}`,
+  )
+  // Of each text, whether its lines are there, or if not, those that are.
+  for (const [what, text, html, right] of [
+    ['an empty one between paragraphs', 'a\n\nb', '<p>a</p><p><br></p><p>b</p>', true],
+    ['one that a picture holds open', 'a\n\nb', '<p>a</p><p><img></p><p>b</p>', true],
+    ['space between paragraphs', 'a\n\nb', '<p>a</p>\n  <p>b</p>', 'a\nb'],
+    ['a paragraph that is not displayed', 'a\n\nb', '<p>a</p><p hidden>Gone</p><p>b</p>', 'a\nb'],
+    ['a line of several elements', 'a b\n\nc', '<p><b>a</b> <i>b</i></p><p>c</p>', 'a b\nc'],
+    ['a line break in the source alone', 'a b\n\nc', '<p>a\nb</p><p>c</p>', 'a b\nc'],
+    ['...or one that shows', 'a\nb\n\nc', '<p style="white-space: pre-line">a\nb</p><p>c</p>', 'a\nb\nc'],
+    ['a <br> in a line', 'a\nb\n\nc', '<p>a<br>b</p><p>c</p>', 'a\nb\nc'],
+    [
+      'a hint that is hidden, with which all are given as innerText has them',
+      'a\n\nb',
+      '<p style="visibility: hidden">Hint</p><p>a</p><p><br></p><p>b</p>',
+      'a\n\n\n\n\nb',
+    ],
+  ]) {
+    await inPage(ed, `window.shown = ${JSON.stringify(html)}`)
+    r = await m.call('type', { ref: R('generic', 'Own editor'), text })
+    ok(
+      `editors: the lines that it shows are what counts: ${what}`,
+      r.json?.verified === (right === true) && (right === true || r.json.value === right),
+      `${r.text}\n${JSON.stringify(await edText('own'))}`,
+    )
+  }
+  // At the caret, or in place of a word: one that is there already is none of the text's. It may
+  // be if it was selected as well.
+  const [line, both] = ['<p>a</p><p>b</p>', '<p>c</p><p>b</p>']
+  const [word, wide, broken] = ['own.firstChild.firstChild', 'own.lastChild.firstChild', 'own.firstChild']
+  const lines = '<pre>a\nb</pre>'
+  for (const [text, had, selected, html, right] of [
+    ['\n', line, [word, 1, word, 1], line, 'a\nb'],
+    ['\n', line, [word, 1, word, 1], '<p>a</p><p><br></p><p>b</p>', true],
+    ['c\n', line, [word, 0, word, 1], both, 'c\nb'],
+    ['c\n', line, [word, 0, word, 1], '<p>c</p><p><br></p><p>b</p>', true],
+    ['c', line, [word, 0, wide, 1], '<p>c</p>', true],
+    ['c', line, [word, 1, wide, 1], '<p>ac</p>', true],
+    ['\n', '<p>a<br>b</p>', [broken, 1, broken, 2], '<p>a<br>b</p>', true],
+    ['\n', lines, [word, 1, word, 2], lines, true],
+  ]) {
+    await inPage(
+      ed,
+      `(() => { own.innerHTML = ${JSON.stringify(had)}; window.shown = ${JSON.stringify(html)}; getSelection().setBaseAndExtent(${selected}) })()`,
+    )
+    r = await m.call('type', { ref: R('generic', 'Own editor'), text, clear: false })
+    ok(
+      `editors: a line break is told from the one after it: ${JSON.stringify([text, had, html])}`,
+      r.json?.verified === (right === true) && (right === true || r.json.value === right),
+      `${r.text}\n${JSON.stringify(await edText('own'))}`,
+    )
+  }
   await inPage(
     ed,
     "(() => { const t = document.getElementById('sel').firstChild; getSelection().setBaseAndExtent(t, 1, t, 2); })()",

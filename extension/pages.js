@@ -110,7 +110,7 @@ function listedOf(items) {
 
 // The lines of an outline. interactive: the controls of a row share one, the
 // first control's name the longest.
-function linesOf(items, interactive) {
+export function linesOf(items, interactive) {
   const lines = []
   let rowAt = null // the row being put on one line { row, at, control }
   for (const x of items) {
@@ -155,6 +155,17 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // full; null if it couldn't be read so), complete (whether that is all of it),
   // interactive and urls (the outline it was), listed (its changes were shown since) }.
   const looks = new Map()
+  const changes = new Map() // tabId -> its next change (see changed), if one is waited for
+
+  // A promise of a tab's next change, as told by a page in it that was read with tell.
+  function changed(tabId) {
+    if (!changes.has(tabId)) changes.set(tabId, Promise.withResolvers())
+    return changes.get(tabId).promise
+  }
+  function tell(tabId) {
+    changes.get(tabId)?.resolve()
+    changes.delete(tabId)
+  }
 
   function forgetDocument(documentId) {
     receivers.delete(documentId)
@@ -167,9 +178,11 @@ export function createPages(browser, dialogs = defaultDialogs) {
     refs.resumeDocument(rec.documentId)
   }
 
-  // Pages leaving and coming back from the back/forward cache, as their receivers report it.
+  // What receivers report: a page that changed, or that leaves for the back/forward cache
+  // or comes back from it.
   browser.runtime.onMessage.addListener((msg, sender) => {
     if (sender.id !== browser.runtime.id || !sender.tab || typeof msg?.receiverId !== 'string') return
+    tell(sender.tab.id)
     const r = [...receivers.values()].find(
       (x) => x.receiverId === msg.receiverId && x.tabId === sender.tab.id,
     )
@@ -194,6 +207,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     refs.forgetTab(tabId)
     baselines.delete(tabId)
     looks.delete(tabId)
+    tell(tabId)
   })
 
   // What a ref points at. A page back from the back/forward cache can be shown
@@ -391,13 +405,15 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // read), items, gaps (what couldn't be read) }. An item is a record of the page's
   // walker, its depth, row and ref now the whole page's, or a note on what isn't
   // there. fewRefs: all of it, but only what an interactive outline lists has a ref,
-  // and is named as there. This fails where an interactive read may get further: when
-  // a size or time budget runs out, or the reader in a frame fails. busy: the frames
-  // that didn't answer in time, and their errors, so that a second read doesn't wait
-  // for them again.
+  // and is named as there, and frames in controls are left out. This fails where an
+  // interactive read may get further: when a size or time budget runs out, or the
+  // reader in a frame fails. whole: with those frames, and with texts and values however
+  // long. busy: the frames that didn't answer in time, and their errors, so that a second
+  // read doesn't wait for them again. tell: has changed(tabId) tell of what comes after
+  // this. ms: how long the walkers took.
   async function read(
     tabId,
-    { interactive = false, urls = true, fewRefs = false, ref, busy = new Map() },
+    { interactive = false, urls = true, fewRefs = false, whole, ref, busy = new Map(), tell },
     signal,
   ) {
     const { top, byId } = await framesOf(tabId)
@@ -439,6 +455,8 @@ export function createPages(browser, dialogs = defaultDialogs) {
           urls,
           tabUrl: top.url,
           fewRefs,
+          whole,
+          tell,
           maxNodes: nodesLeft,
           cpuMs: Math.min(DOC_CPU_MS, cpuLeft),
           maxBytes: DOC_BYTES,
@@ -524,7 +542,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
       items.push({ d: 0, note: `${ref} shows nothing now: it is hidden, or empty` })
     const tab = await browser.tabs.get(tabId)
     await assertSame(tabId, [top, ...used], 'read')
-    return { tab, top, used, items, gaps }
+    return { tab, top, used, items, gaps, ms: TOTAL_CPU_MS - cpuLeft }
   }
 
   // What is said above an outline. maybe: a line about dialogs that may be over
@@ -681,8 +699,9 @@ export function createPages(browser, dialogs = defaultDialogs) {
 
   // ---------- screenshot ----------
   // An element's box in its tab's top document (CSS pixels), cut to what its
-  // scrolling areas and frames let through: { x, y, width, height, cut, frames },
-  // cut saying why only part of it is there, frames the documents measured.
+  // scrolling areas and frames let through: { x, y, width, height, cut, whole, frames },
+  // cut saying why only part of it is there, whole where all of it would begin and how
+  // much its frames scale it, and frames the documents measured.
   async function elementRect(ref, byId) {
     const b = await resolveRef(ref)
     let frame = byId.get(b.frameId)
@@ -703,6 +722,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const area = (r) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top)
     const CLIPPED = 'scrolled out of view, or cut off, by a scrolling area or another box that clips it'
     let box = { left: el.left, top: el.top, right: el.left + el.width, bottom: el.top + el.height }
+    let whole = { left: el.left, top: el.top, scaleX: 1, scaleY: 1 }
     let cut = null // why only part of it can be seen
     const cutTo = (r, why) => {
       const before = area(box)
@@ -745,6 +765,12 @@ export function createPages(browser, dialogs = defaultDialogs) {
         right: at.left + box.right * at.scaleX,
         bottom: at.top + box.bottom * at.scaleY,
       }
+      whole = {
+        left: at.left + whole.left * at.scaleX,
+        top: at.top + whole.top * at.scaleY,
+        scaleX: whole.scaleX * at.scaleX,
+        scaleY: whole.scaleY * at.scaleY,
+      }
       cutTo(
         { left: at.left, top: at.top, right: at.left + at.width, bottom: at.top + at.height },
         'outside the visible part of the frame it is in',
@@ -762,8 +788,21 @@ export function createPages(browser, dialogs = defaultDialogs) {
       width: box.right - box.left,
       height: box.bottom - box.top,
       cut,
+      whole: { ...whole, x: whole.left + around.scrollX, y: whole.top + around.scrollY },
       frames,
     }
+  }
+  // Where a point [x, y] of an element's picture is in the element, in words, or null if that
+  // is [x, y] too: the picture begins at rect in the page, and fit is its scale.
+  function pointIn(whole, rect, fit) {
+    const along = (from, scale, name) => {
+      const start = Math.round((10 * from) / scale) / 10
+      const by = Math.round(1000 / (scale * fit)) / 1000
+      return `${start < 0.5 ? '' : `${start} + `}${by === 1 ? '' : `${by} * `}${name}`
+    }
+    const x = along(rect.x - whole.x, whole.scaleX, 'x')
+    const y = along(rect.y - whole.y, whole.scaleY, 'y')
+    return x === 'x' && y === 'y' ? null : `for at, the point [x, y] of it is [${x}, ${y}]`
   }
 
   const sizeOf = async (dataUrl) => {
@@ -789,6 +828,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const extra = []
     let unmeasured = null // why the page couldn't be measured
     let rect = null
+    let whole = null // of an element, where all of it begins
     let measured = [] // the documents the rectangle was measured in
     let what
     try {
@@ -797,6 +837,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
       const page = await ask(await topReceiver(tabId, top), 'viewport')
       if (ref != null) {
         const r = await elementRect(ref, byId)
+        whole = r.whole
         measured.push(...r.frames)
         // Only the part inside the page can be drawn.
         const x = Math.max(0, r.x)
@@ -855,6 +896,8 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const size = rect ? ` (${Math.round(rect.width)}x${Math.round(rect.height)} CSS pixels)` : ''
     // Firefox gives add-ons only a blurred picture, at most 300 pixels, of its own privileged pages.
     const blurred = !rect && Math.max(w, h) <= 300 && tab.width > 320
+    const point = whole && pointIn(whole, rect, fit)
+    if (point) extra.push(point)
     const scale = blurred
       ? 'blurred and shrunk to at most 300 pixels by Firefox, as it does for its own privileged pages'
       : fit < 1
@@ -884,26 +927,24 @@ export function createPages(browser, dialogs = defaultDialogs) {
     return r.ok ? r : { ...r, why: `in the page around its frame, ${r.why}` }
   }
 
-  // Where to click an element: the pixel of the screen, for the host, and where that is in
-  // each page on the way there.
-  async function screenPoint(a, ref) {
-    const nothing = 'Nothing was pressed or clicked.'
-    const hit = await a.read('hitCheck', { id: a.b.localId })
-    if (!hit.ok) throw failure(`${ref} wasn't clicked: ${hit.why ?? "it couldn't be checked"}. ${nothing}`)
-    let { x, y, ratio } = hit // ratio: the screen's pixels to one of that page
-    let [scaleX, scaleY] = [1, 1] // the frames' scale, from the element's document to the top one
+  // Where a point of the element's document is in the tab's visible area (x, y), and in each
+  // page on the way there (frames, from the element's outwards: its element, and its box in
+  // the page around it). Throws why the pointer doesn't get to the element there. ratio: the
+  // screen's pixels to one of that page. scaleX, scaleY: the frames' scale, all in all.
+  async function outwards(a, ref, { x, y, ratio }) {
+    let [scaleX, scaleY] = [1, 1]
     const { top, byId } = await framesOf(a.tabId)
     let frame = byId.get(a.b.frameId)
     if (frame?.documentId !== a.b.documentId)
       throw stale(ref, `tab ${a.tabId} no longer shows the page it came from`)
     let documentId = a.b.documentId
-    const frames = [] // from the element's outwards: its element and its box in the page around
+    const frames = []
     const within = (lo, v, hi) => (lo == null || v >= lo) && (hi == null || v < hi)
     while (frame.frameId !== 0) {
       const owner = owners.get(documentId)
       if (!owner)
         throw failure(
-          `can't place ${ref}'s frame in the page: take a snapshot that shows the frame, then try again. ${nothing}`,
+          "its frame can't be placed in the page; take a snapshot that shows the frame, then try again",
         )
       const at = await outside(ref, owner, { x, y, ratio })
       frames.push({ owner, inner: ratio, ...at })
@@ -915,18 +956,26 @@ export function createPages(browser, dialogs = defaultDialogs) {
         within(at.top, y, at.top + at.height) &&
         within(at.clip.left, x, at.clip.right) &&
         within(at.clip.top, y, at.clip.bottom)
-      if (!shown)
-        throw failure(
-          `${ref} wasn't clicked: its centre is outside the visible part of the frame it is in. ${nothing}`,
-        )
-      if (!at.ok) throw failure(`${ref} wasn't clicked: ${at.why}. ${nothing}`)
+      if (!shown) throw failure('that point of it is outside the visible part of the frame it is in')
+      if (!at.ok) throw failure(at.why)
       documentId = owner.documentId
       frame = byId.get(owner.frameId)
       if (frame?.documentId !== documentId) throw stale(ref, 'the frame it is in changed')
     }
     const s = await ask(await topReceiver(a.tabId, top), 'screen')
     if (!within(0, x, s.width) || !within(0, y, s.height))
-      throw failure(`${ref} wasn't clicked: its centre is outside the page's visible area. ${nothing}`)
+      throw failure("that point of it is outside the page's visible area")
+    return { x, y, scaleX, scaleY, frames, s }
+  }
+
+  // Where the pointer gets to an element (spot: at which point of it): the pixel of the
+  // screen, for the host, and where that is in each page on the way there and in the element
+  // (inIt). label: of the label that gets it there, if one does. taken: of what in the element
+  // takes a click there, if anything (taker: all that may). Throws why it doesn't.
+  async function screenPoint(a, ref, spot, taker) {
+    const hit = await a.read('hitCheck', { id: a.b.localId, at: spot, taker })
+    if (!hit.ok) throw failure(hit.why)
+    const { x, y, scaleX, scaleY, frames, s } = await outwards(a, ref, hit)
     const pixel = { x: Math.round((s.x + x) * s.ratio), y: Math.round((s.y + y) * s.ratio) }
     // That can be half a pixel off, where something else may be.
     let at = { x: pixel.x / s.ratio - s.x, y: pixel.y / s.ratio - s.y }
@@ -939,14 +988,18 @@ export function createPages(browser, dialogs = defaultDialogs) {
     // more where a device pixel is more than one CSS pixel (zoomed out, or in a frame
     // scaled down).
     const near = (scale) => 1 / (s.ratio * scale) + 1
-    return { ...pixel, inDoc: { ...at, tx: near(scaleX), ty: near(scaleY) }, frames }
+    const { where, label, taken } = hit
+    const inIt = { x: hit.dx + at.x - hit.x, y: hit.dy + at.y - hit.y }
+    const inDoc = { ...at, tx: near(scaleX), ty: near(scaleY) }
+    return { ...pixel, where, label, taken, inIt, inDoc, frames }
   }
 
   // Whether the pointer still gets to the element at the pixel that screenPoint gave: ok, or
-  // why not, or neither if a frame it is in has moved. came: where it came in the element's
-  // document. Only the browser knows that exactly: in a frame of another site it can be some
-  // pixels off.
-  async function stillThere(a, ref, { inDoc, frames }, came = inDoc) {
+  // why not, or neither if a frame it is in has moved, or a label came or went there. came:
+  // where it came in the element's document. Only the browser knows that exactly: in a frame
+  // of another site it can be some pixels off. where: at which point of the element, if that
+  // is another one now, which with a spot isn't ok if something has moved.
+  async function stillThere(a, ref, { inDoc, inIt, label, frames, came = inDoc }, spot, taker) {
     // From the tab's top document inwards, as a frame may have moved under that pixel.
     let at = frames.at(-1) ?? inDoc
     for (const { owner, inner } of frames.toReversed()) {
@@ -956,7 +1009,12 @@ export function createPages(browser, dialogs = defaultDialogs) {
     }
     const [dx, dy] = [at.x - inDoc.x, at.y - inDoc.y]
     if (Math.hypot(dx, dy) >= 1) return {}
-    return a.read('hitCheck', { id: a.b.localId, at: { x: came.x + dx, y: came.y + dy } })
+    const point = { x: came.x + dx, y: came.y + dy }
+    const hit = await a.read('hitCheck', { id: a.b.localId, point, taker })
+    if (!hit.ok) return { why: hit.why }
+    const off = [hit.dx - inIt.x, hit.dy - inIt.y]
+    const moved = Math.hypot(off[0] - (came.x - inDoc.x), off[1] - (came.y - inDoc.y)) >= 1
+    return { ok: hit.label === label && !(moved && spot), where: Math.hypot(...off) >= 1 ? hit.where : null }
   }
 
   // The receivers of the tab's top document and of the frames in it, one in the other,
@@ -980,7 +1038,11 @@ export function createPages(browser, dialogs = defaultDialogs) {
   }
   return {
     tabFor,
+    read,
+    changed,
+    lastLook: (tabId) => looks.get(tabId),
     screenPoint,
+    outwards,
     stillThere,
     askPage,
     focusedReceivers,

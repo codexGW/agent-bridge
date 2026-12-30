@@ -47,11 +47,12 @@ export const classes = {
 
 // A page with the real script that watches it, on the test's clock. Its DOM changes when
 // told to. Its timers and frames are numbered one by one, as in a browser; a timer comes
-// after delay(ms), and the frames when it is drawn. alive: whether it is still there.
+// after delay(ms), and the frames when it is drawn. alive: whether it is still there. say:
+// what it tells the background.
 export function watchedPage({
   delay = (ms) => ms,
   alive = () => true,
-  documentElement = null,
+  say = () => {},
   shadowRootsIn = () => ({ roots: new Set(), complete: true }),
 } = {}) {
   const timers = new Map()
@@ -60,7 +61,7 @@ export function watchedPage({
   const observers = new Map() // those that look: what they call, and the roots they watch
   const listeners = new Set() // of the window
   const world = createContext({
-    document: { documentElement },
+    document: {},
     performance: { now: () => Date.now() },
     setTimeout(fn, ms) {
       const id = ++timer
@@ -88,12 +89,18 @@ export function watchedPage({
   })
   runInContext(watcher, world)
   const el = { addEventListener() {}, removeEventListener() {} }
-  const ops = world.__agentBridgeWatch({ withElement: (_id, fn) => fn(el), outline: { shadowRootsIn } })
+  const ops = world.__agentBridgeWatch({
+    withElement: (_id, fn) => fn(el),
+    say,
+    clock: world.__agentBridgeWatch.createClock(world),
+    outline: { shadowRootsIn },
+  })
   return {
     timer: world.setTimeout,
     frame: world.requestAnimationFrame,
     pulse: ops.pulse,
     drawn: ops.drawn,
+    tell: ops.tell,
     realArm: () => ops.realArm({ id: 1, x: 0, y: 0, tx: 1, ty: 1 }),
     realDisarm: ops.realDisarm,
     // An event that nothing stops on its way: the window hears of it.

@@ -1,6 +1,6 @@
 # Architecture
 
-Agent Bridge 1.2.0 connects all 16 MCP tools through the local host.
+Agent Bridge 1.3.0 connects all 19 MCP tools through the local host.
 For a walkthrough of a call, including deadlines, input delivery and the
 evidence in each result, see [How it works](how-it-works.md).
 
@@ -25,10 +25,10 @@ The numbers describe dependency order. `background.js` is the entry point.
 | Layer | Flat modules under `extension/` | Responsibility |
 | --- | --- | --- |
 | 0 | `protocol.js`, `refs.js` | Wire constants and element references |
-| 1 | `desktop.js`, `dialogs.js`, `network.js` | Desktop requests, dialog state and request history |
+| 1 | `desktop.js`, `dialogs.js`, `downloads.js`, `network.js` | Desktop requests, dialog state, downloads and request history |
 | 2 | `tabs.js` | Tab and window selection |
 | 3 | `pages.js` | Frame access, snapshots and screenshots |
-| 4 | `actions.js`, `settle.js` | Page interaction, its observed outcomes and when a page is done |
+| 4 | `actions.js`, `settle.js`, `wait.js` | Page interaction, its observed outcomes, when a page is done and waits for a text, a change or a file |
 | 5 | `api.js` | Browser APIs |
 | 6 | `background.js` | Add-on lifecycle, connection and dispatch |
 
@@ -86,12 +86,13 @@ Layer 1 checks dialogs before and after actions. A definite or possible
 match prevents dispatch. An interruption returns the dialog and progress
 so far. Unavailable inspection produces a `dialogCheck` note.
 
-Layer 4 rechecks the current document and receiver before sending steps.
-Clicks and Enter submissions watch browser events, DOM changes and the
-page's timers until those have calmed down, for about 150 ms if nothing
-follows. A double click checks for navigation or new tabs after 50 ms.
-Uploads use `ask` and `answer` messages on the originating port. Each read
-returns up to 512 KiB in base64 with file metadata. A disconnect, timeout,
+Layer 4 rechecks the current document and receiver before sending steps. Clicks
+and Enter submissions watch browser events, DOM changes and the page's timers
+until those have calmed down, for about 150 ms if nothing follows. A double
+click checks for navigation or new tabs after 50 ms. A scroll is one receiver
+operation, which finds the area, scrolls it and answers once the page has heard
+of it. Uploads use `ask` and `answer` messages on the originating port. Each
+read returns up to 512 KiB in base64 with file metadata. A disconnect, timeout,
 cancellation or changed file stops the transfer. Evaluation uses
 `userScripts.execute` in the target document's MAIN world with a 30-second
 wait.
@@ -102,6 +103,15 @@ requests and what the page itself reports, and layer 3 reads it. `open_tab`
 and `handle_dialog` bypass the tab's queue, so for them this part takes a turn
 in it. MCP emits the JSON result followed by the outline as a second text
 block.
+
+`wait.js` has layer 3 read the page until a text shows, or until the page isn't
+as last shown. The receivers report the next DOM change after each read, so it
+reads again only then, or once a second for what changes without one. The call
+takes its turn in the tab's queue without holding it.
+
+`downloads.js` keeps when each of the last 1,000 downloads began and whether it
+has ended. Results name those that began since their call, and a wait goes by
+those since the last call that acted on the tab.
 
 `network_requests` and `browser_api` bypass the page queues and dialog checks.
 While enabled, passive `webRequest` listeners retain up to 500 rows and about 4
@@ -115,7 +125,7 @@ and describe non-JSON values with `$type`.
 ## Desktop operations
 
 The background binds the native port to `desktop.js`. Layer 1 serializes keys,
-prompt typing and real clicks. It rechecks the connection, deadline and
+typing, real clicks and hovers. It rechecks the connection, deadline and
 cancellation when each turn arrives. A temporary random title prefix and
 browser PID identify the X window. Tab selection events catch switches even
 when the original tab is selected again. Layer 3 maps the element through
@@ -125,7 +135,7 @@ element since and compares modifier flags. The receiver disarms on request, on
 pagehide or after 15 seconds. Browser menu events are tracked separately.
 
 The host uses `xdotool` to find the marked window once per action, activate it
-when needed and check focus before and after each key or prompt text request.
+when needed and check focus before and after each key or text request.
 `host/desktop/x11.py` sends pointer and keyboard events to that window with
 `XSendEvent` and `event_mask=0`. This delivers events to the window owner even
 when Zen selects input exclusively through XInput2. The helper uses the X

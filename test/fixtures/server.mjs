@@ -161,10 +161,29 @@ export async function startSite() {
         return
       }
       case '/halves': {
-        // The page's end comes later.
+        // The page's end comes later. With blank, that is all there is.
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-        res.write('<!doctype html><title>Halves</title><h1>First half</h1>')
+        const first = searchParams.has('blank') ? '' : '<h1>First half</h1>'
+        res.write(`<!doctype html><title>Halves</title>${first}`)
         const timer = setTimeout(() => res.end('<h1>Second half</h1>'), Number(searchParams.get('ms')))
+        res.on('close', () => clearTimeout(timer))
+        return
+      }
+      case '/file': {
+        // One to save, whose headers come after head ms. Its second half comes body ms later,
+        // or with cut, never.
+        const wait = (name) => Number(searchParams.get(name) ?? 0)
+        const half = 'x'.repeat(500)
+        let timer = setTimeout(() => {
+          const how = searchParams.has('inline') ? 'inline' : 'attachment'
+          res.writeHead(200, {
+            'content-type': 'text/csv',
+            'content-length': '1000',
+            'content-disposition': `${how}; filename="${searchParams.get('name')}"`,
+          })
+          res.write(half)
+          timer = setTimeout(() => (searchParams.has('cut') ? res.destroy() : res.end(half)), wait('body'))
+        }, wait('head'))
         res.on('close', () => clearTimeout(timer))
         return
       }

@@ -126,8 +126,9 @@
   // What these hold is their first value, or for browsers that can't play them.
   const CLOSED = new Set(['textarea', 'video', 'audio'])
   const isClosed = (el, tag = tagOf(el)) => CLOSED.has(tag) && spaceOf(el) === HTML
-  const isPlayer = (el, tag) =>
-    (tag === 'video' || tag === 'audio') && spaceOf(el) === HTML && has(el, 'controls')
+  // What shows more than the outline tells of, which a click can be aimed at a point of.
+  const PICTURES = new Set(['audio', 'canvas', 'video'])
+  const isPicture = (el, tag) => PICTURES.has(tag) && spaceOf(el) === HTML
   // Controls, whatever role the page gives them; <a href> too.
   const NATIVE = new Set(['button', 'input', 'select', 'summary', 'textarea'])
   // The attributes that say something of any element. Most have none of them, which one
@@ -229,9 +230,6 @@
       case 'object':
       case 'embed':
         return 'Iframe'
-      case 'video':
-      case 'audio':
-        return isPlayer(el, tag) ? tag : 'generic'
       case 'label':
         return 'LabelText'
       case 'p':
@@ -240,6 +238,10 @@
         return 'article'
       case 'hr':
         return 'separator'
+      case 'audio':
+      case 'canvas':
+      case 'video':
+        return isPicture(el, tag) ? tag : 'generic'
       default:
         return 'generic'
     }
@@ -268,7 +270,7 @@
     if (name === null) return null
     return root.querySelector(name ? `slot[name="${CSS.escape(name)}"]` : 'slot:not([name]), slot[name=""]')
   }
-  const collapse = (s) => (s ? String(s).slice(0, 4000).replace(/\s+/g, ' ').trim() : '')
+  const collapse = (s, most = 4000) => (s ? String(s).slice(0, most).replace(/\s+/g, ' ').trim() : '')
   const clip = (s, n = 120) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
   // Every DOM read below spends from one work budget per snapshot, which also ends
@@ -334,7 +336,8 @@
     if (drawn(el, VISIBLE)) return false
     const cs = getComputedStyle(el)
     if (!cs) return false
-    if (cs.display === 'none') return true
+    // (An image map's areas never have a box.)
+    if (cs.display === 'none') return tagOf(el) !== 'area'
     if (cs.visibility === 'hidden' || cs.visibility === 'collapse') return 'visibility'
     return false
   }
@@ -515,7 +518,7 @@
   }
   // A control's value; a password's is never shown.
   const RANGE_ROLES = new Set(['slider', 'spinbutton', 'progressbar', 'meter', 'scrollbar'])
-  function valueOf(el, role) {
+  function valueOf(el, role, most) {
     const tag = spaceOf(el) === HTML ? tagOf(el) : null
     if (tag === 'input') {
       if (el.type === 'password') return el.value ? '••••' : ''
@@ -528,13 +531,13 @@
             .join(', ') + (el.files?.length > 5 ? ', …' : '')
         )
       if (/^(checkbox|radio|button|submit|reset|image)$/.test(el.type)) return ''
-      return el.value.slice(0, 1000)
+      return el.value.slice(0, most)
     }
     if (tag === 'progress') return el.position >= 0 ? `${Math.round(el.position * 100)}%` : ''
     if (tag === 'meter') return String(el.value)
     if (RANGE_ROLES.has(role))
-      return (attr(el, 'aria-valuetext') || attr(el, 'aria-valuenow') || '').slice(0, 1000)
-    if (tag === 'textarea') return el.value.slice(0, 1000)
+      return (attr(el, 'aria-valuetext') || attr(el, 'aria-valuenow') || '').slice(0, most)
+    if (tag === 'textarea') return el.value.slice(0, most)
     if (tag === 'select') {
       // Its options (and those in optgroups), walked with a budget: the
       // browser's selectedOptions would search all of them for each one.
@@ -628,14 +631,16 @@
   // whatever bound stopped it is in truncated. fewRefs: all of it but frames in
   // controls, but only what an interactive outline lists has an id, and its
   // records are as there. Of use only in full, so it ends at the first thing
-  // left out: what comes later must not take the ids of that. tabUrl: the address
-  // of the tab, which links are shown from. urls: false leaves theirs out.
+  // left out: what comes later must not take the ids of that. whole: with those
+  // frames, and with texts and values however long. tabUrl: the address of the
+  // tab, which links are shown from. urls: false leaves theirs out.
   function snapshot(
     reg,
     {
       root = null,
       interactive = false,
       fewRefs = false,
+      whole = false,
       tabUrl = null,
       urls = true,
       maxNodes = 20_000,
@@ -654,6 +659,7 @@
     base = document.baseURI
     if (typeof base !== 'string' || base.length > 4096) base = null
     here = placeOf(tabUrl)
+    const [mostText, mostValue] = whole ? [Infinity, Infinity] : [200, 80] // characters shown
     const records = []
     const asInteractive = interactive || fewRefs
     const active = deepActive()
@@ -703,8 +709,8 @@
       const type = typeOf(n)
       if (type === 3) {
         if (unseen || interactive) continue
-        const txt = collapse(dataOf(n).slice(0, 1000))
-        if (txt && txt !== parentName) add({ d, text: clip(txt, 200) })
+        const txt = collapse(dataOf(n), 5 * mostText)
+        if (txt && txt !== parentName) add({ d, text: clip(txt, mostText) })
         continue
       }
       if (type !== 1) continue
@@ -718,7 +724,7 @@
       const role = top ? 'generic' : FRAMES.has(tag) ? 'Iframe' : roleOf(el, plain)
       if (role === null) continue
       const isFrame = role === 'Iframe'
-      if (isFrame && fewRefs && inControl) continue
+      if (isFrame && fewRefs && inControl && !whole) continue
       // An editor, not what is in it. Of a page that can be edited as a whole, the body.
       const editable =
         el === body
@@ -731,7 +737,7 @@
         editable ||
         (!top &&
           (NATIVE.has(tag) ||
-            isPlayer(el, tag) ||
+            isPicture(el, tag) ||
             (tag === 'a' && has(el, 'href')) ||
             (!plain &&
               (has(el, 'onclick') ||
@@ -744,9 +750,10 @@
         let name = accName(el, role, plain)
         // Listed for what it does rather than for its role: its text says what
         // it is, unless that text is its value.
-        const field = tag === 'select' || tag === 'textarea'
+        const field = tag === 'select' || tag === 'textarea' || isPicture(el, tag)
         if (!name && acts && !control && (asInteractive || generic) && !field) name = textContentOf(el, 80)
-        const id = fewRefs && (inControl || !(acts || control)) ? undefined : reg.localIdOf(el)
+        const few = fewRefs && !isFrame && (inControl || !(acts || control))
+        const id = few ? undefined : reg.localIdOf(el)
         const rec = {
           id,
           d,
@@ -758,8 +765,8 @@
         if (id === null)
           rec.limit =
             'no ref: this snapshot shows more than 10,000 elements with refs (snapshot one part with ref=, or use interactive: true)'
-        const v = valueOf(el, role)
-        if (v !== '' && collapse(v) !== rec.name) rec.value = clip(collapse(v), 80)
+        const v = collapse(valueOf(el, role, 5 * mostText), 5 * mostText)
+        if (v && v !== rec.name) rec.value = clip(v, mostValue)
         if (urls && role === 'link' && has(el, 'href')) rec.url = linkUrl(el)
         const st = statesOf(el, role, active, plain)
         if (st.length) rec.states = st
@@ -952,6 +959,7 @@
     value: Object.freeze({
       snapshot,
       hiddenNow,
+      INTERACTIVE,
       viewport,
       rectOf,
       budgeted,

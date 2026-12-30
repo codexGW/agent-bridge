@@ -10,18 +10,82 @@ import { fixture, handshake } from './transport.mjs'
 test('editableMatches: what an editable area should read after typing, as rendered', () => {
   assert.equal(editableMatches('old', 'new text', 'new text', true), true)
   assert.equal(editableMatches('old', 'new', 'new text', true), false)
+  assert.equal(editableMatches('old', 'old text', ' text', true), false)
   // Inserted at a caret, or typed over a selection, anywhere.
   assert.equal(editableMatches('abc', 'aXbc', 'X', false), true)
   assert.equal(editableMatches('abc', 'aXc', 'X', false), true)
   assert.equal(editableMatches('abc', 'Xabc', 'X', false), true)
   assert.equal(editableMatches('abc', 'abcX', 'X', false), true)
   assert.equal(editableMatches('aaa', 'aaaa', 'a', false), true)
+  assert.equal(editableMatches('a', 'aaa', 'a', false), false)
   assert.equal(editableMatches('abc', 'aXcd', 'X', false), false)
   assert.equal(editableMatches('abc', 'ABC', 'X', false), false)
   // Line breaks as rendered: one or several for a line, none at the ends.
   assert.equal(editableMatches('', 'one\n\ntwo\n', 'one\ntwo', true), true)
   assert.equal(editableMatches('x', 'one two', 'one\ntwo', true), false)
+  assert.equal(editableMatches('', 'one\ntwo', 'one\r\ntwo', true), true)
+  // Each that was typed has to be there, at the end too, and there are no others inside.
+  for (const [after, text, right] of [
+    ['hello', 'hello\n\n', false],
+    ['hello\n', 'hello\n\n', false],
+    ['hello\n\n', 'hello\n\n', true],
+    ['one\ntwo', 'one\n\ntwo', false],
+    ['one\n\n\n\ntwo', 'one\n\ntwo', true],
+    ['one\n\ufeff\n\u200btwo', 'one\n\ntwo', true],
+    ['one\n\ufefftwo', 'one\n\ntwo', false],
+    ['one\ntwo', 'onetwo', false],
+    ['\n\none', 'one', true],
+    ['one', '\none', false],
+    ['', '', true],
+    ['\n', '', true],
+    ['x', '', false],
+  ])
+    assert.equal(editableMatches('old', after, text, true), right, JSON.stringify([after, text]))
+  // Those of the text around it as well, wherever it is put.
+  for (const [before, after, text, right] of [
+    ['one\ntwo', 'one\ntwoX', 'X', true],
+    ['one\ntwo', 'onetwoX', 'X', false],
+    ['one\n\ntwo', 'one\nXtwo', 'X', true],
+    ['onetwo', 'one\ntwoX', 'X', false],
+    ['one\ntwo', 'X', 'X', true],
+    ['one\ntwo', 'oXo', 'X', true],
+    ['ab', 'a\nb', '\n', true],
+    ['ab', 'ab', '\n', false],
+    ['a', '\na', 'a\n', false],
+    ['ab', 'aXY\nb', 'XY', false],
+    ['aa', 'aa\na', 'a', false],
+    ['aa', 'aa\na', '\na', true],
+    ['aa\n', 'aa\na', 'a', true],
+    ['a\nb', 'aX\nb', 'X', true],
+    ['ab', 'ab', '', true],
+  ])
+    assert.equal(editableMatches(before, after, text, false), right, JSON.stringify([before, after, text]))
   assert.equal(editableMatches('a\u00a0b', 'a b!', '!', false), true)
+  // With the text put within a line, all of those that were there come besides its own.
+  for (const [before, after, text, right] of [
+    ['a\nb', 'a\nb', '\n', false],
+    ['a\nb', 'a\n\nb', '\n', true],
+    ['a\nb', 'a\nb', '\n\n', false],
+    ['a\nb', '\na\nb', '\n', true],
+    ['a\nb', 'aX\nb', 'X\n', false],
+    ['a\nb', 'aX\n\nb', 'X\n', true],
+    ['a\nb', 'a\nX\nb', 'X\n', true],
+    ['a\nb', 'a\nXb', '\nX', false],
+    ['a\nb', 'aXb', 'X', false],
+    ['a\nb', 'a\n\nXb', 'X', true],
+    ['a\nword\nb', 'a\nX\nb', 'X\n', false],
+    ['a\nword\nb', 'a\nX\n\nb', 'X\n', true],
+    ['a\n', 'a\n', '\n', false],
+    ['a\n', 'a\n\n', '\n', true],
+    ['', 'a\nb', 'a\nb', true],
+  ])
+    assert.equal(
+      editableMatches(before, after, text, false, true),
+      right,
+      JSON.stringify([before, after, text]),
+    )
+  // Of what was selected there, some may have been a part.
+  assert.equal(editableMatches('a\nb', 'a\nb', '\n', false), true)
 })
 
 test('replacedExactly: the typed text in place of exactly what was selected, line breaks aside', () => {
@@ -64,12 +128,11 @@ test('gestures validate combinations and normalize duplicate flags', async () =>
   )
 })
 
-test('evaluate targets the ref document in MAIN, waits for a result and reports tabs and truncation', async () => {
+test('evaluate targets the ref document in MAIN, waits for a result and reports tabs, downloads and truncation', async () => {
   const listeners = new Set()
   const event = { addListener: (fn) => listeners.add(fn), removeListener: (fn) => listeners.delete(fn) }
   const browser = {
     webNavigation: {
-      onBeforeNavigate: event,
       onHistoryStateUpdated: event,
       onReferenceFragmentUpdated: event,
     },
@@ -103,10 +166,13 @@ test('evaluate targets the ref document in MAIN, waits for a result and reports 
       return promise
     },
   }
-  const { commands } = createActions(browser, pages, { userOn: async () => 'on tab 7' }, dialogs)
-  const going = createFollow(browser, pages, {}, dialogs)(7)
+  const file = { id: 3, file: '/tmp/a.csv', state: 'complete' }
+  const downloads = { since: () => [file], named: async (downloads) => ({ downloads }) }
+  const { commands } = createActions(browser, pages, { userOn: async () => 'on tab 7', downloads }, dialogs)
+  const going = createFollow(browser, pages, { downloads }, dialogs)(7)
   const r = await commands.evaluate({ tabId: 7, ref: 'e1', expression: 'document.title' }, { going })
   assert.deepEqual(r.newTabs, [{ tabId: 8, url: 'https://example.org/8', title: 'Page' }])
+  assert.deepEqual(r.downloads, [file])
   assert.match(r.done, /frame e1/)
   assert.equal(r.value.length, 50_000)
   assert.match(r.cut, /50002 characters/)

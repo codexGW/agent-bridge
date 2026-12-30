@@ -58,7 +58,8 @@ function mock(open, state = {}) {
     query: async ({ windowId }) =>
       open.filter((w) => windowId === undefined || windowId === w.id).flatMap((w) => w.tabs),
   }
-  return { windows, storage: { session }, sessions, webNavigation, tabs }
+  const downloads = { onCreated: event(), onChanged: event(), search: async () => [] }
+  return { windows, storage: { session }, sessions, webNavigation, tabs, downloads }
 }
 
 test('popup focus counts, losing focus to the desktop retains it and removal restores the prior window', async () => {
@@ -202,17 +203,18 @@ test('closing a navigating tab rejects and removes temporary listeners', async (
 })
 
 // What Firefox reports of a tab's top page: that it leaves, that a document comes in, is
-// parsed, has loaded, or that this stopped.
+// parsed, has loaded, or that this stopped or ended without one.
 const reports = {
   leaves: 'onBeforeNavigate',
   comes: 'onCommitted',
   parsed: 'onDOMContentLoaded',
   loaded: 'onCompleted',
   stops: 'onErrorOccurred',
+  ends: 'onCompleted', // a download, told with the document that is still there
 }
 const [here, there, next] = ['', 'there', 'next'].map((path) => `https://example.org/${path}`)
 const refused = 'about:neterror?e=connectionFailure&u=https%3A//example.org/there&d=Refused'
-const NO_PAGE = /^Firefox showed no new page for this address/
+const saved = { id: 7, filename: '/saved/there.csv', state: 'complete', fileSize: 9, url: there }
 // Each with when navigate gives its result, what that says, and what was reported when.
 for (const [what, at, expected, events, params] of [
   [
@@ -304,12 +306,57 @@ for (const [what, at, expected, events, params] of [
     ],
   ],
   [
-    'turns out to be a download',
+    'turns out to be nothing to show',
     350,
-    { loaded: false, note: NO_PAGE },
+    {
+      loaded: false,
+      note: 'Firefox showed no new page for this address: the server may have sent nothing to show, or Firefox may be asking what to do with a file.',
+    },
     [
       [0, 'leaves'],
       [100, 'stops'],
+    ],
+  ],
+  [
+    'turns out to be a download',
+    360,
+    {
+      loaded: false,
+      note: 'Firefox showed no new page for this address, but began a download.',
+      downloads: [{ id: 7, file: saved.filename, state: 'complete', bytes: 9, url: there }],
+    },
+    [
+      [0, 'leaves'],
+      [100, 'saves'],
+      [110, 'ends'],
+    ],
+  ],
+  // What the tab shows is still an error.
+  [
+    'turns out to be a download, over an error page',
+    350,
+    {
+      ...{ loaded: false, error: 'connectionFailure: Refused', url: refused },
+      note: 'Firefox showed no new page for this address, but began a download.',
+      downloads: [{ id: 7, file: saved.filename, state: 'complete', bytes: 9, url: there }],
+    },
+    [
+      [0, 'leaves'],
+      [95, 'saves'],
+      [100, 'stops'],
+    ],
+    { from: refused },
+  ],
+  [
+    'has loaded and begun a download',
+    120,
+    { loaded: true, downloads: [{ id: 7, file: saved.filename, state: 'complete', bytes: 9, url: there }] },
+    [
+      [0, 'leaves'],
+      [100, 'comes'],
+      [105, 'saves'],
+      [110, 'parsed'],
+      [120, 'loaded'],
     ],
   ],
   [
@@ -332,14 +379,21 @@ for (const [what, at, expected, events, params] of [
   ['takes too long to come', 20_000, { loaded: false, note: /^still loading after 20 s$/ }, [[0, 'leaves']]],
 ])
   test(`navigate answers as soon as its page ${what}`, async (t) => {
+    const { from = here, ...more } = params ?? {}
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
     const api = mock([win(1)])
     const tab = await api.tabs.get(10)
-    Object.assign(tab, { url: here, title: '', status: 'complete' })
+    Object.assign(tab, { url: from, title: '', status: 'complete' })
     api.tabs.update = async (id, { url }) => (URL.canParse(url) ? tab : Promise.reject(Error('Illegal URL')))
+    api.downloads.search = async ({ id }) => [saved].filter((file) => file.id === id)
     const commands = createTabCommands(api)
+    const before = { tabId: 10, frameId: 0, documentId: here, url: from, timeStamp: -100 }
+    for (const name of ['comes', 'parsed', 'loaded']) api.webNavigation[reports[name]].fire(before)
+    api.downloads.onCreated.fire({ id: 6, state: 'in_progress' }) // one from before
+    t.mock.timers.tick(5)
     let result
-    const task = commands.navigate({ tabId: 10, url: there, ...params }).then((r) => (result = r))
+    const start = Date.now()
+    const task = commands.navigate({ tabId: 10, url: there, ...more }).then((r) => (result = r))
     const pass = async (ms) => {
       await tick()
       for (; ms > 0 && !result; ms -= 5) {
@@ -348,21 +402,27 @@ for (const [what, at, expected, events, params] of [
       }
     }
     for (const [time, name, url = there] of events) {
-      await pass(time - Date.now())
+      await pass(start + time - Date.now())
       if (result) break
+      if (name === 'saves') {
+        api.downloads.onCreated.fire({ id: 7, state: 'in_progress' })
+        continue
+      }
       if (name === 'comes') tab.url = url
-      tab.status = ['loaded', 'stops'].includes(name) || url === refused ? 'complete' : 'loading'
+      tab.status = ['loaded', 'stops', 'ends'].includes(name) || url === refused ? 'complete' : 'loading'
       if (name.startsWith('on')) Object.assign(tab, { url, status: 'complete' })
       const event = api.webNavigation[reports[name] ?? name]
-      event.fire({ tabId: 10, frameId: 0, documentId: url, url, timeStamp: Date.now() })
+      const documentId = name === 'ends' ? here : url
+      event.fire({ tabId: 10, frameId: 0, documentId, url, timeStamp: Date.now() })
       await tick()
     }
     await pass(30_000)
     await task
-    assert.ok(Date.now() >= at && Date.now() <= at + 5, `${Date.now()} ms`)
+    const took = Date.now() - start
+    assert.ok(took >= at && took <= at + 5, `${took} ms`)
     const place = { tabId: 10, windowId: 1, url: tab.url, title: '', user: 'is on this tab now' }
-    if (expected.note) assert.match(result.note, expected.note)
-    assert.deepEqual(result, { ...place, ...expected, ...(expected.note && { note: result.note }) })
+    if (expected.note?.test) assert.match(result.note, expected.note)
+    assert.deepEqual(result, { ...place, ...expected, ...(expected.note?.test && { note: result.note }) })
     // Nothing of the call is left behind.
     assert.equal(api.webNavigation.onDOMContentLoaded.count(), 1)
   })

@@ -50,17 +50,25 @@
     function disarm() {
       if (!active) return null
       clock.clearTimeout(active.timer)
-      for (const t of events) active.el.removeEventListener(t, active.fn, true)
+      for (const on of active.getting) for (const t of events) on.removeEventListener(t, active.fn, true)
       for (const [type, fn] of Object.entries(between)) target.removeEventListener(type, fn, true)
       target.removeEventListener('pagehide', disarm, true)
       const result = seen()
       active = null
       return result
     }
+    // What gets the events at a point of an element: it, or if it is an image with a map,
+    // an area of that.
+    const gettersAt = (el) => {
+      const maps = el.useMap ? [...el.getRootNode().querySelectorAll('map')] : []
+      return [el, ...maps.filter((map) => el.useMap === `#${map.name}`)]
+    }
     function arm(el, { x, y, tx, ty }) {
       disarm()
       function fn(e) {
         if (!e.isTrusted || !(Math.abs(e.clientX - x) <= tx && Math.abs(e.clientY - y) <= ty)) return
+        // What a label passes on to its control isn't another click.
+        if (e.type === 'click' && active.got.at(-1)?.type === 'click') return
         active.got.push({
           type: e.type,
           x: e.clientX,
@@ -74,8 +82,9 @@
         })
         if (e.type === 'contextmenu') active.menu = e
       }
-      active = { el, fn, got: [], menu: null, place: place(), timer: clock.setTimeout(disarm, 15000) }
-      for (const t of events) el.addEventListener(t, fn, true)
+      const timer = clock.setTimeout(disarm, 15000)
+      active = { getting: gettersAt(el), fn, got: [], menu: null, place: place(), timer }
+      for (const on of active.getting) for (const t of events) on.addEventListener(t, fn, true)
       for (const [type, fn] of Object.entries(between)) target.addEventListener(type, fn, true)
       target.addEventListener('pagehide', disarm, true)
       return true
@@ -112,9 +121,23 @@
       discount: () => others.setTimeout--,
     }
   }
-  // How the page is getting on: what its DOM did (read-only), shadow trees included,
-  // open and closed, and what it asked for. One observer watches the document and every
-  // shadow root a bounded walk finds, until nobody has asked for 5 seconds.
+  // Has the observer watch the document and its shadow trees (read-only).
+  function observe(mo, roots) {
+    for (const root of [document, ...roots])
+      mo.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
+  }
+  // Has the page say so once it changes, for a call that waits for that.
+  function createTell(say, shadowRootsIn) {
+    let mo
+    return function tell() {
+      mo?.disconnect()
+      mo = new MutationObserver(() => (mo.disconnect(), say('changed')))
+      observe(mo, shadowRootsIn(document).roots)
+    }
+  }
+  // How the page is getting on: what its DOM did, shadow trees included, open and closed,
+  // and what it asked for. One observer watches the document and every shadow root a
+  // bounded walk finds, until nobody has asked for 5 seconds.
   function createPulse(clock, shadowRootsIn) {
     const MAX_CHANGES = 10_000 // past that the page counts as busy
     let watching = null // { mo, roots, complete, changes, last }
@@ -135,8 +158,7 @@
       stop()
       const mo = new MutationObserver(noted)
       watching = { mo, ...shadowRootsIn(document), changes: 0, last: clock.now() }
-      for (const root of [document, ...watching.roots])
-        mo.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
+      observe(mo, watching.roots)
     }
     function stop() {
       watching?.mo.disconnect()
@@ -191,8 +213,7 @@
       }
     }
   }
-  function createOperations({ withElement, outline: { shadowRootsIn } }) {
-    const clock = createClock(globalThis)
+  function createOperations({ withElement, say, clock, outline: { shadowRootsIn } }) {
     const recorder = createRecorder(globalThis, clock)
     return {
       realArm: ({ id, ...point }) => withElement(id, (el) => recorder.arm(el, point)),
@@ -202,6 +223,7 @@
       drawn: () =>
         new Promise((done) => clock.requestAnimationFrame(() => clock.requestAnimationFrame(done))),
       pulse: createPulse(clock, shadowRootsIn),
+      tell: createTell(say, shadowRootsIn),
     }
   }
   Object.assign(createOperations, { createRecorder, createClock, createPulse })

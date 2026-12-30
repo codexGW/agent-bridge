@@ -21,12 +21,32 @@ pages you build or preview yourself.
   Leave mine in place unless I ask you to change them.
 - Use refs from a fresh snapshot. Pass `snapshot: "diff"` with an action to
   get what changed on the page in the same reply. Check that, `verified` and
-  `observed` before relying on the result or repeating an action. If what you
-  expect isn't there yet, look again with `snapshot` and `diff: true`.
-  On `STALE_REF`, take a new snapshot and use the new ref.
+  `observed` before relying on the result or repeating an action. If what
+  you expect isn't there yet, use `wait` with a `text` that will show, or
+  with `gone: true` for one that will go. On `STALE_REF`, take a new
+  snapshot and use the new ref.
+- A result lists the files it downloaded in `downloads`, with their paths.
+  If one is still `in_progress`, or is yet to come, use `wait` with
+  `download: true`.
+- A snapshot has the whole page. Use `scroll` for what loads only as it
+  comes into view, such as more of a feed (`to: "bottom"` with
+  `snapshot: "diff"`), or before a screenshot.
+- To click a spot on a canvas, map or picture, take a `screenshot` of its
+  `ref` and pass the spot to `click` as `at: [x, y]`. If the picture is
+  scaled or cut, its note says how to count.
+- For a menu or tip that shows under the pointer, use `hover` with
+  `snapshot: "diff"`, then `click` what shows. If nothing does, try
+  `real: true`.
+- If `type` has no effect or goes wrong, as in code editors and in what is
+  drawn on a canvas, use `real: true`. Where there is no field to type in,
+  `click` the place with `real: true`, then `type` with `tabId` instead of
+  `ref`. An editor may indent what is typed or close brackets in it. To put
+  in code as it is, paste it: `browser_api` with
+  `navigator.clipboard.writeText`, then `press_key` with `Control+V`. That
+  replaces what is on my clipboard.
 - A real click can switch tabs. A new minimized agents' window may need
-  me to show it once for real clicks. Real keys and typing into a prompt
-  can bring the window forward.
+  me to show it once for real clicks. Real keys, real typing and typing
+  into a prompt can bring the window forward.
 - For a blocking `dialog`, check the message and button labels, then call
   `handle_dialog` with `tabId` and `accept`. For an accepted prompt, supply
   `promptText` to replace the text. If you see `dialogs` or `WHICH_DIALOG`,

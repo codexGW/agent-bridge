@@ -9,6 +9,11 @@ import { after } from './after.mjs'
 import { network } from './network.mjs'
 import { browserApi } from './browser-api.mjs'
 import { reading } from './reading.mjs'
+import { scrolls } from './scrolls.mjs'
+import { downloads } from './downloads.mjs'
+import { places } from './places.mjs'
+import { hovers } from './hovers.mjs'
+import { waits } from './waits.mjs'
 import { startSite } from '../fixtures/server.mjs'
 
 const t = await setup()
@@ -48,7 +53,7 @@ async function currentAt(url) {
 }
 
 async function installation() {
-  assert.deepEqual(await t.addon(), { version: '1.2.0', isActive: true, unsigned: true })
+  assert.deepEqual(await t.addon(), { version: '1.3.0', isActive: true, unsigned: true })
   assert.ok(await until(async () => (await t.button())?.inNavbar))
   const mismatch = await t.raw({ id: 8, protocol: protocol + 1, method: 'list_tabs', params: {} })
   assert.equal(mismatch.id, 8)
@@ -144,10 +149,14 @@ async function navigation(tabId) {
     assert.equal(failed.loaded, false)
     assert.match(failed.error, /^connectionFailure/)
   }
-  for (const path of ['/download', '/nothing']) {
+  for (const [path, why, saved] of [
+    ['/download', /no new page for this address, but began a download\.$/, 1],
+    ['/nothing', /no new page for this address: the server may have sent nothing to show/],
+  ]) {
     const result = await call('open_tab', { url: site.url(path) })
     assert.equal(result.loaded, false)
-    assert.match(result.note, /no new page/)
+    assert.match(result.note, why)
+    assert.equal(result.downloads?.length, saved)
     assert.ok(site.hits.includes(path))
   }
   console.log('ok  navigation, fragments, redirect, error pages, download and 204')
@@ -323,6 +332,11 @@ try {
   const ctx = { t, m, site, ok, snap: (args) => m.call('snapshot', args) }
   await actions(ctx) // it allows user scripts, for evaluate
   await after(ctx)
+  await waits(ctx)
+  await scrolls(ctx)
+  await downloads(ctx)
+  await places(ctx)
+  await hovers(ctx)
   await gestures(ctx)
   await network(ctx)
   await browserApi(ctx)

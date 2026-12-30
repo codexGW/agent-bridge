@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.3.0
+
+- Wait for something with the new `wait` tool: until one of several texts shows
+  on the page or none does any more, until an element is gone, or until the
+  page isn't as last shown. It answers about 10 ms after the change on most
+  pages, and other calls for the tab go ahead meanwhile.
+- Scroll with the new `scroll` tool: a page or an area of it by most of a
+  screenful or to its end, or an element into view. With `snapshot: "diff"`
+  what a feed loads there comes in the same reply, from background tabs too.
+- Click a point of an element with `at: [x, y]`, as on a canvas or a map. If a
+  `screenshot` of the element is scaled or cut, its note says where its points
+  are. Snapshots list canvases, every `<video>` and the areas of image maps
+  with refs, also with `interactive`.
+- Click a link that wraps or holds only floating content, and a checkbox that
+  its label covers or stands in for. These were refused. A click on a card or a
+  table row now goes beside the button or link in its middle, not on it.
+- Open menus and tips that show under the pointer with the new `hover` tool. It
+  tells the page's scripts, in background tabs too. With `real: true` the
+  page's styles follow as well.
+- Type into code editors such as Monaco and CodeMirror, and into what a page
+  draws itself, with `real: true` on `type`. It sends real keys, checks what
+  the field holds and takes about 0.05 seconds for a short text. With a `tabId`
+  instead of a `ref` they go where the page has the keyboard focus.
+- Tell the page what the pointer leaves and comes to with every click, as a
+  mouse does. A menu that opened for it now closes after a click elsewhere, and
+  stays open for a click in it. The page is no longer scrolled for something
+  that the pointer gets to already, as that could close the menu.
+- Aim a click anew if the page moves the element or brings up a control in it
+  as the pointer comes. That control got the click.
+- Press nothing if the element leaves the page as the pointer comes. The events
+  went to what was no longer there.
+- Refuse a click on something in a frame that the page around it covers, even
+  if only as the pointer comes. It went through.
+- Say `verified: false` if an editor drops line breaks of a text typed into it.
+  That passed for exact.
+- Name the files that an action downloads, with their full paths and whether
+  they are complete. So do `open_tab`, `navigate` and `evaluate`. For a file
+  that takes longer, `wait` with `download: true` answers once it is saved.
+- Report `navigated: false` for a link that turns out to be a download or has
+  nothing to show, instead of `true`. `noPage` then says why the tab stayed.
+- Type `promptText` without a pause after every key. If the helper stops while
+  it sends keys, the error says that they may have been sent.
+
 ## 1.2.0
 
 - Answer as soon as the page is done instead of after a fixed pause. A click

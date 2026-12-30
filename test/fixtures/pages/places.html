@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Places</title>
+<style>
+  body { font: 16px/24px sans-serif; margin: 20px; width: 600px; height: 9000px }
+  p { width: 400px; margin: 10px 0 }
+  /* Lines that touch, all characters as wide. */
+  #tight { font: 20px/20px monospace; width: 480px }
+  .hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0) }
+  .mark { display: inline-block; width: 44px; height: 24px; background: #8cf }
+  .over { position: relative; display: block; height: 30px }
+  .over > :last-child { position: absolute; inset: 0; margin: 0; background: #ddd }
+  .card { position: relative; width: 300px; height: 60px; margin: 8px 0; background: #eee }
+  .card > :last-child { position: absolute; left: 100px; top: 15px; width: 100px; height: 30px; background: #ccc }
+  a.card, label.card { display: block }
+  table { border-spacing: 0 }
+  td { width: 100px; padding: 4px }
+  #canvas { border: 3px solid #888 }
+  #box { width: 200px; height: 100px; overflow: auto }
+  #tall { display: block; margin-top: 3000px }
+</style></head>
+<body>
+<!-- Where the middle of each element's box is something else, or it has no box. -->
+<p>Some words that come first, and <a id="wrapped" href="#wrapped">a link that wraps</a> to the next line.</p>
+<p id="tight">Words before a link <a id="first" href="#first">first link that wraps</a> <a id="second" href="#second">second link</a> after</p>
+<div style="overflow: hidden"><a id="floats" href="#floats"><img alt="Floats" width="60" height="40" style="float: left" src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA="></a></div>
+<div style="position: relative; height: 30px"><a id="placed" href="#placed"><span style="position: absolute; left: 0; width: 100px; height: 30px">Placed</span></a></div>
+<!-- What holds a control. -->
+<div class="card" id="card" tabindex="0" aria-label="Card">Text in it<button id="delete">Delete</button></div>
+<div class="card" id="full" tabindex="0" aria-label="Full card"><div tabindex="0"><button id="remove" style="width: 100px; height: 30px">Remove</button></div></div>
+<div class="card" id="custom" tabindex="0" aria-label="Custom card">Text in it<span role="chip BUTTON" tabindex="-1" id="close">Close</span></div>
+<div style="position: relative"><div class="card" id="half" tabindex="0" aria-label="Covered card"><button id="erase" style="left: 10px">Erase</button></div><p style="position: absolute; left: 140px; top: 15px; width: 20px; height: 30px; margin: 0; background: #888"></p></div>
+<table><tr id="row" onclick="void 0"><td>Name</td><td><a id="inrow" href="#inrow">Open it</a></td><td>Date</td></tr></table>
+<!-- What changes as the pointer comes to it: a control comes up in it, beside a text or alone, or it moves, once or each time, or goes. And what is in a frame that something covers, by then or from the start. -->
+<div class="card" id="shy" tabindex="0" aria-label="Shy card">Text in it<button id="shred" hidden>Shred</button></div>
+<div class="card" id="bare" tabindex="0" aria-label="Bare card"><button id="burn" hidden>Burn</button></div>
+<div class="card" id="ruled" tabindex="0" aria-label="Ruled card"><span role="separator" contenteditable="false" id="rule" hidden></span></div>
+<a class="card" id="linked" href="#linked" aria-label="Linked card">Text in it<button id="fave" hidden>Fave</button></a>
+<div class="card" id="menu" tabindex="0" aria-label="Menu card">Text in it<span role="menuitem" tabindex="-1" id="pick" hidden>Pick</span></div>
+<div class="card" id="scroller" tabindex="0" aria-label="Scroller card">Text in it<span role="scrollbar" tabindex="-1" id="thumb" hidden></span></div>
+<div class="card" id="noted" tabindex="0" aria-label="Noted card">Text in it<span contenteditable id="note" hidden>Note</span></div>
+<div class="card" id="dated" tabindex="0" aria-label="Dated card">Text in it<span role="grid" id="days" hidden><span role="row"><span role="gridcell" tabindex="-1">Day</span></span></span></div>
+<div class="card" id="dealt" tabindex="0" aria-label="Dealt card">Text in it<span role="treegrid" id="deals" hidden>Deals</span></div>
+<div class="card" id="split" tabindex="0" aria-label="Split card">Text in it<span role="separator" tabindex="-1" id="bar" hidden></span></div>
+<label class="card"><input type="checkbox" id="watched" class="hidden" aria-label="Watched">Text in it<span role="button" id="star" hidden>Star</span></label>
+<button id="goes" onpointerenter="this.remove()">Goes</button> <button id="forced" onpointerenter="this.remove()">Goes by force</button>
+<div class="over"><canvas id="runner" width="200" height="30" title="Runner"></canvas></div>
+<div class="over"><canvas id="dodger" width="200" height="30" title="Dodger"></canvas></div>
+<div class="over"><iframe title="Veiled" style="width: 200px; height: 30px; border: 0" srcdoc="<body style='margin: 0'><button onclick='parent.got.push([`click`, `behind`])'>Behind</button><input type=checkbox aria-label='Also behind'>"></iframe><p>Veil</p></div>
+<div class="over"><iframe title="Veils" style="width: 500px; height: 30px; border: 0" srcdoc="<body style='margin: 0' onclick='top.got.push([`click`, event.target.textContent])'><button onpointermove='top.veil()'>Veils</button><button onclick='top.veil()'>Veils when clicked</button><button onpointerenter='this.remove()'>Goes in there</button><iframe style='width: 100px; height: 30px; border: 0' srcdoc='<body style=&quot;margin: 0&quot;><button onpointermove=&quot;top.veil()&quot; onclick=&quot;top.got.push([`click`, `deep`])&quot;>Deep</button>'></iframe>"></iframe><p id="veil" hidden>Later veil</p></div>
+<iframe title="Flees" style="width: 200px; height: 30px; border: 0" srcdoc="<body style='margin: 0' onpointerdown='top.got.push([`pointerdown`, `flees`])'><button onpointerenter='frameElement.remove()'>Flees with its frame</button>"></iframe>
+<!-- A frame that is zoomed, and all but covered at its far end. -->
+<div class="over" style="width: 1000px; height: 70px"><iframe title="Zoomed" style="width: 900px; height: 60px; border: 0; zoom: 1.1" src="places-frame.html"></iframe><p style="left: 800px">Beside it</p></div>
+<!-- Checkboxes under or without a box beside their labels. -->
+<label class="over"><input type="checkbox" id="covered" aria-label="Covered"><span>Covered</span></label>
+<div class="over"><input type="checkbox" id="beside" aria-label="Beside" style="width: 100px; height: 30px; margin: 0"><label for="beside">Beside</label></div>
+<label><input type="checkbox" id="styled" class="hidden" aria-label="Styled"><span class="mark"></span> I accept all of the <a id="terms" href="#terms"><b tabindex="0">very long terms of this service, and more</b></a></label>
+<div class="over"><input type="checkbox" id="under" aria-label="Under another" style="width: 100px; height: 30px; margin: 0"><label for="beside">Beside too</label></div>
+<!-- What is only partly, or never, in view, or has no size. -->
+<button id="edge" style="position: fixed; left: -80px; top: 100px; width: 100px; height: 30px">Edge</button>
+<a id="skip" href="#skip" style="position: absolute; left: -999px">Skip</a>
+<a id="empty" href="#empty" aria-label="Empty"></a>
+<!-- What a point can be chosen of. -->
+<div><canvas id="canvas" width="300" height="150">No canvas here</canvas></div>
+<img id="picture" usemap="#map" width="200" height="100" alt="Picture" src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=">
+<map name="map"><area id="west" coords="0,0,90,100" href="#west" alt="West"><area id="east" coords="110,0,200,100" href="#east" alt="East"></map>
+<div id="box"><canvas id="wide" width="900" height="80" title="Wide"></canvas></div>
+<video id="film" title="Film" width="200" height="100" controls></video>
+<canvas id="tall" width="300" height="3000" title="Tall"></canvas>
+<a id="nobox" href="#nobox" style="display: contents"><b>No box</b></a>
+<script>
+  // What the page got: [event, its target's id or name, where in that], in order.
+  window.got = []
+  for (const type of ['pointerover', 'pointerdown', 'click', 'dblclick'])
+    addEventListener(type, (e) => got.push([type, e.target.id || e.target.localName, Math.round(e.offsetX), Math.round(e.offsetY)]), true)
+  const $ = (id) => document.getElementById(id)
+  for (const shy of document.querySelectorAll('.card > [hidden]')) {
+    shy.parentElement.onmouseenter = () => (shy.hidden = false)
+    shy.parentElement.onmouseleave = () => (shy.hidden = true)
+  }
+  window.veil = () => ($('veil').hidden = false)
+  const move = ({ target }, by) => (target.style.left = `${(parseFloat(target.style.left) || 0) + by}px`)
+  $('runner').onmouseenter = (e) => move(e, 40)
+  $('dodger').onmousemove = (e) => move(e, 5)
+  $('runner').onmouseleave = $('dodger').onmouseleave = (e) => (e.target.style.left = '')
+</script>
+</body></html>

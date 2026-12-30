@@ -839,9 +839,9 @@ async function screenshots({ t, m, site, snap, page }) {
   await t.onTab(shotTab, 'tab.linkedBrowser.fullZoom = 1; return true')
   // A frame drawn at twice its size, and a scrolling area.
   r = await snap({ tabId: shotTab })
-  const [scaledRef, halfRef, scrolledRef] = ['Scaled square', 'Half square', 'Scrolled square'].map((n) =>
-    refOf(r.text, 'image', n),
-  )
+  const [scaledRef, cutRef, halfRef, scrolledRef] = [
+    ...['Scaled square', 'Cut square', 'Half square', 'Scrolled square'],
+  ].map((n) => refOf(r.text, 'image', n))
   const solid = (p, w, h, rgb) =>
     p?.w === w &&
     p.h === h &&
@@ -858,9 +858,16 @@ async function screenshots({ t, m, site, snap, page }) {
     'screenshot: ref in a frame drawn at twice its size is that element, as drawn',
     solid(png, 80, 60, GREEN) &&
       s.text.includes(
-        `Screenshot of element ${scaledRef} (80x60 CSS pixels): 80x60 PNG, 1 image pixel = 1 CSS pixel.`,
+        `Screenshot of element ${scaledRef} (80x60 CSS pixels): 80x60 PNG, 1 image pixel = 1 CSS pixel; for at, the point [x, y] of it is [0.5 * x, 0.5 * y].`,
       ),
     `${s.text}\n${png?.w}x${png?.h} ${png?.at(40, 30)}`,
+  )
+  s = await m.call('screenshot', { ref: cutRef, format: 'png' })
+  ok(
+    '...and of one that such a frame cuts off, the note says where its points are in the element',
+    solid(s.image && decodePng(s.image.data), 40, 20, BLUE) &&
+      note(s).endsWith('; for at, the point [x, y] of it is [20 + 0.5 * x, 0.5 * y].'),
+    s.text,
   )
   const nestedRef = refOf(r.text, 'image', 'Nested marker')
   assert.ok(nestedRef, r.text)
@@ -935,6 +942,18 @@ async function screenshots({ t, m, site, snap, page }) {
         ` PNG, scaled to ${Math.round((8000 / tallHeight) * 1000) / 10}% of the page's CSS pixels; scaled down to 8000 pixels on its longer side, the most image-reading models take; a screenshot with ref captures one part, in more detail.`,
       ),
     `${s.text}\n${png?.w}x${png?.h} width ${tallWidth} height ${tallHeight} bottom ${png?.at(5, png.h - 30)}`,
+  )
+  await t.evaluate(
+    tallCtx,
+    `document.body.insertAdjacentHTML("beforeend", "<div role=img aria-label=Broad style='width:640px;height:100px'></div>"); true`,
+  )
+  s = await m.call('screenshot', { ref: refOf((await snap()).text, 'image', 'Broad'), maxWidth: 320 })
+  ok(
+    'screenshot: ref with maxWidth is scaled down as well, and the note says where its points are in the element',
+    note(s).endsWith(
+      ": 320x50 JPEG, scaled to 50% of the page's CSS pixels; for at, the point [x, y] of it is [2 * x, 2 * y].",
+    ),
+    s.text,
   )
 }
 

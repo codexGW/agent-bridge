@@ -26,7 +26,7 @@ They also check ref allocation and eviction, dialog probes, ordered receiver
 scripts, exact frame targeting, diffs, screenshot blocks and pre-send failures.
 The action tests cover gesture validation, editor text checks, dialog outcomes,
 chunked file reads, request retention and API serialization. The transport
-tests check all 16 tool names, array arguments and `--no-activate`. A stalled
+tests check all 19 tool names, array arguments and `--no-activate`. A stalled
 helper fixture checks process isolation. Fake Xlib, clocks and event targets
 exercise keycode recovery, modifier order, Unicode typing, window targeting,
 X error handler restoration, trusted-event filtering and cleanup. Check modifier
@@ -71,15 +71,33 @@ and multipart receipts. They grant user scripts only in the disposable profile
 after verifying the permission error. Every kind of action is also asked for
 its page, on a fixture whose controls show their effect at once, from a timer,
 in a frame or after the server has answered. One of them takes a checkbox back
-and another rewrites a field, which the result must tell. On a page with more
-than 10,000 elements this must leave earlier refs working. Pages and frames
-whose end comes late or never must be read within their limits, and at once on
-a second look. The network suite compares rows with loopback requests,
-including redirects, streams, a WebSocket handshake and service worker traffic.
-It stops the test browser's extension process by PID to verify restart loss
-reporting. The API suite checks browser state, downloaded bytes and clipboard
-text. Run on the isolated test machine; local unit tests do not establish these
-Zen results.
+and another rewrites a field, which the result must tell. An editor that shows
+a text in ways of its own must have the lines counted that it shows. On a page
+with more than 10,000 elements this must leave earlier refs working. Pages and
+frames whose end comes late or never must be read within their limits, and at
+once on a second look. The wait checks change a page in the selected tab and in
+the background: a text across elements, in a shadow tree, in a frame, in one
+inside a button and at the end of a long log, a spinner that goes and a field's
+value. They measure how long after the change the answer comes. A click sent
+during a wait must go ahead. The scroll checks compare each result with the
+scroll events and positions that the page saw, in the selected tab, in the
+background and in a minimized window. They scroll areas in shadow trees and
+frames, from right to left and from the bottom up, and a feed that loads more
+at its end. The click position checks compare what each result says with the
+element and the point that got the events: links that wrap or have no box,
+cards and rows around a control, checkboxes under or without a box beside their
+labels, what moves, changes or goes as the pointer comes, a frame that is
+covered then or from the start, one that is zoomed, and points of a canvas. The
+pointer checks open menus and tips with `hover` and compare what the page hears
+with a mouse's events, which the desktop suite sends for real. The download
+checks compare each file that a result names with what is on disk by then: one
+from a link, a form, a frame, a new tab or a script, one that takes long, one
+that breaks off and an answer with nothing to show. The network suite compares
+rows with loopback requests, including redirects, streams, a WebSocket
+handshake and service worker traffic. It stops the test browser's extension
+process by PID to verify restart loss reporting. The API suite checks browser
+state, downloaded bytes and clipboard text. Run on the isolated test machine;
+local unit tests do not establish these Zen results.
 
 Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
 Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,
@@ -88,20 +106,25 @@ display and session bus. Compare returned dialog ids and button labels with the
 browser, including a background confirm with 35 extra tabs. The suite checks
 the actual answer and closure, prompt readback, beforeunload, print,
 authentication, hung helpers, keyboard focus, spare keys and trusted clicks
-across frames, zoom levels, minimized windows and tabs opened a moment ago.
-Elements that their page moves or covers as the pointer comes over them must be
-clicked where they are by then, or not at all. It asks for the page with a
-click that opens a dialog, with a key and with a dialog's answer, also in a
-minimized window. Expect `DESKTOP PASSED`. The throwaway profile disables Zen's
-developer callout and Glance shortcut so the test controls stay visible and
-Shift+Click opens a window. The `xdotool` and Python fixtures share a log and
-can pause a window command or a key or text request to test focus changes and
-ordering.
+across frames, zoom levels, minimized windows, tabs opened a moment ago and the
+points of an element. Elements that their page moves or covers as the pointer
+comes over them must be clicked where they are by then, or not at all. Texts
+typed with real keys are compared with the keys that the page saw and with what
+its fields, a chat, an editor and what it draws itself hold: short ones, one of
+several parts, letters that the keyboard lacks, line breaks that are turned
+down, and texts that move the focus, open a dialog or make the page leave. The
+tab, the window and the call are taken away in the middle of others. It asks
+for the page with a click that opens a dialog, with a key and with a dialog's
+answer, also in a minimized window. Expect `DESKTOP PASSED`. The throwaway
+profile disables Zen's developer callout and Glance shortcut so the test
+controls stay visible and Shift+Click opens a window. The `xdotool` and Python
+fixtures share a log and can pause a window command or a key or text request to
+test focus changes and ordering.
 
 ### Real desktop qualification
 
 Use the [release checklist](release-check.md) in a disposable Zen session on
-a real Cinnamon desktop with Muffin under X11. Compare all 16 tools with
+a real Cinnamon desktop with Muffin under X11. Compare all 19 tools with
 visible outcomes, including compact mode, Glance, window focus, first show
 of a minimized window, menus and dialog selection in a large tab set.
 Record this result separately from Xvfb with Metacity. Each window manager
@@ -110,12 +133,12 @@ can handle activation and minimized windows differently.
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
-Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.2.0.xpi`.
-Expect 18 entries in total, including `manifest.json`, two icons and the
-background, tabs, protocol, refs, desktop, dialogs, pages, actions, settle,
-network and API modules. Under `receiver/` expect `outline.js`, `actions.js`,
-`watch.js` and `entry.js`.
-Keep machine-specific logs outside Git.
+Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.3.0.xpi`.
+Expect 20 entries in total, including `manifest.json`, two icons and the
+background, tabs, protocol, refs, desktop, dialogs, downloads, pages, actions,
+settle, wait, network and API modules. Under `receiver/` expect `outline.js`,
+`actions.js`, `watch.js` and `entry.js`. Keep machine-specific logs outside
+Git.
 
 ## 5. Cleanup
 
@@ -134,4 +157,4 @@ browser processes, settings and profile files untouched.
 | 2 | Page reading | Frame outlines, references and screenshot fixtures |
 | 3 | Actions, network and browser APIs | Page events, receipts, request logs and browser state |
 | 4 | Desktop | Isolated X11 input and AT-SPI dialog tests |
-| 5 | Integration and release | 18-file XPI, automated suites and [all 16 tools on Cinnamon/Muffin](release-check.md) |
+| 5 | Integration and release | 20-file XPI, automated suites and [all 19 tools on Cinnamon/Muffin](release-check.md) |

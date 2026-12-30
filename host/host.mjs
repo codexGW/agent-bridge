@@ -63,6 +63,7 @@ const asks = {
   keyWindow,
   sendKey,
   typeText,
+  typePart: (args) => typeText({ ...args, part: true }),
   pointer,
   resync: () => askHelper('x11', { op: 'resync' }),
   dialogs: () => askHelper('atspi', { op: 'list', pid: BROWSER_PID }),
@@ -137,8 +138,7 @@ function startHelper(role) {
       helpers.delete(role)
       if (role === 'x11') {
         clearTimeout(unbindTimer)
-        bound.clear()
-        boundCodes = []
+        bound = []
       }
       for (const settle of h.waiting.values())
         settle({
@@ -307,30 +307,26 @@ async function keyWindow({ mark, raise }) {
 // The browser looks up keycodes when it processes the events. Leave
 // temporary bindings in place briefly after the last send.
 const KEEP_BOUND_MS = 2_000
-const bound = new Set() // keysyms put on spare keys
-let boundCodes = []
+let bound = [] // the spare keys in use
 let unbindTimer = null
-async function withKeysyms(keysyms, run) {
-  const want = [...new Set(keysyms)].filter((k) => !bound.has(k))
+// part: the browser has read the last keys, so those bound for them may make way, and run gets
+// the keysyms there was no room for all the same.
+async function withKeysyms(keysyms, run, part = false) {
   clearTimeout(unbindTimer)
   try {
-    if (want.length) {
-      const r = await askHelper('x11', { op: 'bind', keysyms: want })
-      if (!r.ok)
-        return {
-          ok: false,
-          code: ERRORS.NOT_SENT,
-          error: `characters missing from the keyboard map couldn't be put on spare keys (${r.error}), so nothing was sent`,
-        }
-      for (const k of r.bound ?? []) bound.add(k)
-      boundCodes.push(...r.codes)
-    }
-    return await run()
+    const r = await askHelper('x11', { op: 'bind', keysyms: [...new Set(keysyms)], part })
+    if (!r.ok)
+      return {
+        ok: false,
+        code: ERRORS.NOT_SENT,
+        error: `characters missing from the keyboard map couldn't be put on spare keys (${r.error}), so nothing was sent`,
+      }
+    bound.push(...r.codes)
+    return await run(r.left)
   } finally {
     unbindTimer = setTimeout(() => {
-      const codes = boundCodes
-      boundCodes = []
-      bound.clear()
+      const codes = bound
+      bound = []
       if (codes.length) askHelper('x11', { op: 'unbind', codes })
     }, KEEP_BOUND_MS)
   }
@@ -354,7 +350,7 @@ async function whileFocused(wid, send) {
     const r = await send()
     const focused = await xFocused(wid)
     if (!r.ok) return { ok: false, code: r.code ?? ERRORS.NOT_SENT, error: r.error }
-    return { ok: true, focused }
+    return { ...r, focused }
   } catch (e) {
     return { ok: false, code: ERRORS.NOT_SENT, error: `X11 couldn't send it (${e.message})` }
   }
@@ -373,16 +369,30 @@ async function sendKey({ mark, key }) {
   })
 }
 
-// Text typed into the marked window (into whatever has the focus there).
-async function typeText({ mark, text }) {
-  if (typeof text !== 'string' || !text)
+// Text typed into the marked window (into whatever has the focus there). part: only as much of
+// it as there are spare keys for (typed: how many characters), after the page has had the last
+// one. select: over all that is there (Control+A first), or if there is no text, instead of it.
+async function typeText({ mark, text, select = false, part = false }) {
+  if (typeof text !== 'string' || !(text || select))
     return { ok: false, code: ERRORS.BAD_REQUEST, error: 'no text to type' }
   const w = await markedWindow(mark)
   if (!w.ok) return w
   // Bind any character absent from keyboard levels 0-1 (including AltGr ASCII).
-  const syms = [...text].map(unicodeName)
-  return withKeysyms(syms, () =>
-    whileFocused(w.wid, () => askHelper('x11', { op: 'type', wid: Number(w.wid), text })),
+  const chars = [...text]
+  const syms = chars.map((ch) => (ch === '\n' ? 'Return' : unicodeName(ch)))
+  return withKeysyms(
+    select ? ['a', ...syms] : syms,
+    async (left) => {
+      const end = syms.findIndex((k) => left.includes(k))
+      if (end === 0)
+        return { ok: false, code: ERRORS.NOT_SENT, error: 'too few spare keys for it, so nothing was sent' }
+      const now = end < 0 ? chars : chars.slice(0, end)
+      const r = await whileFocused(w.wid, () =>
+        askHelper('x11', { op: 'type', wid: Number(w.wid), text: now.join(''), select }),
+      )
+      return r.ok ? { ...r, typed: now.length } : r
+    },
+    part,
   )
 }
 

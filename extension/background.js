@@ -7,6 +7,7 @@ import { browserApi } from './api.js'
 import { createPages } from './pages.js'
 import { createFollow, SETTLE_MS } from './settle.js'
 import { createTabCommands } from './tabs.js'
+import { createWait } from './wait.js'
 
 const version = browser.runtime.getManifest().version
 const tabs = createTabCommands(browser, {
@@ -16,6 +17,8 @@ const { list_tabs, open_tab, navigate, close_tab } = tabs
 const commands = { list_tabs, open_tab, navigate, close_tab }
 const pages = createPages(browser, dialogs)
 const { commands: actions, where } = createActions(browser, pages, tabs)
+const acts = new Set([...Object.keys(actions), 'open_tab', 'navigate', 'handle_dialog'])
+actions.wait = createWait(browser, pages, tabs, where)
 const follow = createFollow(browser, pages, tabs, dialogs)
 const independent = {
   network_requests: (params, signal) => networkRequests(params, { userOn: tabs.userOn, signal }),
@@ -24,6 +27,8 @@ const independent = {
 const reads = { snapshot: pages.snapshot, screenshot: pages.screenshot }
 const { local } = browser.storage
 const queues = new Map()
+const acted = new Map() // when the last call that acted on each tab began
+browser.tabs.onRemoved.addListener((id) => acted.delete(id))
 let enabled = false
 let connection = null
 let problem = null
@@ -116,8 +121,8 @@ async function readPage(method, params, { signal, deadline, onShown }) {
 // That page's header tells anew where the tab and the user are. If the action wasn't
 // followed until it had been read, it is now, in the tab's queue, which the action may
 // have gone around (not queued). The result is never lost to that: where the page can't
-// be read, or not in the call's time, it says why.
-async function withPage(result, going, queued) {
+// be read, or not in the call's time, it says why. anew: for a wait, which was no action.
+async function withPage(result, going, { queued, anew }) {
   const { tabId, next, closed } = result
   // A page that had come in may have given way to one that didn't.
   const told = (more) => ({ ...result, ...(result.loaded && tabs.shown(tabId)), ...more })
@@ -126,7 +131,7 @@ async function withPage(result, going, queued) {
   if (snapshot === undefined && (next || closed))
     return told({ snapshotSkipped: next ? DIALOG : 'the tab closed' })
   try {
-    snapshot ??= await going.read(queued ? undefined : (run) => inQueue(tabId, run))
+    snapshot ??= await going.read({ anew, ...(!queued && { turn: (run) => inQueue(tabId, run) }) })
     for (const field of ['url', 'title', 'loading', 'user', 'dialogCheck']) delete result[field]
     return told({ snapshot })
   } catch (e) {
@@ -167,6 +172,7 @@ async function handle(source, { id, method, params, deadline }) {
             wanted,
             signal,
             askHost: (op, args) => askHost(source, op, args, deadline),
+            acted: acted.get(params.tabId),
           })
         },
         { where },
@@ -212,9 +218,10 @@ async function handle(source, { id, method, params, deadline }) {
     } finally {
       going.stop()
     }
+    if (acts.has(method)) acted.set(params.tabId ?? result.tabId, going.since)
     if (how) {
       if (params.tabId === undefined) going = following(result.tabId, going.since) // a new tab
-      result = await withPage(result, going, queued)
+      result = await withPage(result, going, { queued, anew: method === 'wait' })
     }
     // Only what the caller gets to see has been shown.
     signal.throwIfAborted()
@@ -223,9 +230,13 @@ async function handle(source, { id, method, params, deadline }) {
   }
   let reply
   try {
-    if (reading) params.tabId = await pages.tabFor(params, tabs.currentTabId)
-    if (acting) params.tabId = await pages.tabFor(params, null)
-    const queued = !direct && method !== 'handle_dialog' && Number.isInteger(params.tabId)
+    const waits = method === 'wait'
+    if (reading || acting)
+      params.tabId = await pages.tabFor(params, reading || waits ? tabs.currentTabId : null)
+    // It begins in its turn, but holds up nothing: what is sent next may be what brings
+    // about what it waits for.
+    if (waits) await inQueue(params.tabId, () => {})
+    const queued = !direct && !waits && method !== 'handle_dialog' && Number.isInteger(params.tabId)
     const result = await (queued ? inQueue(params.tabId, () => run(true)) : run(false))
     reply = { id, result }
   } catch (e) {

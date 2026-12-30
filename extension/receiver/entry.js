@@ -91,9 +91,14 @@
       setTimeout(done, 3000 - performance.now())
     })
 
+  // Tells the background something of this document.
+  const say = (type, more) => void browser.runtime.sendMessage({ type, receiverId, ...more }).catch(() => {})
+
   const operations = {
-    snapshot: async ({ rootId = null, interactive = false, fewRefs = false, ...budgets }) => {
+    // tell: the page also says so once it is no longer as this shows it.
+    snapshot: async ({ rootId = null, interactive = false, fewRefs = false, tell = false, ...budgets }) => {
       await parsed()
+      if (tell) operations.tell()
       reading++
       const root = rootId == null ? null : reg.elementOf(rootId)
       if (rootId != null && !root) return { stale: true }
@@ -112,9 +117,10 @@
     rect: ({ id, content = false, ratio }) => withElement(id, (el) => dom.rectOf(el, !!content, ratio)),
   }
   // Register only the fixed operations supplied by the isolated scripts.
-  for (const factory of [globalThis.__agentBridgeActions, globalThis.__agentBridgeWatch]) {
-    if (factory) Object.assign(operations, factory({ reg, withElement, outline: dom }))
-  }
+  const { __agentBridgeActions: actions, __agentBridgeWatch: watch } = globalThis
+  const clock = watch?.createClock(globalThis)
+  for (const factory of [actions, watch])
+    if (factory) Object.assign(operations, factory({ reg, withElement, say, clock, outline: dom }))
   Object.defineProperty(globalThis, NS, { value: Object.freeze({ receiverId }) })
 
   browser.runtime.onMessage.addListener((msg, sender) => {
@@ -135,13 +141,7 @@
   // The back/forward cache: the background suspends this document's refs
   // while it's away and restores them if it comes back; a document that is
   // gone for good loses them.
-  addEventListener('pagehide', (e) => {
-    void browser.runtime.sendMessage({ type: 'pagehide', receiverId, persisted: e.persisted }).catch(() => {})
-  })
-  addEventListener(
-    'pageshow',
-    (e) =>
-      void (e.persisted && browser.runtime.sendMessage({ type: 'pageshow', receiverId }).catch(() => {})),
-  )
+  addEventListener('pagehide', (e) => say('pagehide', { persisted: e.persisted }))
+  addEventListener('pageshow', (e) => e.persisted && say('pageshow'))
   return { receiverId, existing: false }
 })()

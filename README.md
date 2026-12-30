@@ -1,7 +1,7 @@
 # Agent Bridge
 
 Agent Bridge connects an MCP client to your signed-in Zen browser on Linux
-with X11. **Version 1.2.0** provides 16 tools for working with tabs, reading
+with X11. **Version 1.3.0** provides 19 tools for working with tabs, reading
 and interacting with pages, inspecting requests and calling Firefox APIs.
 The add-on talks to a local native host. There are no runtime npm dependencies.
 
@@ -15,7 +15,7 @@ directly without running `npm ci`:
 npm run build
 ```
 
-The unsigned package is `dist/agent-bridge-1.2.0.xpi`.
+The unsigned package is `dist/agent-bridge-1.3.0.xpi`.
 
 **Development and automated checks:** requires **Node.js 24** (or **22.13+**
 for ESLint v10), npm, Git and Python 3:
@@ -42,7 +42,7 @@ To install the unsigned add-on in Zen:
 
 1. Open `about:config` and set `xpinstall.signatures.required` to `false`.
 2. Open `about:addons`, click the gear icon, choose **Install Add-on From
-   File…** and select `dist/agent-bridge-1.2.0.xpi`.
+   File…** and select `dist/agent-bridge-1.3.0.xpi`.
 
 Configure your MCP client to start this stdio server as `agent-bridge`.
 Substitute the absolute path to the checkout for `$PWD` in clients that do
@@ -76,9 +76,12 @@ add-on and MCP client entry separately.
 | `navigate` | Loads a full URL in the given `tabId`, or a link's address as its snapshot shows it. |
 | `close_tab` | Closes the given `tabId` and reports whether it is gone and which tab is current. |
 | `snapshot` | Reads text, roles, names, states and element refs, including frames. Set `interactive` for headings and what can be acted on, `ref` for one subtree or `diff` to compare with the previous read. Links on the tab's own site have addresses such as `/path` or `#part`. `urls: false` leaves addresses out. |
+| `wait` | Waits until one of the texts in `text` shows on the page, or with `gone: true` until none does. Without `text`, until the page or the `ref` isn't as its last snapshot showed it. With `download: true`, until a file has been saved. Gives up after `seconds` (20 by default, 45 at most). |
 | `screenshot` | Returns an image and a note. Capture the visible area, set `fullPage` or give one element's `ref`. Choose JPEG (default) or PNG. |
-| `click` | Clicks with the left, middle or right button. Use `real: true` for trusted X11 events. Set `modifiers`, `count: 2` for a left double click or `force` to target a covered element directly. |
-| `type` | Replaces text in a field or editor. Set `clear: false` to insert at the caret or `submit: true` to send Enter. |
+| `scroll` | Scrolls the page `to` a side (`up`, `down`, `left`, `right`) by most of a screenful or all the way (`top`, `bottom`). With a `ref`, the area around that element scrolls, and without `to` the element comes into view. `more` gives the pixels left on each side. |
+| `click` | Clicks with the left, middle or right button. Set `at: [x, y]` for a point of the element, as on a canvas or a map. Use `real: true` for trusted X11 events. Set `modifiers`, `count: 2` for a left double click or `force` to target a covered element directly. |
+| `hover` | Puts the pointer over an element, or with `at` over a point of it, and leaves it there. The page's scripts open their menus and tips for it. What the page's styles show for the pointer needs `real: true`. |
+| `type` | Replaces text in a field or editor. Set `clear: false` to insert at the caret or `submit: true` to send Enter. Use `real: true` for a code editor or another that ignores synthetic input. With a `tabId` instead of a `ref`, those real keys go where the page has the keyboard focus. |
 | `select_option` | Chooses a native option by value or label. Pass `options` for multiple selections. |
 | `set_checked` | Sets a checkbox, radio or switch with at most one click and checks its state. |
 | `upload_file` | Sets files from absolute paths on the host. Target a file input, its label or a button with one nearby input. |
@@ -109,8 +112,9 @@ the page before retrying. The `dialogCheck` note explains when dialog
 inspection was unavailable.
 
 An action can return the page along with its result, which saves a call. Pass
-`snapshot` to `open_tab`, `navigate`, `click`, `type`, `select_option`,
-`set_checked`, `upload_file`, `press_key`, `handle_dialog` or `evaluate`:
+`snapshot` to `open_tab`, `navigate`, `wait`, `scroll`, `click`, `hover`,
+`type`, `select_option`, `set_checked`, `upload_file`, `press_key`,
+`handle_dialog` or `evaluate`:
 
 - `diff` returns what changed since the last snapshot of the whole page, its
   text included. The next `diff` goes on from there, whichever tool returns
@@ -125,6 +129,23 @@ header says if more was still on its way. If the page can't be shown, such as
 while a dialog is open or with an add-on older than 1.1.0, `snapshotSkipped`
 says why and the result is otherwise unchanged.
 
+Use `wait` for what takes longer than that, such as a report that a server has
+to put together. It answers
+[within moments of the change](docs/how-it-works.md#waiting-for-a-text-or-a-change),
+and other calls for the tab go ahead meanwhile.
+
+A result names each file that an action or an opened address downloads, with
+its full path and whether it is `complete`. Use `wait` with `download: true`
+for one that is still `in_progress`, or that a server has yet to put together.
+See [downloads](docs/how-it-works.md#downloads).
+
+A snapshot has the whole page, wherever it is scrolled to. Use `scroll` for
+what a page loads only as it comes into view, such as the rest of a feed:
+`to: "bottom"` with `snapshot: "diff"` returns what was added. Use it also
+before a screenshot of the visible area. Firefox draws nothing in a minimized
+window, so there a page [may load nothing](docs/how-it-works.md#scrolling) as
+it is scrolled.
+
 For `evaluate`, enable the optional user scripts permission under
 `about:addons` → Agent Bridge → Permissions. `browser_api` can change browser
 state using the add-on's permissions. It also supports `navigator.clipboard`.
@@ -135,10 +156,11 @@ Turning off the bridge clears the capture.
 
 Open and navigate wait up to 20 seconds for a page. `loading: true` means that
 the rest of it, such as pictures, was still on its way. Check `loaded`, the
-final URL and any error or note. A download can succeed without a new page. By
-default Zen syncs tabs across normal windows, so `agentsWindow: true` can show
-synced unloaded copies in `list_tabs` unless `zen.window-sync.enabled` is
-turned off in `about:config`. Firefox limits access to privileged pages.
+final URL and any error or note. A download leaves `loaded` false and is listed
+in `downloads`. By default Zen syncs tabs across normal windows, so
+`agentsWindow: true` can show synced unloaded copies in `list_tabs` unless
+`zen.window-sync.enabled` is turned off in `about:config`. Firefox limits
+access to privileged pages.
 
 ## Desktop input and dialogs
 
@@ -153,10 +175,24 @@ minimized window once before using real clicks in it. A real click cannot use
 `force`. A right click can leave a browser menu open. Use `press_key` with
 `Escape` to close it. A second click goes to whatever occupies the point then.
 With Zen Glance enabled, its default Shift+Click shortcut can open a link
-preview. Check what opened before switching tabs.
+preview. Check what opened before switching tabs. A real `hover` goes the same
+way without the press. The page counts the pointer as over the element until
+the next real click or hover in the window, or until you move the mouse there.
 
-Keys and prompt typing can raise windows. The bridge can press F6 up to eight
-times to move keyboard focus into the page. Start the MCP server with
+`type` with `real: true` sends real keys, for a code editor such as Monaco or
+CodeMirror or a page that draws its text itself. It takes about 0.05 seconds
+for a short text and
+[checks what the field holds](docs/how-it-works.md#typing-a-text). A line break
+goes as Shift+Enter, since Enter alone sends the message in most chats. In a
+terminal use `clear: false`, which leaves out Control+A.
+
+An editor does with typed keys what it would for a user, such as indenting a
+new line or closing a bracket. To put in code as it is, paste it: pass it to
+`navigator.clipboard.writeText` with `browser_api`, then use `press_key` with
+`Control+V`. This replaces what is on your clipboard.
+
+Real keys and prompt typing can raise windows. The bridge can press F6 up to
+eight times to move keyboard focus into the page. Start the MCP server with
 `--no-activate` to refuse input that would need to select a tab or raise a
 window. Explicit `open_tab` with `active: true` still selects the tab.
 

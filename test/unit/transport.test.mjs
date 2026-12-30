@@ -22,7 +22,7 @@ test('UTF-8 lines and native frames survive split headers, code points, batches 
     const feed = native
       ? createNativeDecoder((m) => found.push(m))
       : lines((line) => found.push(JSON.parse(line)))
-    for (let i = 0; i < chunks.length; ) {
+    for (let i = 0; i < chunks.length;) {
       const size = i < 40 ? 1 : 1009
       feed(chunks.subarray(i, i + size))
       i += size
@@ -126,7 +126,7 @@ for (const msg of [
     const fatal = await host.read()
     assert.equal(fatal.type, 'fatal')
     assert.equal(fatal.code, ERRORS.VERSION_MISMATCH)
-    for (const term of [msg.version, '1.2.0', msg.protocol ?? 'legacy', 'Reinstall', 'restart']) {
+    for (const term of [msg.version, '1.3.0', msg.protocol ?? 'legacy', 'Reinstall', 'restart']) {
       assert.ok(fatal.message.includes(term))
     }
     assert.equal((await client.read()).error.code, ERRORS.VERSION_MISMATCH)
@@ -177,7 +177,7 @@ for (const how of ['EOF', 'SIGTERM', 'SIGINT']) {
 }
 
 integration(
-  'MCP negotiates, lists 16 tools, validates before connecting and reports NOT_RUNNING',
+  'MCP negotiates, lists 19 tools, validates before connecting and reports NOT_RUNNING',
   async (t) => {
     const f = fixture(t)
     const m = f.mcp()
@@ -191,7 +191,7 @@ integration(
     for (const protocolVersion of ['2025-06-18', '2025-03-26', '2024-11-05', 'future']) {
       const init = await rpc('initialize', { protocolVersion })
       assert.equal(init.protocolVersion, protocolVersion === 'future' ? '2025-06-18' : protocolVersion)
-      assert.equal(init.serverInfo.version, '1.2.0')
+      assert.equal(init.serverInfo.version, '1.3.0')
       assert.ok(init.instructions)
     }
     assert.deepEqual(await rpc('ping'), {})
@@ -204,8 +204,11 @@ integration(
         'navigate',
         'close_tab',
         'snapshot',
+        'wait',
         'screenshot',
+        'scroll',
         'click',
+        'hover',
         'type',
         'select_option',
         'set_checked',
@@ -247,9 +250,16 @@ integration(
       ['click', { ref: 'e1', count: 3 }],
       ['click', { ref: 'e1', modifiers: ['Ctrl'] }],
       ['click', { ref: 'e1', modifiers: 'Shift' }],
+      ['click', { ref: 'e1', at: [1] }],
+      ['click', { ref: 'e1', at: [1, 2, 3] }],
+      ['click', { ref: 'e1', at: ['1', 2] }],
       ['click', { ref: 'e1', snapshot: true }],
       ['navigate', { tabId: 1, url: 'x', snapshot: 'all' }],
       ['close_tab', { tabId: 1, snapshot: 'diff' }],
+      ['type', { ref: 'e1' }],
+      ['type', { text: 'x' }],
+      ['type', { tabId: 1, text: 'x' }],
+      ['type', { text: 'x', real: true }],
       ['upload_file', { ref: 'e1', paths: [] }],
       ['upload_file', { ref: 'e1', paths: [1] }],
       ['select_option', { ref: 'e1', options: [] }],
@@ -296,7 +306,12 @@ integration(
       ['handle_dialog', { tabId: 3, dialogId: '8', accept: true }],
       ['open_tab', { url: 'https://example.org/', agentsWindow: true, active: true }],
       ['click', { ref: 'e1', button: 'left', modifiers: ['Control', 'Meta', 'Alt', 'Shift'], count: 2 }],
+      ['click', { ref: 'e1', real: true, at: [0, 7.5] }],
+      ['hover', { ref: 'e1', real: true, at: [0, 7.5] }],
+      ['hover', { ref: 'e1', real: false, at: [0, 7.5], snapshot: 'diff' }],
       ['type', { ref: 'e1', text: 'values', clear: false, submit: true }],
+      ['type', { ref: 'e1', text: '', real: true }],
+      ['type', { tabId: 3, text: 'values', real: true, submit: true, snapshot: 'diff' }],
       ['select_option', { ref: 'e1', options: Array(100).fill('x') }],
       ['set_checked', { ref: 'e1', checked: false, snapshot: 'diff' }],
       ['upload_file', { ref: 'e1', paths: ['/tmp/file'], snapshot: 'interactive' }],
@@ -313,7 +328,9 @@ integration(
       m.send({ id: 'test', method: 'tools/call', params: { name, arguments: args } })
       const forwarded = await host.read()
       assert.equal(forwarded.protocol, protocol)
-      assert.equal(forwarded.method, name)
+      // What an older add-on would do otherwise goes by a name that it doesn't know.
+      const method = { click: args.at && 'click_at', type: args.real && 'type_real' }[name]
+      assert.equal(forwarded.method, method || name)
       assert.deepEqual(
         forwarded.params,
         args.real || ['press_key', 'handle_dialog'].includes(name) ? { ...args, activate: false } : args,
@@ -395,7 +412,7 @@ integration("MCP returns an action's result, then the page it asked for as text 
   const result = { tabId: 1, done: 'clicked e1' }
   const outline = 'Tab 1: Page\n\n- button "Go" [ref=e1]'
   const older =
-    "the add-on in Zen is older than this server (1.2.0) and can't return the page; use the snapshot tool until it is updated"
+    "the add-on in Zen is older than this server (1.3.0) and can't return the page; use the snapshot tool until it is updated"
   const text = (text) => ({ type: 'text', text })
   for (const [more, ...content] of [
     [{ snapshot: outline }, text(JSON.stringify(result, null, 2)), text(outline)],
@@ -412,9 +429,9 @@ integration("MCP returns an action's result, then the page it asked for as text 
   }
 })
 
-integration('host looks for the window of an action once, whatever it sends there', async (t) => {
-  // Stand-ins: each search finds a window of its own, titled with the mark looked for, and
-  // the helper answers with what it was asked. No display.
+// A host with stand-ins, and no display: each search finds a window of its own, titled with the
+// mark looked for, which has the keyboard, and the helper answers with what it was asked and more.
+async function hostWithout(t, more = '{}') {
   const f = fixture(t, undefined, { localBin: true, env: { DISPLAY: ':none' } })
   const standIn = (name, code) =>
     writeFileSync(join(f.homeDir, name), `#!/usr/bin/env node\n${code}`, { mode: 0o755 })
@@ -429,11 +446,19 @@ console.log(command === 'getwindowname' ? found.at(-1) + 'Zen' : found.length)`,
   )
   standIn(
     'python3',
-    `require('node:readline').createInterface({ input: process.stdin })
-  .on('line', (line) => console.log(JSON.stringify({ ...JSON.parse(line), ok: true })))`,
+    `const more = (req) => (${more})
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const req = JSON.parse(line)
+  console.log(JSON.stringify({ ...req, ok: true, ...more(req) }))
+})`,
   )
   const host = f.host()
   await handshake(host)
+  return host
+}
+
+integration('host looks for the window of an action once, whatever it sends there', async (t) => {
+  const host = await hostWithout(t)
   const got = []
   for (const [mark, action, at] of [
     ['[aaaaaaaaaaaa] ', 'hover', { x: 1, y: 2 }],
@@ -446,6 +471,45 @@ console.log(command === 'getwindowname' ? found.at(-1) + 'Zen' : found.length)`,
     got.push(`${result.action} ${result.wid}`)
   }
   assert.deepEqual(got, ['hover 1', 'press 1', 'unhover 1', 'hover 2'])
+})
+
+integration('host sends as much of a text at once as there are spare keys for', async (t) => {
+  // There are two for Cyrillic letters, and none for Є. What was to be bound comes with the text.
+  const host = await hostWithout(
+    t,
+    `req.op === 'bind' ? (bound = { keysyms: req.keysyms, part: req.part }, { codes: [], left:
+      req.keysyms.filter((k) => k === 'U0404' || /^U04/.test(k)).slice(2).concat(req.keysyms.includes('U0404') ? 'U0404' : []) })
+      : { ...bound, released: 9 }`,
+  )
+  const ask = async (op, more) => {
+    host.send({ type: 'ask', id: 1, op, mark: '[aaaaaaaaaaaa] ', ...more })
+    const { ok, code, error, text, select, part, keysyms, typed, focused, released } = (await host.read())
+      .result
+    return ok ? { text, select, part, keysyms, typed, focused, released } : `${code}: ${error}`
+  }
+  const sent = { focused: true, released: 9 }
+  assert.deepEqual(await ask('typePart', { text: 'a\n🦄бвгд', select: true }), {
+    ...{ text: 'a\n🦄бв', select: true, typed: 5, part: true, ...sent },
+    keysyms: ['a', 'U0061', 'Return', 'U1F984', 'U0431', 'U0432', 'U0433', 'U0434'],
+  })
+  assert.deepEqual(await ask('typePart', { text: 'гд' }), {
+    ...{ text: 'гд', select: false, typed: 2, part: true, ...sent },
+    keysyms: ['U0433', 'U0434'],
+  })
+  assert.deepEqual(await ask('typePart', { text: '', select: true }), {
+    ...{ text: '', select: true, typed: 0, part: true, keysyms: ['a'], ...sent },
+  })
+  assert.deepEqual(await ask('typeText', { text: 'hello' }), {
+    ...{ text: 'hello', select: false, typed: 5, part: false, ...sent },
+    keysyms: ['U0068', 'U0065', 'U006C', 'U006F'],
+  })
+  // Nothing goes if the first character can't, which with select would empty the field.
+  assert.equal(
+    await ask('typePart', { text: 'Єa', select: true }),
+    'NOT_SENT: too few spare keys for it, so nothing was sent',
+  )
+  for (const args of [{ text: '' }, { text: 5, select: true }, {}])
+    assert.equal(await ask('typePart', args), 'BAD_REQUEST: no text to type')
 })
 
 test(

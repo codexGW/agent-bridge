@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Waits</title>
+<style>
+  #spinner { display: none }
+  .busy #spinner { display: block }
+</style></head>
+<body class="busy">
+<!-- later(name, ms) makes one of the changes below, so many ms from then. -->
+<h1>Things to wait for</h1>
+<p id="state">Idle</p>
+<div id="spinner" role="progressbar" tabindex="0" aria-label="Working"></div>
+<label>Code <input id="code"></label>
+<section id="chat" aria-label="Chat"><p>Hello</p></section>
+<section aria-label="Clock"><p id="clock">0</p></section>
+<div id="host"></div>
+<div id="plain"></div>
+<iframe title="Part" src="{{CROSS}}/pages/waits-part.html" style="width:300px;height:60px"></iframe>
+<pre id="log"></pre>
+<textarea id="output" aria-label="Output" readonly></textarea>
+<!-- A control with a frame in it, and one that the page takes back. -->
+<div role="button" tabindex="0" aria-label="Tap"><iframe title="In the button" srcdoc="<button>Processing</button>" style="width:300px;height:40px"></iframe></div>
+<label><input type="checkbox" id="notify"> Notify</label>
+<script>
+  const $ = (id) => document.getElementById(id)
+  const shadow = $('host').attachShadow({ mode: 'closed' })
+  shadow.innerHTML = '<p>Nothing in the shadow</p>'
+  $('log').textContent = Array.from({ length: 200 }, (_, i) => `[${i}] a line of the log`).join('\n')
+  const changes = {
+    text: () => ($('state').innerHTML = 'Finished: <b>3</b> of 3 files'),
+    shadow: () => (shadow.firstChild.textContent = 'Grown in the shadow'),
+    log: () => $('log').firstChild.appendData('\nBuild finished'),
+    frame: () => frames[0].postMessage('Shown in the frame', '*'),
+    drawn: () => requestAnimationFrame(() => ($('state').textContent = 'Drawn in a frame')),
+    quiet: () => (document.body.className = ''),
+    chat: () => $('chat').append(Object.assign(document.createElement('p'), { textContent: 'Hi there' })),
+    leave: () => (location.href = '/halves?ms=300'),
+    inner: () => (frames[1].document.body.textContent = 'Processed'),
+    // No change of the DOM tells of these.
+    value: () => ($('code').value = 'Code 4711'),
+    output: () => ($('output').value += '\nAll done here'),
+    root: () => ($('plain').attachShadow({ mode: 'open' }).innerHTML = '<p>A new shadow tree</p>'),
+  }
+  $('output').value = $('log').textContent
+  $('notify').onchange = () => {
+    $('state').textContent = 'Sending'
+    setTimeout(() => (($('notify').checked = false), ($('state').textContent = 'Rejected')), 400)
+  }
+  let changed // when it was made
+  const later = (name, ms) => void setTimeout(() => (changes[name](), (changed = Date.now())), ms)
+  setInterval(() => $('clock').textContent++, 200)
+</script>
+</body></html>

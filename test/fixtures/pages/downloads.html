@@ -1,0 +1,44 @@
+<!doctype html>
+<title>Downloads</title>
+<!-- Each control saves a file, named after ?tab=, or leaves for an address with nothing to show. -->
+<body>
+<script>
+  const tab = new URLSearchParams(location.search).get('tab')
+  const file = (name, more = '') => `/file?name=${tab}-${name}.csv${more}`
+  const save = (href, name) => Object.assign(document.createElement('a'), { href, download: `${tab}-${name}.csv` }).click()
+  const made = (text) => window.URL.createObjectURL(new Blob([text]))
+  const exported = (name, ms) =>
+    fetch(file(name, `&head=${ms}`))
+      .then((answer) => answer.blob())
+      .then((blob) => save(window.URL.createObjectURL(blob), name))
+
+  const links = {
+    Attachment: { href: file('attachment') },
+    Prepared: { href: file('prepared', '&head=250') },
+    Large: { href: file('large', '&body=1500') },
+    'Cut off': { href: file('cut', '&body=50&cut') },
+    Attribute: { href: file('attribute', '&inline'), download: '' },
+    'New tab': { href: file('blank'), target: '_blank' },
+    Nothing: { href: '/nothing' },
+  }
+  const buttons = {
+    Made: () => save(made('made here'), 'made'),
+    Data: () => save('data:text/csv,' + '1,2;'.repeat(200), 'data'),
+    Two: () => (save(made('one'), 'one'), setTimeout(() => save(made('two'), 'two'), 100)),
+    Export: () => exported('export', 200),
+    'Slow export': () => exported('slow', 1500),
+    'In a frame': () => document.body.append(Object.assign(document.createElement('iframe'), { src: file('frame') })),
+    'By script': () => (location = file('script')),
+  }
+  for (const [text, more] of Object.entries(links))
+    document.body.append(Object.assign(document.createElement('a'), { textContent: text, ...more }), ' ')
+  for (const [textContent, onclick] of Object.entries(buttons))
+    document.body.append(Object.assign(document.createElement('button'), { textContent, onclick }))
+</script>
+<select aria-label="Format" onchange="save(made(this.value), 'chosen')"><option>CSV<option>PDF</select>
+<!-- These save one and go. -->
+<select aria-label="Once" onchange="save(made(this.value), 'once'); this.remove()"><option>CSV<option>PDF</select>
+<input aria-label="Typed" onchange="save(made(this.value), 'typed'); this.remove()">
+<input type="file" aria-label="Uploaded" onchange="save(made(this.files[0].name), 'uploaded'); this.remove()">
+<input type="checkbox" aria-label="Ticked" onchange="save(made('ticked'), 'ticked'); this.remove()">
+<form method="post"><button formaction="/file?name=form.csv">Send</button></form>

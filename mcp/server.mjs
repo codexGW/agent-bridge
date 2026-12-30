@@ -30,7 +30,8 @@ function validate({ properties, required }, args) {
     if (type === 'array') {
       if (!Array.isArray(value) || (items.type && !value.every((item) => typeof item === items.type)))
         throw Error(`"${key}" must be a list${items.type ? ' of ' + items.type + 's' : ''}`)
-      if (value.length < minItems) throw Error(`"${key}" must have at least ${minItems} item`)
+      if (value.length < minItems)
+        throw Error(`"${key}" must have at least ${minItems} item${minItems > 1 ? 's' : ''}`)
       if (value.length > maxItems) throw Error(`"${key}" must have at most ${maxItems} items`)
       if (items.enum && !value.every((item) => items.enum.includes(item)))
         throw Error(`"${key}" must be a list of ${list(items.enum)}`)
@@ -115,20 +116,26 @@ async function callTool({ name, arguments: args = {} }, signal) {
   try {
     if (name === 'click' && object(args)) {
       // A null gesture option is the same as leaving it out.
-      for (const key of ['button', 'modifiers', 'count']) if (args[key] === null) delete args[key]
+      for (const key of ['at', 'button', 'modifiers', 'count']) if (args[key] === null) delete args[key]
       if (args.real && args.force) throw Error("real and force can't go together. Nothing was done.")
     }
     validate(tool.inputSchema, args)
+    if (name === 'type' && args.ref === undefined && !(args.real && args.tabId !== undefined))
+      throw Error('missing required argument "ref" (or with real: true, "tabId")')
     if (
       values['no-activate'] &&
-      (name === 'press_key' || name === 'handle_dialog' || (name === 'click' && args.real === true))
+      (['press_key', 'handle_dialog'].includes(name) ||
+        (['click', 'hover', 'type'].includes(name) && args.real))
     )
       args.activate = false
   } catch (error) {
     return text(`${ERRORS.INVALID_REQUEST}: Invalid arguments for ${name}: ${error.message}`, true)
   }
   try {
-    const result = await relay(tool.name, args, signal)
+    // An older add-on, which would click the centre or type without keys, doesn't know these.
+    const method =
+      name === 'click' && args.at ? 'click_at' : name === 'type' && args.real ? 'type_real' : name
+    const result = await relay(method, args, signal)
     if (typeof result?.data === 'string' && typeof result.mimeType === 'string')
       return {
         content: [

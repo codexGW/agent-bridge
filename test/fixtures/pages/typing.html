@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Typing</title>
+<style>
+  body { font: 16px/24px sans-serif; margin: 20px; width: 700px }
+  [contenteditable], #paper { border: 1px solid #888; min-height: 24px; white-space: pre-wrap }
+  #hidden { position: absolute; width: 1px; height: 1em; opacity: 0 }
+  iframe { width: 340px; height: 60px }
+</style></head>
+<body>
+<form action="/receipt"><label>Name <input id="name" name="name" value="old name"></label> <button>Go</button></form>
+<label>Notes <textarea id="notes" rows="4">old notes</textarea></label>
+<label>Secret <input id="secret" type="password"></label>
+<label>Amount <input id="amount" type="number"></label>
+<label>Day <input id="day" type="date"></label>
+<label>Capitals <input id="capitals"></label>
+<label>Slow <input id="slow"></label>
+<label>Locked <input id="locked" readonly value="locked"></label> <input type="button" value="Press">
+<label>Reacts <input id="reacts"></label>
+<div id="rich" contenteditable role="textbox" aria-label="Rich"><b>old</b> text</div>
+<!-- Enter sends what it holds. -->
+<div id="chat" contenteditable role="textbox" aria-label="Chat"></div>
+<!-- It hands the focus to the field in its shadow root. -->
+<div id="boxed" role="group" aria-label="Boxed"></div>
+<!-- Each box takes a digit and hands the focus on to the next one. -->
+<div id="code" role="group" aria-label="Code"></div>
+<!-- It fills in the rest of a name it knows, and hands on the focus. -->
+<label>City <input id="city"></label>
+<!-- It takes no line breaks. -->
+<div id="single" contenteditable role="textbox" aria-label="Single"></div>
+<!-- It takes one. -->
+<div id="couple" contenteditable role="textbox" aria-label="Two lines"></div>
+<!-- It puts in the key itself, and hands on the focus as that is let go. -->
+<label>Initial <input id="initial"></label>
+<!-- The page hears its keys before anyone else, puts them in itself and hands on the focus. -->
+<label>Grade <input id="grade"></label>
+<!-- The same, but nobody else gets to hear them. In the second, the browser puts them in, and it keeps the focus. -->
+<label>Mark <input id="mark"></label>
+<label>Keeps <input id="keeps"></label>
+<!-- Enter leads on from it. -->
+<label>Subject <textarea id="subject" rows="1"></textarea></label>
+<!-- As a cell of a sheet: the first key brings up a field beside it. -->
+<div id="cell" tabindex="0" role="application" aria-label="Cell"></div>
+<!-- As that, but the field hands on the focus at its first character. -->
+<div id="relay" tabindex="0" role="application" aria-label="Relay"></div>
+<!-- As that, but the field gets the key's character, and hands on the focus as that key is let go. -->
+<div id="brief" tabindex="0" role="application" aria-label="Brief"></div>
+<!-- As that, but the field gives the focus back to the cell after its first character. The cell takes one for itself and returns it. -->
+<div id="fickle" tabindex="0" role="application" aria-label="Fickle"></div>
+<!-- A sheet: a key brings up a field in its cell, and Enter puts the text there and goes to the next. -->
+<div id="sheet" role="application" aria-label="Sheet"><div tabindex="0"></div><div tabindex="0"></div><div tabindex="0"></div><div tabindex="0"></div></div>
+<!-- The same, but the page hears its keys before anyone else, and the field is in a box that gets the focus first. -->
+<div id="early" role="application" aria-label="Early sheet"><div tabindex="0"></div><div tabindex="0"></div><div tabindex="0"></div><div tabindex="0"></div></div>
+<!-- It fills in the rest of a name, and has the focus go elsewhere for some keys. -->
+<label>Town <input id="town"></label>
+<label>Visits <input id="visits"></label>
+<!-- They fill in the rest, and have the focus go elsewhere for a key that the page takes for itself, once before anyone else hears it. -->
+<label>Region <input id="region"></label>
+<label>Country <input id="country"></label>
+<!-- For each character it gives another field the focus and a key of the page's own, and takes the focus back. -->
+<label>Echoes <input id="echoes"></label>
+<!-- A field that nobody else gets to. -->
+<div id="sealed" role="group" aria-label="Sealed"></div>
+<!-- It ends its editing for a field of its own. -->
+<div id="ends" contenteditable role="textbox" aria-label="Ends"></div>
+<!-- It goes by the keys, and draws its text itself. -->
+<div id="paper" tabindex="0" role="application" aria-label="Paper"></div>
+<!-- As many editors do it: a field that is emptied at once, beside what the editor shows. -->
+<pre id="shown">old code</pre><textarea id="hidden" aria-label="Editor"></textarea>
+<div role="button">Takes no focus</div>
+<iframe title="Same" src="{{SAME}}/pages/frame-form.html"></iframe> <iframe title="Cross" src="{{CROSS}}/pages/frame-form.html"></iframe>
+<script>
+  const $ = (id) => document.getElementById(id)
+  // Every key the page sees: which, on what, from the user or not, what is held.
+  window.keys = []
+  addEventListener('keydown', (e) => keys.push([e.key, e.target.id ?? '', e.isTrusted, e.shiftKey, e.ctrlKey]), true)
+  $('capitals').oninput = (e) => (e.target.value = e.target.value.toUpperCase())
+  // Work for each key, in ms.
+  window.work = 30
+  $('slow').onkeydown = () => { for (const end = performance.now() + work; performance.now() < end; ); }
+  $('boxed').attachShadow({ mode: 'open', delegatesFocus: true }).innerHTML = '<input value="held">'
+  window.sealed = $('sealed').attachShadow({ mode: 'closed', delegatesFocus: true })
+  sealed.innerHTML = '<input>'
+  // What a character typed here sets off.
+  $('reacts').oninput = ({ data, target }) => {
+    if (data === '?') confirm('Go on?')
+    if (data === '!') location = '/receipt?left'
+    if (data === '~') target.replaceWith(document.createElement('input'))
+    if (data === '>') $('notes').focus()
+  }
+  window.sent = []
+  $('chat').onkeydown = (e) => {
+    if (e.key !== 'Enter' || e.shiftKey) return
+    e.preventDefault()
+    sent.push($('chat').innerText)
+    $('chat').textContent = ''
+  }
+  for (let i = 1; i <= 6; i++) {
+    const box = document.createElement('input')
+    Object.assign(box, { size: 1, maxLength: 1, ariaLabel: `Digit ${i}` })
+    box.oninput = () => box.value && box.nextElementSibling?.focus()
+    $('code').append(box)
+  }
+  $('city').onkeydown = ({ key, target }) => {
+    const name = ['Paris', 'Lima'].find((name) => name.startsWith(target.value + key))
+    if (key === 'P' || (key === 'a' && name === 'Lima')) ((target.value = name), $('notes').focus())
+  }
+  const lone = (e) => e.key.length === 1 && !e.ctrlKey
+  $('initial').onkeydown = (e) => void (lone(e) && (e.preventDefault(), (e.target.value = e.key)))
+  $('initial').onkeyup = (e) => lone(e) && $('notes').focus()
+  addEventListener('keydown', (e) => {
+    if (e.target === $('mark') || e.target === $('keeps')) e.stopImmediatePropagation()
+    if ((e.target === $('grade') || e.target === $('mark')) && lone(e))
+      (e.preventDefault(), (e.target.value = e.key), $('notes').focus())
+  }, true)
+  $('subject').onkeydown = (e) => void (e.key === 'Enter' && (e.preventDefault(), $('notes').focus()))
+  $('single').onkeydown = (e) => void (e.key === 'Enter' && e.preventDefault())
+  $('couple').onkeydown = (e) => void (e.key === 'Enter' && $('couple').innerText.includes('\n') && e.preventDefault())
+  $('cell').onkeydown = (e) => {
+    if (e.key.length > 1) return
+    $('cell').after(document.createElement('input'))
+    $('cell').nextElementSibling.focus()
+  }
+  $('relay').onkeydown = (e) => {
+    if (e.key.length > 1) return
+    const field = document.createElement('input')
+    field.oninput = () => $('notes').focus()
+    $('relay').after(field)
+    field.focus()
+  }
+  let own = null
+  $('fickle').onkeydown = (e) => {
+    if (own) e.preventDefault()
+    else $('fickle').after((own = document.createElement('input')))
+    own.oninput = () => own.value.length === 1 && $('fickle').focus()
+    own.focus()
+  }
+  $('brief').onkeydown = (e) => {
+    if (!lone(e)) return
+    e.preventDefault()
+    const field = Object.assign(document.createElement('input'), { value: e.key })
+    field.onkeyup = () => $('notes').focus()
+    $('brief').after(field)
+    field.focus()
+  }
+  const inSheet = (e, boxed) => {
+    const cell = e.target.closest('[role] > div')
+    if (e.key === 'Enter') {
+      if (e.target !== cell) cell.textContent = e.target.value
+      cell.nextElementSibling?.focus()
+      if (boxed) e.preventDefault()
+    } else if (e.key.length === 1 && e.target === cell) {
+      const field = document.createElement('input')
+      const box = Object.assign(document.createElement('div'), { tabIndex: -1 })
+      cell.replaceChildren(boxed ? box : field)
+      if (boxed) (box.append(field), box.focus())
+      field.focus()
+    }
+  }
+  $('sheet').onkeydown = (e) => inSheet(e, false)
+  addEventListener('keydown', (e) => $('early').contains(e.target) && inSheet(e, true), true)
+  $('town').oninput = ({ data, target }) => {
+    if (data !== 'P') return
+    target.value = 'Paris'
+    $('notes').addEventListener('input', () => target.focus(), { once: true })
+    $('notes').focus()
+  }
+  $('visits').oninput = ({ data, target }) => {
+    if (data !== '>') return
+    const field = document.querySelector('iframe').contentDocument.getElementById('fname')
+    field.addEventListener('input', () => target.focus(), { once: true })
+    field.focus()
+  }
+  let taking = null
+  $('region').oninput = $('country').oninput = ({ data, target }) => {
+    if (data === 'a') ((target.value = 'ab'), (taking = target), $('notes').focus())
+  }
+  addEventListener('keydown', (e) => {
+    if (!taking) return
+    e.preventDefault()
+    if (taking === $('country')) e.stopImmediatePropagation()
+    taking.focus()
+    taking = null
+  }, true)
+  $('echoes').oninput = ({ target }) => {
+    $('notes').focus()
+    $('notes').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true }))
+    target.focus()
+  }
+  $('ends').oninput = ({ target }) => {
+    if (target.contentEditable !== 'true') return
+    target.contentEditable = 'false'
+    target.replaceChildren(document.createElement('input'))
+    target.firstChild.focus()
+  }
+  // An editor's text, with all of it selected or the caret at the end.
+  function editor(show, text = '') {
+    let all = false
+    return (key, e) => {
+      if (e.ctrlKey) all ||= key === 'a'
+      else if ([...key].length === 1 || key === 'Enter' || key === 'Backspace') {
+        if (key === 'Backspace') text = all ? '' : text.slice(0, -1)
+        else text = (all ? '' : text) + (key === 'Enter' ? '\n' : key)
+        all = false
+      }
+      show(text)
+    }
+  }
+  const onPaper = editor((text) => ($('paper').textContent = text))
+  $('paper').onkeydown = (e) => {
+    if (e.isTrusted) (e.preventDefault(), onPaper(e.key, e))
+    for (const end = performance.now() + 10; performance.now() < end; );
+    window.drawnAt = Date.now()
+  }
+  const inEditor = editor((text) => ($('shown').textContent = text), 'old code')
+  $('hidden').onkeydown = (e) => {
+    if (e.isTrusted && (e.ctrlKey || e.key.length > 1)) (e.preventDefault(), inEditor(e.key, e))
+  }
+  $('hidden').oninput = (e) => {
+    if (e.isTrusted) for (const c of e.target.value) inEditor(c, {})
+    e.target.value = ''
+  }
+</script>
+</body></html>
