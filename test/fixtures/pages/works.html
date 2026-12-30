@@ -5,9 +5,12 @@
      takes the check back a moment later, from a timer. -->
 <label><input id="box" type="checkbox"> Approve</label>
 <p id="out" class="note idle"></p>
+<p id="tip" popover="manual">A tip</p>
+<form onsubmit="return false"><button>Send</button></form>
 <script>
   const box = document.getElementById('box')
   const out = document.getElementById('out')
+  const tip = document.getElementById('tip')
   const show = (text) => out.replaceChildren(Object.assign(document.createElement('b'), { textContent: text }))
   const refuse = () => ((box.checked = false), show('Refused'))
   const later = () => setTimeout(refuse, 300)
@@ -45,6 +48,9 @@
       new MutationObserver(later).observe(part, { attributes: true })
       return () => (part.title = 'Saving')
     },
+    // Its own listeners hear of the click, or of what that opens.
+    release: () => (document.addEventListener('mouseup', later), none),
+    toggle: () => (tip.addEventListener('toggle', later), () => tip.showPopover()),
     // The answer is worked on in two steps, of which the first shows nothing.
     answer: () => async () => {
       setTimeout(none)

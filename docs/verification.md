@@ -82,9 +82,10 @@ asks for itself as it scrolls must still be waited for. A checkbox that the
 page takes back a moment later must be told with and without those add-ons, in
 the selected tab and in the background, whatever asks for the timer: the page
 itself, a promise, a message, an observer, one that asks for a frame too as a
-text or a class changes, one in a shadow tree, or an answer that is worked on
-in two steps, also if it comes while the page is still at work on the click. A
-page that never rests must be watched for half a second and no longer. In a
+text or a class changes, one in a shadow tree, a listener that hears of the
+mouse button's release or of a popover that opens, or an answer that is worked
+on in two steps, also if it comes while the page is still at work on the click.
+A page that never rests must be watched for half a second and no longer. In a
 background tab a timer must come on time, and an effect that takes two frames
 must be in the reply. Pages and frames whose end comes late or never must be
 read within their limits, and at once on a second look. The wait checks change

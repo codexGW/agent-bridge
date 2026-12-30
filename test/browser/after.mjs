@@ -263,7 +263,7 @@ export async function after({ t, m, site, ok }) {
     return { r, what: `${by}, ${active ? 'selected' : 'in the background'}` }
   }
   async function works() {
-    const ways = 'itself promise message observer text name back shadow answer soon'.split(' ')
+    const ways = 'itself promise message observer text name back shadow release toggle answer soon'.split(' ')
     const all = await Promise.all(ways.map((by) => approve(by, false)))
     for (const by of ways) all.push(await approve(by, true))
     const missed = all.filter(({ r }) => r.json?.verified !== false || !r.page.includes('text: Refused'))

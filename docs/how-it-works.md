@@ -339,12 +339,12 @@ and uBlock Origin some more a millisecond later. Firefox tells observers in the
 order they were made. `first.js` makes one before all others and `watch.js` one
 after them, so that what the observers in between ask for can be counted.
 Bitwarden also asks for timers as something scrolls, as a popover or a dialog
-opens and as a mouse button is released, which is counted right around its
-listeners. Only what fits the patterns is left out, at something that the two
-look at. What the page asks for itself there is waited for. So is what other
-add-ons ask for, and what these two do in other ways: uBlock Origin as a page
-adds a hundred things or more one by one, and Bitwarden for each form field
-that it could fill in, as that comes into view.
+opens and as a mouse button is released, which listeners next to its own count.
+Only what fits the patterns is left out, at something that the two look at.
+What the page asks for itself there is waited for. So is what other add-ons ask
+for, and what these two do in other ways: uBlock Origin as a page adds a
+hundred things or more one by one, and Bitwarden for each form field that it
+could fill in, as that comes into view.
 
 Bitwarden does this only while someone is signed in, on https pages and at
 `localhost`. It puts functions of its own in place of the browser's for
