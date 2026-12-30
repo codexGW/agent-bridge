@@ -599,7 +599,8 @@ export async function actions({ t, m, site, ok, snap }) {
   r = await cl('Leaves on hover')
   ok(
     'click: a button removed on hover gets no pointerdown, and the error says that it has left',
-    (await counts()).hgoneDown === 0 && /element left the page during the click/.test(r.text),
+    (await counts()).hgoneDown === 0 &&
+      /as the pointer came over it, it left the page\. .*Nothing was pressed\./.test(r.text),
     r.text,
   )
   r = await cl('Inner removed on pointerdown')

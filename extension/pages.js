@@ -927,21 +927,18 @@ export function createPages(browser, dialogs = defaultDialogs) {
     return r.ok ? r : { ...r, why: `in the page around its frame, ${r.why}` }
   }
 
-  // Where the pointer gets to an element (spot: at which point of it): the pixel of the
-  // screen, for the host, and where that is in each page on the way there and in the element
-  // (inIt). label: of the label that gets it there, if one does. taken: of what in the element
-  // takes a click there, if anything (taker: all that may). Throws why it doesn't.
-  async function screenPoint(a, ref, spot, taker) {
-    const hit = await a.read('hitCheck', { id: a.b.localId, at: spot, taker })
-    if (!hit.ok) throw failure(hit.why)
-    let { x, y, ratio } = hit // ratio: the screen's pixels to one of that page
-    let [scaleX, scaleY] = [1, 1] // the frames' scale, from the element's document to the top one
+  // Where a point of the element's document is in the tab's visible area (x, y), and in each
+  // page on the way there (frames, from the element's outwards: its element, and its box in
+  // the page around it). Throws why the pointer doesn't get to the element there. ratio: the
+  // screen's pixels to one of that page. scaleX, scaleY: the frames' scale, all in all.
+  async function outwards(a, ref, { x, y, ratio }) {
+    let [scaleX, scaleY] = [1, 1]
     const { top, byId } = await framesOf(a.tabId)
     let frame = byId.get(a.b.frameId)
     if (frame?.documentId !== a.b.documentId)
       throw stale(ref, `tab ${a.tabId} no longer shows the page it came from`)
     let documentId = a.b.documentId
-    const frames = [] // from the element's outwards: its element and its box in the page around
+    const frames = []
     const within = (lo, v, hi) => (lo == null || v >= lo) && (hi == null || v < hi)
     while (frame.frameId !== 0) {
       const owner = owners.get(documentId)
@@ -968,6 +965,17 @@ export function createPages(browser, dialogs = defaultDialogs) {
     const s = await ask(await topReceiver(a.tabId, top), 'screen')
     if (!within(0, x, s.width) || !within(0, y, s.height))
       throw failure("that point of it is outside the page's visible area")
+    return { x, y, scaleX, scaleY, frames, s }
+  }
+
+  // Where the pointer gets to an element (spot: at which point of it): the pixel of the
+  // screen, for the host, and where that is in each page on the way there and in the element
+  // (inIt). label: of the label that gets it there, if one does. taken: of what in the element
+  // takes a click there, if anything (taker: all that may). Throws why it doesn't.
+  async function screenPoint(a, ref, spot, taker) {
+    const hit = await a.read('hitCheck', { id: a.b.localId, at: spot, taker })
+    if (!hit.ok) throw failure(hit.why)
+    const { x, y, scaleX, scaleY, frames, s } = await outwards(a, ref, hit)
     const pixel = { x: Math.round((s.x + x) * s.ratio), y: Math.round((s.y + y) * s.ratio) }
     // That can be half a pixel off, where something else may be.
     let at = { x: pixel.x / s.ratio - s.x, y: pixel.y / s.ratio - s.y }
@@ -1034,6 +1042,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     changed,
     lastLook: (tabId) => looks.get(tabId),
     screenPoint,
+    outwards,
     stillThere,
     askPage,
     focusedReceivers,

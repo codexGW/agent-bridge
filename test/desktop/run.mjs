@@ -1913,14 +1913,41 @@ try {
     )
     const near = (a, b) => a?.length === 3 && a[0] === b[0] && [1, 2].every((i) => Math.abs(a[i] - b[i]) <= 1)
     // As the pointer comes to it, something else is there.
-    r = await realOn('generic', 'Shy card')
-    ok(
-      'a real click on a card in which a button comes up for the pointer goes to the text beside that',
-      r.of('click').length === 1 &&
-        r.of('click')[0][0] === 'shy' &&
-        sentTo('at [\\d.]+, [\\d.]+ in it', r.json?.done),
-      r.show,
-    )
+    for (const [role, name, id, what] of [
+      ['generic', 'Shy card', 'shy', 'a card in which a button comes up'],
+      ['link', 'Linked card', 'linked', '...a link in which one does'],
+      [
+        'generic',
+        'Menu card',
+        'menu',
+        "...a card with an item of the page's own menu, which no key gets to,",
+      ],
+      ['checkbox', 'Watched', 'watched', "...a checkbox with the page's own kind of button in its label"],
+    ]) {
+      r = await realOn(role, name)
+      const label = role === 'checkbox'
+      ok(
+        `a real click on ${what} for the pointer goes to the text beside that`,
+        r.of('click')[0]?.[0] === (label ? 'label' : id) &&
+          r.of('click').length === (label ? 2 : 1) &&
+          (label ? r.checked === id : r.hash === (role === 'link' ? `#${id}` : '')) &&
+          sentTo(label ? 'on its label' : 'at [\\d.]+, [\\d.]+ in it', r.json?.done),
+        r.show,
+      )
+    }
+    for (const name of ['Goes', 'Goes in there']) {
+      r = await realOn('button', name)
+      ok(
+        `...and what goes as the pointer comes over it isn't pressed, which the answer says: ${name}`,
+        r.isError &&
+          /wasn't clicked: as the pointer came over it, it left the page\. Nothing was pressed or clicked\. Take a new snapshot\./.test(
+            r.text,
+          ) &&
+          !r.of('pointerdown').length &&
+          !r.of('click').length,
+        r.show,
+      )
+    }
     r = await realOn('generic', 'Bare card')
     ok(
       '...and with nothing beside it, it is refused, and the button gets no press',

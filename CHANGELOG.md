@@ -27,10 +27,10 @@
   mouse does. A menu that opened for it now closes after a click elsewhere, and
   stays open for a click in it. The page is no longer scrolled for something
   that the pointer gets to already, as that could close the menu.
-- Aim a click anew if the page moves the element or brings up a button in it as
-  the pointer comes. That button got the click.
-- Refuse a click on something in a frame that the page around it covers. It
-  went through.
+- Aim a click anew if the page moves the element or brings up a control in it
+  as the pointer comes. That control got the click.
+- Refuse a click on something in a frame that the page around it covers, even
+  if only as the pointer comes. It went through.
 - Say `verified: false` if an editor drops line breaks of a text typed into it.
   That passed for exact.
 - Name the files that an action downloads, with their full paths and whether

@@ -959,6 +959,7 @@
     value: Object.freeze({
       snapshot,
       hiddenNow,
+      INTERACTIVE,
       viewport,
       rectOf,
       budgeted,

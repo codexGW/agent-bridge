@@ -198,7 +198,7 @@ export const cleanupFailure = (message, cleanup) =>
 
 export function createActions(browser, pages, { userOn, load, drawn, downloads }, dialogs = defaultDialogs) {
   const { framesOf, targetOf, ask, noAccess, askPage, focusedReceivers, loadIfUnloaded } = pages
-  const { screenPoint, stillThere, topReceiver, receiverIn } = pages
+  const { screenPoint, outwards, stillThere, topReceiver, receiverIn } = pages
   // ---------- acting on pages ----------
   // An action resolves its ref (its document must be the one its frame shows
   // now, else STALE_REF), asks the page whether the element can take the
@@ -507,12 +507,23 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     const pc = await clickStep(a, args)
     return { pc, observed: await observedOf(going, { windows }) }
   }
-  async function clickStep(a, args) {
+  async function clickStep(a, args = {}) {
+    const refuse = (why, left) => {
+      throw notClicked(a, why, left ? 'Nothing was pressed. Take a new snapshot' : FORCE)
+    }
+    // The pages around a frame may change too as the pointer comes over what is in it.
+    if (a.b.frameId !== 0 && !args.force && !args.second) {
+      const over = await a.step('hover', { at: args.at, press: true })
+      if (over.why) refuse(over.why, over.left)
+      const why = await whyNot(outwards(a, a.ref, over))
+      if (why) refuse(`as the pointer came over it, that changed what is there: ${why}`)
+      args = { ...args, over }
+    }
     const pc = await a.step('pointerClick', args).catch((e) => {
       if (!e.pageGone) throw e
       return { gone: true }
     })
-    if (pc.refused) throw notClicked(a, pc.refused, FORCE)
+    if (pc.refused) refuse(pc.refused, pc.left)
     return pc
   }
   const FORCE = 'Click with force: true clicks it anyway, with the events sent to the element itself'
@@ -532,8 +543,9 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     return why ?? (framed && scrolled ? unreached(a, at) : null)
   }
   // Why the pointer doesn't get to an element, or a point of it, now, or null if it does.
-  const unreached = (a, at) =>
-    screenPoint(a, a.ref, at).then(
+  const unreached = (a, at) => whyNot(screenPoint(a, a.ref, at))
+  const whyNot = (point) =>
+    point.then(
       () => null,
       (e) => {
         if (e.code || e.left || e.pageGone) throw e
@@ -732,6 +744,12 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       if (!first.gone) {
         await sleep(DOUBLE_GAP_MS)
         stopped = await guard.why()
+        // In a frame, what the pages around it have there by now would get a mouse's.
+        if (!stopped && a.b.frameId !== 0 && !events.force)
+          stopped = await outwards(a, ref, first.point).then(
+            () => null,
+            (e) => e.message,
+          )
         if (!stopped) second = await clickStep(a, { ...events, second: true, point: first.point })
         if (second?.elementGone) {
           second = null
@@ -1666,6 +1684,8 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       return p
     } catch (e) {
       failed = e
+      if (e.left && hovering && !p.pressing)
+        e.message = `${not}: as the pointer came over it, it left the page.${nothing} Take a new snapshot.`
       if (e.code === ERRORS.NOT_REACHED) {
         const unshown = await unshownNote(tabId, front.windowId, isAgentsWindow)
         if (unshown) e.message = `${e.message} ${unshown}`

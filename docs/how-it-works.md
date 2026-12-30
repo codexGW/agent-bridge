@@ -261,11 +261,14 @@ label passes a click on to its checkbox or field, unless it hits a link or
 control in the label. So a checkbox that its label covers, or stands in for, is
 clicked there. `done` tells the place. An element without one is refused.
 
-As the pointer comes to it, the page may move the element or bring up a button
-in it. The click is then aimed anew, a few times at most, but never at that
-button. If nothing else of the element is left, or a point asked for moves away
-each time, the click is refused. So is one on something in a frame that the
-page around it covers. `force` clicks in all of these cases.
+As the pointer comes to it, the page may move the element or bring up a control
+in it, as in a card, a link or the label of a checkbox. The click is then aimed
+anew, a few times at most, but never at that control. If nothing else of the
+element is left, or a point asked for moves away each time, the click is
+refused. So is one on something in a frame that the page around it covers, from
+the start or by then. If the first click of a double click has that happen, the
+second isn't sent. `force` clicks in all of these cases. If the element has
+left the page by then, nothing is pressed, and the error says so.
 
 With `at: [x, y]` the click goes to that point, in CSS pixels from the top left
 corner of the element's box. That is how to click on a canvas or a map. A

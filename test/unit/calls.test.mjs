@@ -1722,6 +1722,89 @@ test('a real click in a frame is not sent to what came over the frame, nor to wh
   during = null
 })
 
+test('a click in a frame is not sent to what came over the frame by then', async () => {
+  page.preflight = field
+  web = newPage()
+  const frames = { doc10: 1, frame10: 2 } // a button in a frame in a frame
+  const read = (name, { documentId } = {}) => {
+    if (name !== 'snapshot') return
+    const frame = frames[documentId]
+    return { records: [frame ? { role: 'Iframe', d: 0, id: 6, frame } : button('Inside')] }
+  }
+  during = read
+  const { result: before } = await settled(send('snapshot', { tabId: 10 }))
+  const [, inside] = /"Inside" \[ref=(e\d+)\]/.exec(before)
+  const { frameAt } = page
+  const found = {
+    ok: true,
+    x: 7,
+    y: 8,
+    ratio: 2,
+    taken: 9,
+    where: 'at its centre',
+    point: { x: 7, y: 8, ratio: 2 },
+  }
+  const why = 'in the page around its frame, something else covers it \\(a <p>\\)'
+  const cameOver = `^e\\d+ wasn't clicked: as the pointer came over it, that changed what is there: ${why}\\. Click with force`
+  for (const around of ['doc10', 'frame10'])
+    // What covers it there comes up at this step, or doesn't.
+    for (const [what, step, more, says, steps] of [
+      ['nothing does', null, {}, /^clicked e\d+: /, 'scroll hover pointerClick'],
+      ['as the pointer comes', 'hover', {}, RegExp(cameOver), 'scroll hover'],
+      ['...for a double click', 'hover', { count: 2 }, RegExp(cameOver), 'scroll hover'],
+      [
+        'at the first click',
+        'pointerClick',
+        { count: 2 },
+        RegExp(`went to e\\d+\\. The second wasn't sent: ${why}$`),
+        'scroll hover pointerClick',
+      ],
+      ['by force', 'hover', { force: true }, /^clicked e\d+: .* \(force\)$/, 'scroll pointerClick'],
+      [
+        'by force, twice',
+        'pointerClick',
+        { count: 2, force: true },
+        /^double-clicked e\d+: /,
+        'scroll pointerClick pointerClick',
+      ],
+    ]) {
+      const label = `${around}, ${what}`
+      did = []
+      const aimed = []
+      during = (name, args) => {
+        if (name === 'hover') aimed.push(['hover', args.at, args.press])
+        if (name === 'pointerClick') aimed.push(['pointerClick', args.over?.x, args.over?.taken])
+        if (name === 'hover' || name === 'pointerClick') return { ...found, dblclick: args.second }
+        if (name !== 'frameAt') return read(name, args)
+        if (args.documentId === around && did.includes(step))
+          return { ...frameAt, ok: false, why: 'something else covers it (a <p>)' }
+      }
+      const { result, error } = await settled(send('click', { ref: inside, ...more }))
+      assert.match(result?.done ?? error.message, says, label)
+      assert.equal(did.filter(isStep).join(' '), steps, label)
+      if (!more.force)
+        assert.deepEqual(
+          aimed,
+          [
+            ['hover', undefined, true],
+            ['pointerClick', 7, 9],
+          ].slice(0, aimed.length),
+          label,
+        )
+    }
+  // One that leaves its page for that is told so.
+  during = (name, args) =>
+    name === 'hover' ? { why: 'as the pointer came over it, it left the page', left: true } : read(name, args)
+  did = []
+  const { error } = await settled(send('click', { ref: inside }))
+  during = null
+  assert.match(
+    error.message,
+    /^e\d+ wasn't clicked: as the pointer came over it, it left the page\. Nothing was pressed\. Take a new snapshot\.$/,
+  )
+  assert.ok(!did.includes('pointerClick'))
+})
+
 test('a real click is checked where its pixel is, in its page and in those around its frame', async () => {
   page.preflight = field
   const frames = { doc10: 1, frame10: 2 }
@@ -1904,10 +1987,10 @@ test('what the pointer gets to already is not scrolled, which in a frame is up t
       ['hover', { at: [2, 3] }],
       ['set_checked', { checked: true }],
     ]) {
-      let asked
+      let asked // then it is in reach
       during = (name, args) => {
         if (name === 'scroll') asked = [args.unless, args.at]
-        return name === 'frameAt' ? around[args.documentId]?.() : undefined
+        return name === 'frameAt' && !asked ? around[args.documentId]?.() : undefined
       }
       did = []
       const { error } = await settled(send(method, { ref: target, ...more }))

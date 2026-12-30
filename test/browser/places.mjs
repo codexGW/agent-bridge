@@ -11,6 +11,7 @@ export async function places({ m, site, ok }) {
   // What a call came to in the page, which starts afresh.
   async function on(role, name, more = {}, tool = 'click') {
     await run(`got = []; history.replaceState(null, '', location.pathname); scrollTo(0, 0);
+      document.getElementById('veil').hidden = true;
       for (const x of document.querySelectorAll('input')) x.checked = false`)
     const r = await m.call(tool, { ref: refOf(role, name), ...more })
     const then = await run(state)
@@ -103,15 +104,27 @@ export async function places({ m, site, ok }) {
   }
 
   // As the pointer comes to it, something else is there.
-  r = await on('generic', 'Shy card')
-  ok(
-    'places: a button that comes up in a card for the pointer is not clicked instead of it: the text beside it is',
-    same(
-      r.of('click').map((e) => e[0]),
-      ['shy'],
-    ) && /at \d+(\.\d)?, \d+(\.\d)? in it, then a click$/.test(r.json?.done),
-    r.show,
-  )
+  for (const [role, name, id, what] of [
+    ['generic', 'Shy card', 'shy', 'a button that comes up in a card'],
+    ['link', 'Linked card', 'linked', '...in a link'],
+    ['generic', 'Menu card', 'menu', "...or an item of the page's own menu, which no key gets to,"],
+    ['checkbox', 'Watched', 'watched', "...or the page's own kind of button in the label of a checkbox"],
+  ]) {
+    r = await on(role, name)
+    const label = role === 'checkbox'
+    ok(
+      `places: ${what} for the pointer is not clicked instead of it: the text beside it is`,
+      same(
+        r.of('click').map((e) => e[0]),
+        label ? ['label', id] : [id],
+      ) &&
+        (label ? r.checked === id : r.hash === (role === 'link' ? `#${id}` : '')) &&
+        (label ? /on its label, then a click$/ : /at \d+(\.\d)?, \d+(\.\d)? in it, then a click$/).test(
+          r.json?.done,
+        ),
+      r.show,
+    )
+  }
   r = await on('generic', 'Bare card')
   const byForce = await on('generic', 'Bare card', { force: true })
   ok(
@@ -145,8 +158,51 @@ export async function places({ m, site, ok }) {
       r.json?.done.includes(` events at ${r.of('click')[0].slice(1).join(', ')} in it`),
     r.show,
   )
+  for (const [name, more] of [
+    ['Goes', {}],
+    ['Goes in there', { count: 2 }],
+  ]) {
+    r = await on('button', name, more)
+    ok(
+      `places: what goes as the pointer comes over it isn't pressed, and the answer says so: ${name}`,
+      r.isError &&
+        /wasn't clicked: as the pointer came over it, it left the page\. (It was .*view first\. )?Nothing was pressed\. Take a new snapshot\.$/.test(
+          r.text,
+        ) &&
+        !r.of('pointerdown').length &&
+        !r.of('click').length,
+      r.show,
+    )
+  }
   // What is around a frame counts as well.
   const veil = 'in the page around its frame, something else covers it (a <p>).'
+  let other
+  for (const [name, what, more = {}] of [
+    ['Veils', 'a frame'],
+    ['Veils', 'a frame, for a double click', { count: 2 }],
+    ['Deep', 'a frame in it'],
+    ['Deep', 'a frame in it, of a tab in the background'],
+  ]) {
+    if (/background/.test(what))
+      other = (await m.call('open_tab', { url: site.url('/page?title=Over+it'), active: true })).json.tabId
+    r = await on('button', name, more)
+    ok(
+      `places: a click is refused if the page around has something over the frame as the pointer comes: on what is in ${what}`,
+      r.isError &&
+        r.text.includes(`as the pointer came over it, that changed what is there: ${veil}`) &&
+        !r.of('click').length,
+      r.show,
+    )
+  }
+  await m.call('close_tab', { tabId: other })
+  await m.call('browser_api', { method: 'tabs.update', args: [tabId, { active: true }] })
+  r = await on('button', 'Veils when clicked', { count: 2 })
+  ok(
+    'places: ...and if its first click covers it, a double click gets no second one',
+    same(r.of('click'), [['Veils when clicked']]) &&
+      r.json?.done.endsWith(`The second wasn't sent: ${veil.slice(0, -1)}`),
+    r.show,
+  )
   for (const [tool, refused] of [
     ['click', "wasn't clicked"],
     ['hover', "the pointer wasn't put over"],

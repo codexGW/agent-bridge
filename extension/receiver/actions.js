@@ -16,6 +16,7 @@
       textContentOf,
       collapse,
       clip,
+      INTERACTIVE,
     } = outline
     // ---------- actions ----------
     // Checks and single steps for click, type, select_option, set_checked and
@@ -130,7 +131,10 @@
     const OWN_CLICK =
       ':any-link, audio[controls], button, details, embed, iframe, img[usemap], input, label, select, textarea, video[controls]'
     // What else does in anything that can be clicked, such as a row of a table.
-    const OWN_TOO = '[onclick], [role=button], [tabindex]:not([tabindex^="-"])'
+    const OWN_TOO = [
+      ...['[onclick]', '[tabindex]:not([tabindex^="-"])'],
+      ...[...INTERACTIVE].map((role) => `[role~=${role} i]`),
+    ].join()
     // The innermost element at a point of the visible area, in shadow trees too.
     function elementAt(x, y) {
       let hit = document.elementFromPoint(x, y)
@@ -141,14 +145,17 @@
       }
       return hit
     }
-    // How a click on a node gets to the element: the node is it or in it (taken: what in it
-    // takes the click for itself), or in a label that passes the click on. Null if it doesn't.
+    // How a click on a node gets to the element: the node is it or in it, or in a label that
+    // passes the click on. taken: the first on the way there that takes it for itself. Null if
+    // it doesn't get there.
     function wayTo(el, node) {
       let taken = null
+      let kept = false // whether a label won't pass it on
       for (let n = node, i = 0; el && n && i < 10_000; n = parentOf(n), i++) {
         if (n === el) return { taken }
-        if (n.localName === 'label' && n.control === el && !taken?.matches(OWN_CLICK)) return { label: n }
-        if (n.matches(OWN_CLICK) || (!taken && n.matches(OWN_TOO))) taken = n
+        if (n.localName === 'label' && n.control === el && !kept) return { label: n, taken }
+        kept ||= n.matches(OWN_CLICK)
+        if (!taken && (kept || n.matches(OWN_TOO))) taken = n
       }
       return null
     }
@@ -716,6 +723,7 @@
       screenY: y + (window.mozInnerScreenY ?? 0),
       button: 0,
     })
+    const overIt = (why) => `as the pointer came over it, that changed what is there: ${why}`
     // Has the pointer come over an element, where a click is to go. That may change what is
     // there: then it is aimed at anew, but not at a control in it that only came up for this.
     async function comeOver(el, at) {
@@ -730,7 +738,8 @@
         found = hitCheck(el, { at, taker })
         changed = found.why ?? now.why ?? 'it moves away each time'
       }
-      return changed ? { why: `as the pointer came over it, that changed what is there: ${changed}` } : found
+      if (!el.isConnected) return { why: 'as the pointer came over it, it left the page', left: true }
+      return changed ? { why: overIt(changed) } : found
     }
     const RAW_STEPS = {
       // Into view, with a point of it (at) if one is asked for. unless: not if the pointer
@@ -844,7 +853,9 @@
           return { applied: true }
         }),
       // The pointer over the element, where a click would go, by the events a mouse gives.
-      hover: async (el, { at }) => {
+      // press: it is to be pressed there next (pointerClick, over).
+      hover: async (el, { at, press }) => {
+        if (press) return { ...plain(await comeOver(el, at)), ratio: devicePixelRatio }
         const found = hitCheck(el, { at })
         if (found.why) return { refused: found.why }
         await moveTo(elementAt(found.x, found.y), eventAt(found))
@@ -869,10 +880,11 @@
       // event is sent. second: a double click's second click, with its
       // detail 2 and the dblclick after it, sent at the point the first used
       // (point) to whatever is there by then, with no hover first; its
-      // element (el) may have left the page, and is then null.
+      // element (el) may have left the page, and is then null. over: where a
+      // hover step has had the pointer come over the element already.
       pointerClick: async (
         el,
-        { force = false, at: spot, button = 'left', modifiers = [], second = false, point = null } = {},
+        { force = false, at: spot, button = 'left', modifiers = [], second = false, point = null, over } = {},
       ) => {
         const doc = el?.ownerDocument ?? document
         const win = doc.defaultView
@@ -897,9 +909,10 @@
           await moveTo(el, eventAt(found))
           await nextTask()
         } else if (!second) {
-          found = await comeOver(el, spot)
-          if (!el.isConnected) return { stale: true }
-          if (found.why) return { refused: found.why }
+          found = over
+            ? hitCheck(el, { point: over, taker: reg.elementOf(over.taken) ?? null })
+            : await comeOver(el, spot)
+          if (found.why) return { refused: over ? overIt(found.why) : found.why, left: found.left }
         }
         const { x, y, where } = found
         const BUTTON = { left: 0, middle: 1, right: 2 }
@@ -1075,7 +1088,7 @@
         }
         const base = {
           pressCancelled: !pointerDown || !mouseDown,
-          point: { x, y },
+          point: { x, y, ratio: devicePixelRatio },
           where,
           ...(contextMenu ? { contextMenu } : {}),
         }
