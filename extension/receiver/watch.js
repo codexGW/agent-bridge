@@ -150,8 +150,9 @@
   // a hundred additions one by one the first asks for a frame at once, which doesn't fit.
   //
   // Bitwarden's one observer asks for a timer of half a second once anything came, and for no
-  // more until that has come. It also asks for a timer each time that a popover or a dialog
-  // opens, and as a mouse button is released, once it has found a form that it could fill in.
+  // more until that has come. It asks for another one at each change in a shadow tree that it has
+  // found, whatever that is. It also asks for a timer each time that a popover or a dialog opens,
+  // and as a mouse button is released, once it has found a form that it could fill in.
   function createOthers(clock) {
     let on = {} // which of them are at work in this page: { blocker, vault }
     let seen = false // whether uBlock Origin was seen at work in it
@@ -191,13 +192,16 @@
       const its = (scanning = {})
       clock.setTimeout(() => scanning === its && (scanning = null), 500)
     }
-    // Whether Bitwarden asks at that. The first time that it is told of a change at another
-    // address it doesn't, and waits no longer.
-    function scans(list) {
-      if (list.every((r) => r.attributeName === 'class')) return false
+    // Whether that is in a shadow tree, of which uBlock Origin isn't told.
+    const inside = ({ target }) => target.getRootNode() instanceof ShadowRoot
+    // Whether Bitwarden asks for its half second at that, and whether it may ask for the other
+    // timer: the page may have shadow trees that it hasn't found. The first time that it is told
+    // of a change at another address it asks for neither, and waits no longer.
+    function checks(list, deep) {
+      if (!on.vault || !(deep || list.some((r) => r.attributeName !== 'class'))) return [false, false]
       const moved = address !== document.URL
       if (moved) ((address = document.URL), (scanning = null))
-      return !moved && !scanning && comes(list)
+      return moved ? [false, false] : [!scanning && comes(list), deep]
     }
     // Goes on as uBlock Origin does, once its frame has come or its 20 seconds are over.
     function drawn(over) {
@@ -244,38 +248,40 @@
       deafen: () => listeners.forEach(([to, ...listener]) => to.removeEventListener(...listener)),
       // The first observer is told of a change.
       told(list) {
-        const looks = !!on.blocker && !looking && list.some((r) => r.type === 'childList')
-        const reads = on.blocker && news(list) && !reading
-        round = { before: count(), looks, reads, scans: !!on.vault && scans(list) }
+        const outer = list.filter((r) => !inside(r))
+        const looks = !!on.blocker && !looking && outer.some((r) => r.type === 'childList')
+        const reads = on.blocker && news(outer) && !reading
+        const [scans, deep] = checks(list, outer.length < list.length)
+        round = { before: count(), looks, reads, scans, deep }
         if (looks) clock.setTimeout(() => (between = count()), 1)
       },
       // The last one is.
       heard(list) {
-        // It isn't told of shadow trees, but Bitwarden may be.
-        if (!round) return on.vault && comes(list) && scan()
-        const { before, looks, scans } = round
+        if (!round) return
+        const { before, looks, scans, deep } = round
         const [timers, frames] = since(before)
         const reads = round.reads && timers > looks + scans && frames > 0
         round = null
-        const fits = frames === +reads && timers - reads <= looks + scans
+        const vaults = scans + deep // Bitwarden's timers, at most
+        const fits = frames === +reads && timers - reads <= looks + vaults
         if (fits) clock.leaveOut(timers + frames)
         if (reads) {
           reading = true
           drawn(() => (reading = false))
         }
-        if (on.vault && comes(list) && timers > (scans ? 0 : looks + reads)) scan()
+        if (on.vault && comes(list) && timers > (scans ? 0 : looks + reads + deep)) scan()
         // Without a timer uBlock Origin didn't ask: it waits already, or isn't at work here.
         if (!looks || !timers) return
         // If it was waiting already, it asked for less and the page made up for that. And
         // one timer alone may be the page's, unless it was seen at work there.
-        doubt = timers > scans && (looking === null || !(reads || seen))
+        doubt = timers > vaults && (looking === null || !(reads || seen))
         looking = true
         clock.setTimeout(() => {
           const step = since(between)
           if (step.every((n) => n === 1)) {
             clock.leaveOut(2)
             seen = true
-          } else if (fits) clock.leaveOut(scans - timers - frames)
+          } else if (fits) clock.leaveOut(Math.min(vaults, timers) - timers - frames)
           doubt = false
           drawn(() => (looking = false))
         }, 1)
@@ -319,10 +325,11 @@
       told = true
       if (!first || !(blocker || vault)) return
       first.told = others.told
-      // Like uBlock Origin's own two, so of shadow trees it isn't told either.
-      const names = { attributeFilter: ['class', 'id'], attributeOldValue: true }
-      first.mo.observe(document, { subtree: true, childList: true, ...names })
-      if (vault) others.listen()
+      const tree = { subtree: true, childList: true }
+      first.mo.observe(document, { ...tree, attributeFilter: ['class', 'id'], attributeOldValue: true })
+      if (!vault) return
+      for (const root of watching.roots) first.mo.observe(root, { ...tree, attributes: true })
+      others.listen()
     }
     function unwatch() {
       if (!told) return

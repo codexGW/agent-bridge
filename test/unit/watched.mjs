@@ -80,21 +80,23 @@ export function ublock({ timer, noTimer, frame, noFrame }, had = []) {
 }
 
 // What Bitwarden 2026.11 does in a page while someone is signed in. It looks for shadow roots
-// half a second after anything came, but not after the first change at another address. It has
-// one timer hold back what it does at the next clicks, once it found a form to fill in, and
-// asks for one as a popover or a dialog opens.
-export function bitwarden({ timer, noTimer, document, dialog }, { form = true } = {}) {
-  let [at, scan, held] = [document.URL]
+// half a second after anything came, and through the page a moment after the last change in one,
+// but not at the first change at another address. It has one timer hold back what it does at the
+// next clicks, once it found a form to fill in, and asks for one as a popover or a dialog opens.
+export function bitwarden({ timer, noTimer, document, dialog, roots }, { form = true } = {}) {
+  let [at, scan, held, check] = [document.URL]
   const over = () => (scan = undefined)
   const hold = () => (held ??= timer(() => (held = undefined), 150))
   if (form) for (const type of ['click', 'mouseup']) document.addEventListener(type, hold)
   dialog.addEventListener('toggle', ({ newState }) => newState === 'open' && timer(() => {}, 100))
-  return [
-    (list) => {
-      if (at !== document.URL) return ((at = document.URL), noTimer(scan), over())
-      if (list.some((r) => r.addedNodes.length)) scan ??= timer(over, 500)
-    },
-  ]
+  function hears(list) {
+    if (list.every((r) => r.attributeName === 'class' && r.target.getRootNode() === document)) return
+    if (at !== document.URL) return ((at = document.URL), noTimer(scan), over())
+    if (list.some((r) => r.target.getRootNode() !== document))
+      (noTimer(check), (check = timer(() => {}, 300)))
+    if (list.some((r) => r.addedNodes.length)) scan ??= timer(over, 500)
+  }
+  return [[hears, document, ...roots]]
 }
 
 // A page with the real script that watches it, on the test's clock. Its DOM changes when
@@ -102,7 +104,7 @@ export function bitwarden({ timer, noTimer, document, dialog }, { form = true } 
 // after delay(ms), and the frames when it is drawn. alive: whether it is still there.
 // hidden: whether its tab isn't shown. say: what it tells the background. others: what else
 // watches the page, if that came in with the add-on there: gives what each does as it hears
-// of a change, or that and the root it watches. cancelled: of each timer cancelled, how long
+// of a change, or that and the roots it watches. cancelled: of each timer cancelled, how long
 // it still had. signedIn: whether someone is signed in to Bitwarden, if that is on.
 export function watchedPage({
   delay = (ms) => ms,
@@ -159,11 +161,16 @@ export function watchedPage({
     MutationObserver: class {
       constructor(fn) {
         const nth = ++made
-        this.observe = (root, { attributeFilter: only, attributeOldValue: old } = {}) =>
-          observers.set(this, { nth, fn, only, old, roots: [...(observers.get(this)?.roots ?? []), root] })
+        this.observe = (root, how = {}) => {
+          if (!observers.has(this)) observers.set(this, { nth, fn, roots: new Map() })
+          observers.get(this).roots.set(root, how)
+        }
       }
       disconnect = () => observers.delete(this)
       takeRecords = () => []
+    },
+    ShadowRoot: class {
+      static [Symbol.hasInstance] = (root) => root !== document
     },
   })
   const asks = {
@@ -173,11 +180,15 @@ export function watchedPage({
     noFrame: world.cancelAnimationFrame,
     document,
     dialog,
+    roots: [...shadowRootsIn(document).roots],
   }
   if (others) {
     runInContext(starter, world)
-    for (const [hears, root = document] of others(asks).map((other) => [other].flat()))
-      new world.MutationObserver(hears).observe(root)
+    for (const other of others(asks)) {
+      const [hears, ...trees] = [other].flat()
+      const mo = new world.MutationObserver(hears)
+      for (const root of trees.length ? trees : [document]) mo.observe(root, { attributes: true })
+    }
   }
   runInContext(watcher, world)
   const el = { addEventListener() {}, removeEventListener() {} }
@@ -208,23 +219,31 @@ export function watchedPage({
           l.fn(event)
         }
     },
-    // Those who watch the tree of that root hear of changes, in the order they were made: of
-    // a new element, unless the records say otherwise. value: what an attribute has now.
+    // Those who watch the page, or a shadow tree by its root, hear of changes there, in the order
+    // they were made: of a new element, unless the records say otherwise. value: what an
+    // attribute has now.
     change(changes = { addedNodes: [node()] }, times = 1) {
       const all = Array(times).fill(changes).flat()
-      const { root = document } = all[0]
-      const records = all.map(({ value = null, ...more }) => ({
-        ...{ type: 'childList', addedNodes: [], target: { getAttribute: () => value } },
+      const records = all.map(({ value = null, root = document, ...more }) => ({
+        ...{ type: 'childList', addedNodes: [] },
         ...more,
+        target: Object.assign(more.target ?? { getAttribute: () => value }, { getRootNode: () => root }),
       }))
-      const told = [...observers.values()].filter(({ roots }) => roots.includes(root))
-      for (const { fn, only, old } of told.sort((a, b) => a.nth - b.nth)) {
-        const its = records.filter((r) => r.type !== 'attributes' || !only || only.includes(r.attributeName))
-        if (its.length) fn(its.map((r) => (old ? r : { ...r, oldValue: null })))
+      for (const { fn, roots } of [...observers.values()].sort((a, b) => a.nth - b.nth)) {
+        const its = records.filter(({ type, attributeName, target }) => {
+          const { attributes, attributeFilter = attributes && [attributeName] } =
+            roots.get(target.getRootNode()) ?? {}
+          return (
+            roots.has(target.getRootNode()) &&
+            (type !== 'attributes' || attributeFilter?.includes(attributeName))
+          )
+        })
+        const old = (r) => roots.get(r.target.getRootNode()).attributeOldValue
+        if (its.length) fn(its.map((r) => (old(r) ? r : { ...r, oldValue: null })))
       }
     },
     cancelled,
-    watched: () => [...observers.values()].flatMap(({ roots }) => roots),
+    watched: () => [...observers.values()].flatMap(({ roots }) => [...roots.keys()]),
     draw() {
       const due = [...frames.values()]
       frames.clear()

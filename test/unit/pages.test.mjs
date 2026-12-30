@@ -572,8 +572,12 @@ const steps =
 // a change, before those of uBlock Origin or after them.
 const asks = (page) => page.timer(none, 100)
 const frame = (page) => page.frame(none)
-const own = (asks, root) => (page) => [[() => asks(page), root]]
-const besides = (asks, root) => (page) => [...own(asks, root)(page), ...ublock(page)]
+const own =
+  (asks, ...roots) =>
+  (page) => [[() => asks(page), ...roots]]
+const besides =
+  (asks, ...roots) =>
+  (page) => [...own(asks, ...roots)(page), ...ublock(page)]
 const after = (asks) => (page) => [...ublock(page), ...own(asks)(page)]
 
 test("what uBlock Origin asks for as a page changes isn't the page's, but all else is", (t) => {
@@ -768,26 +772,38 @@ test("what Bitwarden asks for as a page changes isn't the page's, but all else i
   const opens = event('toggle', { newState: 'open' })
   const often = all(...[0, 100, 499.5, 501.5, 700, 1200].map((ms) => later(ms, news)))
   const together = (page) => [...ublock(page), ...bitwarden(page)]
+  // In a shadow tree it hears of any change, and asks for a timer each time.
+  const root = {}
+  const inside =
+    (...changes) =>
+    (page) =>
+      page.change(changes.map((change) => ({ ...change, root })))
+  const [comes, styled] = [{ addedNodes: [node()] }, set('style')]
+  const deep = all(...[0, 100, 499.5, 501.5, 700].map((ms) => later(ms, inside(comes, styled))))
   // It is known to have waited for nothing in the minute before.
-  const alone = { others: bitwarden, blocker: false, vault: true, ready: news }
-  const besides = { others: together, vault: true, ready: news }
+  const alone = { others: bitwarden, blocker: false, vault: true, ready: news, root }
+  const besides = { ...alone, others: together, blocker: true }
   for (const how of [alone, besides])
     for (const held of [false, true])
       for (const idle of [30, 61])
         for (const act of [
           ...[news, text, gone, names('new'), often, click, opens],
           all(click, later(20, news), later(40, opens)),
+          ...[inside(comes), inside({}), inside(set('class', 'new')), inside(styled), deep],
+          all(news, inside(styled), later(100, all(inside(comes), gone))),
+          (page) => page.change([comes, set('class', 'new'), { ...comes, root }, { ...styled, root }]),
           // Not at the first change at another address, and then at once.
           all(news, later(100, all(moves, news)), later(200, news)),
           all(moves, gone, news),
+          all(moves, inside(styled), inside(comes)),
         ])
           assert.deepEqual(due(t, act, { ...how, held, idle }), [], `${act} ${held} ${idle}`)
 
   // The page's own is due, as an observer of its own asks before Bitwarden's or after it, or
   // as something else does.
-  const mine = (how, asks, root) => ({
+  const mine = (how, asks, ...roots) => ({
     ...how,
-    others: (page) => [...own(asks, root)(page), ...how.others(page), ...own(asks, root)(page)],
+    others: (page) => [...own(asks, ...roots)(page), ...how.others(page), ...own(asks, ...roots)(page)],
   })
   const once = (how, asks) => ({ ...how, others: (page) => [...own(asks)(page), ...how.others(page)] })
   const listens = (how, type, on) => ({
@@ -803,6 +819,9 @@ test("what Bitwarden asks for as a page changes isn't the page's, but all else i
       for (const wants of [asks, frame, all(asks, frame)])
         for (const own of [mine, once])
           assert.deepEqual(due(t, act, own(how, wants)).slice(0, 2), [0, 500], `${act} ${wants}`)
+    for (const act of [inside(comes), inside(styled), all(moves, inside(styled))])
+      for (const wants of [asks, frame, all(asks, frame)])
+        assert.deepEqual(due(t, act, mine(how, wants, root)), [0, 500], `${act} ${wants}`)
     for (const act of [
       all(asks, news),
       all(news, asks),
@@ -825,6 +844,7 @@ test("what Bitwarden asks for as a page changes isn't the page's, but all else i
     for (const [act, n] of [
       [all(news, later(400, news)), 2],
       [all(news, later(400, text)), 2],
+      [all(inside(comes), later(400, news)), 1],
     ]) {
       times = 0
       assert.deepEqual(due(t, act, { ...once(how, nth(n)), ready: undefined }), [400, 900], `${act}`)
@@ -845,14 +865,17 @@ test("a timer isn't taken for one of Bitwarden's where that has none", (t) => {
   for (const act of [gone, names('new'), all(moved, news)])
     assert.deepEqual(due(t, act, how), [0, 500], `${act}`)
   // For half a second it may be waiting: after nobody looked for over a minute, in which the
-  // page asked for something, and as something came in a shadow tree, of which it may know.
+  // page asked for something.
   const waits = { ...how, others: (page) => [...own(asks)(page), ...bitwarden(page)] }
   assert.deepEqual(due(t, news, { ...waits, unseen: asks }), [0, 500])
   assert.deepEqual(due(t, later(501, news), { ...how, unseen: asks }), [])
+  // In a shadow tree too, one of the page's isn't told from one of Bitwarden's.
   const root = {}
-  const inside = (page) => page.change({ addedNodes: [node()], root })
-  assert.deepEqual(due(t, all(inside, later(400, news)), { ...how, root }), [400, 900])
-  assert.deepEqual(due(t, all(inside, later(501, news)), { ...how, root }), [])
+  const inside = (page) => page.change({ ...set('style'), root })
+  const deep = { ...how, others: own(asks, root), root }
+  assert.deepEqual(due(t, inside, deep), [])
+  for (const more of [{ signedIn: false }, { vault: false }, { others: own(all(asks, asks), root) }])
+    assert.deepEqual(due(t, inside, { ...deep, ...more }), [0, 500], JSON.stringify(more))
 })
 
 test('a page is waited for no longer than it takes to tell what is its own', (t) => {
