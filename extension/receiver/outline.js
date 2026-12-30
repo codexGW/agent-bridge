@@ -126,6 +126,8 @@
   // What these hold is their first value, or for browsers that can't play them.
   const CLOSED = new Set(['textarea', 'video', 'audio'])
   const isClosed = (el, tag = tagOf(el)) => CLOSED.has(tag) && spaceOf(el) === HTML
+  const isPlayer = (el, tag) =>
+    (tag === 'video' || tag === 'audio') && spaceOf(el) === HTML && has(el, 'controls')
   // Controls, whatever role the page gives them; <a href> too.
   const NATIVE = new Set(['button', 'input', 'select', 'summary', 'textarea'])
   // The attributes that say something of any element. Most have none of them, which one
@@ -137,7 +139,8 @@
   const GRID_PARTS = new Set(['row', 'cell', 'gridcell', 'columnheader', 'rowheader'])
 
   function implicitRole(el) {
-    switch (tagOf(el)) {
+    const tag = tagOf(el)
+    switch (tag) {
       case 'a':
       case 'area':
         return has(el, 'href') ? 'link' : 'generic'
@@ -227,9 +230,8 @@
       case 'embed':
         return 'Iframe'
       case 'video':
-        return has(el, 'controls') ? 'video' : 'generic'
       case 'audio':
-        return has(el, 'controls') ? 'audio' : 'generic'
+        return isPlayer(el, tag) ? tag : 'generic'
       case 'label':
         return 'LabelText'
       case 'p':
@@ -729,6 +731,7 @@
         editable ||
         (!top &&
           (NATIVE.has(tag) ||
+            isPlayer(el, tag) ||
             (tag === 'a' && has(el, 'href')) ||
             (!plain &&
               (has(el, 'onclick') ||

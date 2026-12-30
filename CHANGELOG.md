@@ -39,8 +39,9 @@
   the whole snapshot fail.
 - Name an element by its own label too if its `aria-labelledby` lists the
   element itself, as in "Delete Plan.pdf".
-- List a `<video>` or `<audio>` that has controls in snapshots, and leave out
-  what it holds for browsers that can't play it.
+- List a `<video>` or `<audio>` that has controls in snapshots, whatever role
+  the page gives it, and leave out what it holds for browsers that can't play
+  it.
 - Say in the result when what was set could be read back only right after, as
   its page had gone on to another one by the time it was done.
 - Leave out of `network_requests` what the browser still asks for, such as an
