@@ -244,8 +244,8 @@
       // would tell of it may never come: a page can cancel all there are.
       anew: () => (doubt = false),
       are: (those) => (on = those),
-      listen: () => listeners.forEach(([to, ...listener]) => to.addEventListener(...listener)),
-      deafen: () => listeners.forEach(([to, ...listener]) => to.removeEventListener(...listener)),
+      listen: () => listeners.forEach(([to, ...listener]) => to?.addEventListener(...listener)),
+      deafen: () => listeners.forEach(([to, ...listener]) => to?.removeEventListener(...listener)),
       // The first observer is told of a change.
       told(list) {
         const outer = list.filter((r) => !inside(r))
@@ -290,8 +290,8 @@
   }
   // How the page is getting on: what its DOM did, shadow trees included, open and closed,
   // and what it asked for. One observer watches the document and every shadow root a
-  // bounded walk finds, until nobody has asked for a minute: what the add-ons above wait for
-  // is known then as the next action begins.
+  // bounded walk finds, from when the page is first read until nobody has asked for a minute:
+  // what the add-ons above wait for is known then as an action begins.
   function createPulse(clock, shadowRootsIn) {
     const MAX_CHANGES = 10_000 // past that the page counts as busy
     const first = globalThis.__agentBridgeFirst // told of a change before all others, where it is
@@ -343,6 +343,14 @@
       unwatch()
       watching = null
     }
+    // For another minute, anew or as before. on: which of the two add-ons are at work.
+    function watch(on, anew) {
+      others.are(on)
+      if (anew || !watching) start(on)
+      clock.clearTimeout(quit)
+      quit = clock.setTimeout(stop, 60_000)
+    }
+    watch({ blocker: true, vault: signedIn() })
     // A shadow root attached since the start (to an element already there) is no
     // mutation of the trees watched. null if that can't be told.
     function newRoot() {
@@ -384,11 +392,7 @@
       blocker = false,
       vault = false,
     } = {}) {
-      const on = { blocker, vault: vault && signedIn() }
-      others.are(on)
-      if (fresh || !watching) start(on)
-      clock.clearTimeout(quit)
-      quit = clock.setTimeout(stop, 60_000)
+      watch({ blocker, vault: vault && signedIn() }, fresh)
       if (began) ((framed = frame), halfSecond(() => (rested = Math.max(rested, began))))
       const last = asked
       asked = clock.asked()

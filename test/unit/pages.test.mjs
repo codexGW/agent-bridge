@@ -174,7 +174,7 @@ test('ambiguous dialogs warn on read and timeout, and a later definite match sto
 })
 
 // The isolated world of a page, with the scripts that are put there in their order.
-function isolated(more) {
+function isolated({ document = { documentElement: { scrollWidth: 800 } }, ...more } = {}) {
   const listeners = []
   const events = {}
   const sent = []
@@ -189,10 +189,15 @@ function isolated(more) {
     ...classes,
     browser: { runtime },
     crypto,
-    document: { documentElement: { scrollWidth: 800 } },
+    document: Object.assign(document, { createTreeWalker: () => ({}) }),
+    ...{ navigator: {}, NodeFilter: {} },
     visualViewport: { width: 600, height: 400 },
     performance: { now: () => Date.now() },
     ...{ setTimeout: () => 0, clearTimeout() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {} },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
     addEventListener: (type, handler) => {
       events[type] = handler
     },
@@ -852,6 +857,24 @@ test("what Bitwarden asks for as a page changes isn't the page's, but all else i
   }
 })
 
+test('what the two add-ons wait for is known from when a page is first read on', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const others = (page) => [...ublock(page), ...bitwarden(page)]
+  for (const held of [false, true]) {
+    // Something was asked for before the first action, and both add-ons were seen at work.
+    const how = { held, others, vault: true, idle: 3, unseen: asks }
+    assert.deepEqual(due(t, news, how), [])
+    assert.deepEqual(due(t, gone, { ...how, unseen: news, ago: 3 }), [])
+    // They still wait, so one timer is the page's.
+    let times = 0
+    const besides = own((page) => ++times === 2 && asks(page))
+    const more = { others: (page) => [...besides(page), ...others(page)], unseen: news }
+    assert.deepEqual(due(t, news, { ...how, ...more }), [0, held ? 1000 : 500])
+    // After a minute that isn't known any more.
+    assert.deepEqual(due(t, news, { ...how, idle: 60 }).slice(0, 1), [0])
+  }
+})
+
 test("a timer isn't taken for one of Bitwarden's where that has none", (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const how = { others: own(asks), blocker: false, vault: true, ready: none }
@@ -909,10 +932,10 @@ test('a page tells once that it has changed, wherever, each time it is asked to'
   page.change()
   assert.deepEqual(said, [])
   for (let i = 1; i <= 2; i++) {
+    const before = page.watched()
     page.tell()
     page.tell()
-    assert.equal(page.watched().length, 2, 'the document and the shadow tree, once')
-    assert.ok(page.watched().includes(tree))
+    assert.deepEqual(page.watched(), [...before, page.document, tree], 'once')
     page.change()
     page.change()
     assert.deepEqual(said, Array(i).fill('changed'))
