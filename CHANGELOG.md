@@ -15,7 +15,10 @@
 - Answer a click at once when its page gives way to another in the middle of
   it, as one that goes on at the press. That took five seconds until now, and
   could end in an error.
-- Keep the refs of a page that sends itself the event of one that leaves.
+- Say of such a click that it was asked for, not that it was made. Its page left
+  before it told of that, and may not have got it.
+- Keep the refs of a page that comes back at once after it left, or that only
+  sends itself the event of one that leaves.
 - Say that a tab was unloaded, and had to be loaded first, also when the page
   comes back in the same reply.
 

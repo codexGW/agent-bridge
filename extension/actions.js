@@ -564,8 +564,10 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         return e.message
       },
     )
-  // A page that went away didn't say where they were.
-  const eventsAt = ({ where }) => `synthetic pointer and mouse events${where ? ` ${where}` : ''}`
+  const eventsAt = ({ where }) => `synthetic pointer and mouse events ${where}`
+  // A page that went away in the middle of a click may have got all of its events, some or none.
+  const askedFor = (click, ref) =>
+    `asked for a ${click} on ${ref}; its page went away before it said whether the element got it`
 
   // What a synthetic right click's contextmenu came to.
   const CONTEXT_MENU = {
@@ -617,9 +619,13 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     const { pc, observed } = await clickAndWatch(a, going, events, g.given)
     const after =
       g.button === 'right' && g.modifiers.includes('Shift') ? 'then an auxclick' : AFTER_PRESS[g.button]
+    const kind = `${g.button === 'left' ? '' : `${g.button}-`}click`
+    const it = `${ref}${heldOf(g)}`
     return {
       tabId: a.tabId,
-      done: `${g.button === 'left' ? 'clicked' : `${g.button}-clicked`} ${ref}${heldOf(g)}: ${eventsAt(pc)}, ${after}${force ? ', all sent to the element itself (force)' : ''}${pc.gone ? '; the page went away before it said how they went' : ''}`,
+      done: pc.gone
+        ? askedFor(kind, it)
+        : `${kind}ed ${it}: ${eventsAt(pc)}, ${after}${force ? ', all sent to the element itself (force)' : ''}`,
       verified: false,
       note: CLICK_NOTE,
       ...clickFacts(pc),
@@ -789,7 +795,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     if (!second) {
       return {
         tabId: a.tabId,
-        done: `${asked}; sent one press and release of the two, ${how}: ${went(first, 'first')}. The second wasn't sent${stopped ? `: ${stopped}` : ''}`,
+        done: `${asked}; ${first.gone ? '' : `sent one press and release of the two, ${how}: `}${went(first, 'first')}. The second wasn't sent${stopped ? `: ${stopped}` : ''}`,
         ...tail,
         observed,
         ...whereNow,
@@ -808,7 +814,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
       tabId: a.tabId,
       done: both
         ? `double-clicked ${ref}${heldOf(g)}: ${how}, two clicks then a dblclick`
-        : `${asked}; sent two presses and releases, ${how}: ${went(first, 'first')}; ${went(second, 'second')}${dbl}`,
+        : `${asked}; sent ${second.gone ? 'one press and release, and asked for the other' : 'two presses and releases'}, ${how}: ${went(first, 'first')}; ${went(second, 'second')}${dbl}`,
       ...tail,
       ...(Object.keys(secondFacts).length ? { secondClick: secondFacts } : {}),
       ...(second.dblclick === false && !second.clickSkipped
@@ -1043,7 +1049,9 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
         : `${left}; it isn't clicked again. Take a snapshot to see it.`
     return {
       tabId: a.tabId,
-      done: `clicked ${ref} to make it ${state} (${eventsAt(pc)}, then a click)`,
+      done: pc.gone
+        ? askedFor('click', `${ref} to make it ${state}`)
+        : `clicked ${ref} to make it ${state} (${eventsAt(pc)}, then a click)`,
       verified,
       ...(verified ? {} : { note }),
       ...clickFacts(pc),

@@ -154,9 +154,11 @@
   //
   // Bitwarden's one observer asks for a timer of half a second once anything came, and for no
   // more until that has come. It asks for another one at each change in a shadow tree that it has
-  // found, whatever that is. As something scrolls it asks for a timer too, and for a second one if
-  // that is the page, but for fewer within a quarter of a second of the last time.
-  function createOthers(clock) {
+  // found, whatever that is. It goes on watching the root element that the page had at first. As
+  // something scrolls it asks for a timer too, and for a second one if the page is somewhere else
+  // than as it last looked, but for fewer within a quarter of a second of the last time. It
+  // doesn't look at all for 50 ms after that.
+  function createOthers(clock, first) {
     let on = {} // which of them are at work in this page: { blocker, vault }
     let seen = false // whether uBlock Origin was seen at work in it
     let looking // whether the first of its observers waits for its timer or frame, if known
@@ -167,7 +169,8 @@
     const scanning = hold(500) // while Bitwarden waits to look for shadow trees, or may do
     const scrolling = hold(250) // while it may ask for fewer timers as something scrolls
     let address = document.URL // the page's, as it was last told of a change, if that is known
-    let place // where the page was as something last scrolled
+    let places = [] // where the page may have been as Bitwarden last looked
+    let unseen // whether it may have looked before anyone watched here
     let round = null // while observers are told of a change: what had been asked for before
     const count = () => [clock.timers(), clock.frames()]
     const since = ([timers, frames]) => [clock.timers() - timers, clock.frames() - frames]
@@ -211,6 +214,7 @@
     // of a change at another address it asks for neither, and waits no longer.
     function checks(list, deep) {
       if (!on.vault || !(deep || list.some((r) => r.attributeName !== 'class'))) return [false, false]
+      if (first.root?.deref() !== document.documentElement) return [false, deep]
       const last = address
       address = document.URL
       if (last === address) return [!scanning.on() && comes(list), deep]
@@ -232,16 +236,25 @@
       scanning.begin()
       scrolling.begin()
       if (address !== document.URL) address = null
-      place = where()
+      stands()
+      unseen = true
     }
     // Bitwarden hears first that something scrolls. Where the bridge itself scrolled it, what was
-    // asked for from then to right after that is its own, if it is as much as it asks for.
+    // asked for from then to right after that is its own, if it is as much as it asks for: two
+    // only where the page can't have been as it last looked. It may have been at the top or the
+    // end then, however short, if that was before anyone watched.
     const where = () => `${scrollX} ${scrollY}`
+    const stands = () => (places = [where(), ...places.slice(0, 99)])
+    const atAnEnd = () => scrollY <= 0 || scrollY >= globalThis.scrollMaxY - 1
     function scrolls() {
-      const its = place === where() ? 1 : 2
+      const its = places.includes(where()) || (unseen && atAnEnd()) ? 1 : 2
       const asked = clock.timers() - clock.scrolled
-      if (on.vault && asked === its && !scrolling.on()) clock.leaveOut(its)
-      place = where()
+      if (!scrolling.on()) {
+        if (on.vault && asked === its) clock.leaveOut(its)
+        places = []
+        unseen = false
+      }
+      stands()
       scrolling.begin()
     }
     return {
@@ -249,10 +262,10 @@
       // An action begins, for which what was asked for before doesn't count. The timer that
       // would tell of it may never come: a page can cancel all there are.
       anew: () => (doubt = false),
-      // The watch begins, with these at work. unseen: something was asked for since the last one,
+      // The watch begins, with these at work. asked: something was asked for since the last one,
       // which may have been by them.
-      are(those, unseen) {
-        if (unseen || Object.keys(those).some((name) => those[name] && !on[name])) lost()
+      are(those, asked) {
+        if (asked || Object.keys(those).some((name) => those[name] && !on[name])) lost()
         on = { ...those }
       },
       // Only these still are. What one that came on since would do isn't known until the next.
@@ -321,8 +334,8 @@
   function createPulse(clock, shadowRootsIn) {
     const MAX_CHANGES = 10_000 // past that the page counts as busy
     const first = globalThis.__agentBridgeFirst // told of a change before all others, where it is
-    const others = createOthers(clock)
-    let watching = null // { mo, roots, complete, changes, last }
+    const others = createOthers(clock, first)
+    let watching = null // { mo, complete, changes, last } and its shadow roots, as long as they are there
     let told = false // whether its observers are told of changes
     let quit // the timer that ends it
     let asked = -1 // how much the page had asked for by the last pulse, which isn't known at first
@@ -346,7 +359,7 @@
     function signedIn() {
       try {
         const create = own(navigator.credentials?.wrappedJSObject, 'create')
-        return own(create, 'name') === 'createWebAuthnCredential'
+        return typeof create === 'function' && own(create, 'name') === 'createWebAuthnCredential'
       } catch {
         return false
       }
@@ -356,8 +369,9 @@
     function start(on) {
       stop()
       const mo = new MutationObserver(noted)
-      watching = { mo, ...shadowRootsIn(document), changes: 0, last: clock.now() }
-      observe(mo, watching.roots)
+      const { roots, complete } = shadowRootsIn(document)
+      watching = { mo, roots: new WeakSet(roots), complete, changes: 0, last: clock.now() }
+      observe(mo, roots)
       others.are(on, clock.asked() > known)
       told = true
       if (!first || !(on.blocker || on.vault)) return
@@ -365,7 +379,7 @@
       const tree = { subtree: true, childList: true }
       first.mo.observe(document, { ...tree, attributeFilter: ['class', 'id'], attributeOldValue: true })
       if (!on.vault) return
-      for (const root of watching.roots) first.mo.observe(root, { ...tree, attributes: true })
+      for (const root of roots) first.mo.observe(root, { ...tree, attributes: true })
       others.listen()
     }
     function unwatch() {

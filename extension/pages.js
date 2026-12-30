@@ -174,9 +174,6 @@ export function createPages(browser, dialogs = defaultDialogs) {
     refs.forgetDocument(documentId)
   }
 
-  // One that doesn't answer has gone away, for good unless it is in the back/forward cache.
-  const lost = (rec) => rec.suspended || forgetDocument(rec.documentId)
-
   function resume(rec) {
     rec.suspended = false
     refs.resumeDocument(rec.documentId)
@@ -341,7 +338,8 @@ export function createPages(browser, dialogs = defaultDialogs) {
   // One operation in a page. A document that went away throws { gone: true }. Firefox doesn't
   // tell of one that it put into the back/forward cache in the middle of that.
   async function ask(rec, op, args = {}) {
-    const { promise: away, resolve: over } = Promise.withResolvers()
+    const { promise: away, resolve } = Promise.withResolvers()
+    const over = () => resolve({ away: true })
     rec.asked.add(over)
     let reply
     try {
@@ -353,7 +351,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
       reply = await timed(Promise.race([answer, away]), rec.tabId)
     } catch (e) {
       if (e.code) throw e
-      lost(rec)
+      if (!rec.suspended) forgetDocument(rec.documentId)
       throw Object.assign(
         failure(`the page went away while it was being read (${reason(e)}); take a new snapshot`),
         { gone: true },
@@ -361,8 +359,8 @@ export function createPages(browser, dialogs = defaultDialogs) {
     } finally {
       rec.asked.delete(over)
     }
-    if (!reply) {
-      lost(rec)
+    if (!reply || reply.away) {
+      if (!reply) forgetDocument(rec.documentId) // else its pagehide has said what became of it
       throw Object.assign(failure('the page reader is gone (the page went away); take a new snapshot'), {
         gone: true,
       })

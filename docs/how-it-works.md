@@ -234,7 +234,8 @@ input works in background tabs. A page may ignore untrusted events. `force`
 directs synthetic clicks to an element even if covered. It cannot be combined
 with `real`.
 
-- `done` describes the steps taken, including interruptions.
+- `done` describes the steps taken, including interruptions. Of a click whose
+  page left before it told of that, it says that it was asked for, not made.
 - `verified` reports a state readback where available. For example,
   `upload_file` checks names and sizes on the file input. Server receipt is a
   separate question. With `snapshot` the state is read again once the page is
@@ -340,20 +341,24 @@ frames in fixed patterns: some as the mutation observers are told of a change,
 and uBlock Origin some more a millisecond later. Firefox tells observers in the
 order they were made. `first.js` makes one before all others and `watch.js` one
 after them, so that what the observers in between ask for can be counted.
-Bitwarden also asks for a timer or two as something scrolls. Those are counted
-where the bridge itself scrolls it, from right before that until the page has
-heard of it. Only what fits the patterns is left out, at something that the two
-look at. What the page asks for itself there is waited for. So is what other
-add-ons ask for, and what these two do in other ways: uBlock Origin as a page
-adds a hundred things or more one by one, and Bitwarden at a click in a page
-with a form that it could fill in, for each field of one as that comes into
-view, and as a popover or a dialog opens that it has come across.
+Bitwarden also asks for a timer as something scrolls, and for a second one if
+the page is somewhere else than as it last looked. Those are counted where the
+bridge itself scrolls it, from right before that until the page has heard of
+it. If the page may have been in the same place as Bitwarden last looked, only
+one is left out. Only what fits the patterns is left out, at something that the
+two look at. What the page asks for itself there is waited for. So is what
+other add-ons ask for, and what these two do in other ways: uBlock Origin as a
+page adds a hundred things or more one by one, and Bitwarden at a click in a
+page with a form that it could fill in, for each field of one as that comes
+into view, and as a popover or a dialog opens that it has come across.
 
-Bitwarden does this only while someone is signed in, on https pages and at
-`localhost`. It puts functions of its own in place of the browser's for
-passkeys there, and is taken to be at work where the name of one says so. If
-passkeys are turned off in its settings none does, so all it asks for counts as
-the page's.
+Bitwarden does this only while someone is signed in. On https pages and at
+`localhost` it puts functions of its own in place of the browser's for passkeys
+then, and is taken to be at work where the name of one says so. On other pages,
+or if passkeys are turned off in its settings, all that it asks for counts as
+the page's. It goes on watching the root element that a page had at first. Once
+that has another one, the half second asked for as something comes there counts
+as the page's too.
 
 Some things follow from that. Sometimes only the part a millisecond later tells
 whose the first was: when that is a lone timer, until uBlock Origin was seen at

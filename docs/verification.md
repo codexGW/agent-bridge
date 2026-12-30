@@ -62,10 +62,10 @@ Interactive snapshots must list exactly the marked elements, whatever their
 role, and the bodies of the two editable frames. A row, a calendar day and a
 list item must take a click by ref, and those bodies must take text. Verify
 diff resets, stale refs, cache restoration, a page that leaves in the middle of
-a click, discarded tabs, timeout wording and restart numbering. The suite
-decodes PNG pixels and checks JPEG dimensions, clipping, scaled frames, zoom
-and privileged page restrictions. Local unit tests do not establish these Zen
-results.
+a click, for good or for a moment, discarded tabs, timeout wording and restart
+numbering. The suite decodes PNG pixels and checks JPEG dimensions, clipping,
+scaled frames, zoom and privileged page restrictions. Local unit tests do not
+establish these Zen results.
 
 The action suites compare reported results with page event logs, field values
 and multipart receipts. They grant user scripts only in the disposable profile
@@ -85,41 +85,43 @@ without those add-ons, in the selected tab and in the background, whatever asks
 for the timer: the page itself, a promise, a message, an observer, one that
 asks for a frame too as a text or a class changes, one in a shadow tree, a
 listener that hears of the mouse button's release or of a popover or a new
-dialog that opens, a click that also scrolls a list, or an answer that is
-worked on in two steps, also if it comes while the page is still at work on the
-click. A page that never rests must be watched for half a second and no longer.
-In a background tab a timer must come on time, and an effect that takes two
-frames must be in the reply. Pages and frames whose end comes late or never
-must be read within their limits, and at once on a second look. The wait checks
-change a page in the selected tab and in the background: a text across
-elements, in a shadow tree, in a frame, in one inside a button and at the end
-of a long log, a spinner that goes and a field's value. They measure how long
-after the change the answer comes. A click sent during a wait must go ahead.
-The scroll checks compare each result with the scroll events and positions that
-the page saw, in the selected tab, in the background and in a minimized window.
-They scroll areas in shadow trees and frames, from right to left and from the
-bottom up, and a feed that loads more at its end. The click position checks
-compare what each result says with the element and the point that got the
-events: links that wrap or have no box, cards and rows around a control,
-checkboxes under or without a box beside their labels, what moves, changes or
-goes as the pointer comes, a frame that is covered then or from the start, one
-that is zoomed, and points of a canvas. The pointer checks open menus and tips
-with `hover` and compare what the page hears with a mouse's events, which the
-desktop suite sends for real. The download checks compare each file that a
-result names with what is on disk by then: one from a link, a form, a frame, a
-new tab or a script, one that takes long, one that breaks off and an answer
-with nothing to show. The network suite compares rows with loopback requests,
-including redirects, streams, a WebSocket handshake and service worker traffic.
-It stops the test browser's extension process by PID to verify restart loss
-reporting. The bodies suite compares every response that a page gets, byte for
-byte, and what the server got with what the tool shows: compressed, cached and
-redirected ones, streams, forms, a sign-in, a download and a service worker's.
-It turns bodies off, then the bridge, and reloads the add-on while a response
-is on its way, and the page must get the rest. With bodies on and off it
-compares what a page is told of responses that break off, lack CORS headers,
-are wrongly packed or damaged, or come once a script has signed in. The API
-suite checks browser state, downloaded bytes and clipboard text. Run on the
-isolated test machine; local unit tests do not establish these Zen results.
+dialog that opens, a click that also scrolls a list, a page that has put
+another root element in place of its first, one that turned back at once as it
+came to its end and is scrolled there again, or an answer that is worked on in
+two steps, also if it comes while the page is still at work on the click. A
+page that never rests must be watched for half a second and no longer. In a
+background tab a timer must come on time, and an effect that takes two frames
+must be in the reply. Pages and frames whose end comes late or never must be
+read within their limits, and at once on a second look. The wait checks change
+a page in the selected tab and in the background: a text across elements, in a
+shadow tree, in a frame, in one inside a button and at the end of a long log, a
+spinner that goes and a field's value. They measure how long after the change
+the answer comes. A click sent during a wait must go ahead. The scroll checks
+compare each result with the scroll events and positions that the page saw, in
+the selected tab, in the background and in a minimized window. They scroll
+areas in shadow trees and frames, from right to left and from the bottom up,
+and a feed that loads more at its end. The click position checks compare what
+each result says with the element and the point that got the events: links that
+wrap or have no box, cards and rows around a control, checkboxes under or
+without a box beside their labels, what moves, changes or goes as the pointer
+comes, a frame that is covered then or from the start, one that is zoomed, and
+points of a canvas. The pointer checks open menus and tips with `hover` and
+compare what the page hears with a mouse's events, which the desktop suite
+sends for real. The download checks compare each file that a result names with
+what is on disk by then: one from a link, a form, a frame, a new tab or a
+script, one that takes long, one that breaks off and an answer with nothing to
+show. The network suite compares rows with loopback requests, including
+redirects, streams, a WebSocket handshake and service worker traffic. It stops
+the test browser's extension process by PID to verify restart loss reporting.
+The bodies suite compares every response that a page gets, byte for byte, and
+what the server got with what the tool shows: compressed, cached and redirected
+ones, streams, forms, a sign-in, a download and a service worker's. It turns
+bodies off, then the bridge, and reloads the add-on while a response is on its
+way, and the page must get the rest. With bodies on and off it compares what a
+page is told of responses that break off, lack CORS headers, are wrongly packed
+or damaged, or come once a script has signed in. The API suite checks browser
+state, downloaded bytes and clipboard text. Run on the isolated test machine;
+local unit tests do not establish these Zen results.
 
 Run `ZEN_BIN=/path/to/zen npm run test:desktop` on the same isolated machine.
 Provide Xvfb, Metacity, dbus-run-session, AT-SPI with Python GI, libX11,

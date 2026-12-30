@@ -81,7 +81,8 @@ export function ublock({ timer, noTimer, frame, noFrame }, had = []) {
 
 // What Bitwarden 2026.11 does in a page while someone is signed in. It looks for shadow roots
 // half a second after anything came, and through the page a moment after the last change in one,
-// but not at the first change at another address. As something scrolls it has a timer hold back
+// but not at the first change at another address. It goes on watching the root element that was
+// there as it began. As something scrolls it has a timer hold back
 // the next 50 ms of that, and if the page itself has, or its window's size changed, another one
 // the next 250 ms. It has one hold back what it does at the next clicks, once it found a form to
 // fill in, and asks for one as a popover or a dialog opens.
@@ -103,8 +104,11 @@ export function bitwarden(page, { form = false } = {}) {
   window.addEventListener('resize', moves)
   let [at, scan, check] = [document.URL]
   const over = () => (scan = undefined)
+  const { documentElement } = document
   const untold = ['class', 'style'] // of the attributes of the page itself
-  function hears(list) {
+  function hears(all) {
+    const same = document.documentElement === documentElement
+    const list = all.filter((r) => same || roots.includes(r.target.getRootNode()))
     if (list.every((r) => untold.includes(r.attributeName) && r.target.getRootNode() === document)) return
     if (at !== document.URL) return ((at = document.URL), noTimer(scan), over())
     if (list.some((r) => roots.includes(r.target.getRootNode())))
@@ -158,7 +162,7 @@ export function watchedPage({
   const window = target()
   const world = createContext({
     ...window,
-    ...{ scrollX: 0, scrollY: 0 },
+    ...{ scrollX: 0, scrollY: 0, scrollMaxY: 5000 },
     document,
     navigator: { credentials: { wrappedJSObject: passkeys } },
     performance: { now: () => Date.now() },
@@ -247,9 +251,9 @@ export function watchedPage({
     listening: (type) => [...listeners].filter((l) => l.type === type).length,
     // The page scrolls, or only something in it: by itself, unless the bridge has it do so. All
     // hear of that on the way there.
-    scroll({ page = true, bridge = true } = {}) {
+    scroll({ page = true, bridge = true, to = world.scrollY + 100 } = {}) {
       if (bridge) clock.scrolled = clock.timers()
-      if (page) world.scrollY += 100
+      if (page) world.scrollY = to
       this.fire('scroll', { target: page ? document : area })
       clock.scrolled = undefined
     },

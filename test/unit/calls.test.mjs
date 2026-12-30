@@ -2617,6 +2617,10 @@ test('what a new page does is none of what a click changed', async () => {
   }
 })
 
+// What is said of a click whose page left in the middle of it.
+const UNTOLD =
+  /^asked for a click on e\d+( to make it checked)?; its page went away before it said whether the element got it$/
+
 test('a page that leaves as it is scrolled to what is clicked has been left', async () => {
   for (const [comes, least, most] of [
     [0, 0, 60],
@@ -2634,10 +2638,49 @@ test('a page that leaves as it is scrolled to what is clicked has been left', as
       else comesIn()
     }
     const { result, took } = await act(goes, { step: 'scroll', slow: 20, snapshot: null })
-    assert.equal(/; the page went away before it said how they went$/.test(result.done), !comes)
+    assert.equal(UNTOLD.test(result.done), !comes, result.done)
     assert.equal(result.observed.navigated, true)
     assert.ok(took >= least && took <= most, `${comes}: ${took} ms`)
   }
+})
+
+test('a click whose page left before it told of that is said to be asked for, not made', async () => {
+  const [events, left] = ['synthetic pointer and mouse events at its centre', 'the page went away during']
+  for (const [nth, { method = 'click', ...params }, done] of [
+    [1, { method: 'set_checked', checked: true }, UNTOLD],
+    [1, { button: 'right' }, / a right-click on e\d+; its page went away before it said whether the element/],
+    [
+      1,
+      { modifiers: ['Shift'], force: true },
+      / a click on e\d+ with Shift held \(.*?\); its page went away /,
+    ],
+    [1, { count: 2 }, `; ${left} the first, before it said how its events went. The second wasn't sent`],
+    [
+      2,
+      { count: 2 },
+      `; sent one press and release, and asked for the other, ${events}: the first click went to e…; ${left} the second, before it said how its events went`,
+    ],
+  ]) {
+    documents[10] = 'doc10'
+    web = newPage()
+    page.preflight = field
+    show('Before')
+    await look()
+    let presses = 0
+    during = (name) => {
+      if (name !== 'pointerClick') return
+      if (++presses < nth) return { where: 'at its centre', point: { x: 1, y: 1 } }
+      later(20, () => (leave(), says('pagehide'), arrive('new56'), parse()))
+      return new Promise(() => {})
+    }
+    const { result } = await settled(send(method, { ref, ...params }))
+    during = null
+    assert.match(result.done, /^asked for a /)
+    if (typeof done !== 'string') assert.match(result.done, done)
+    else assert.equal(result.done.replaceAll(ref, 'e…'), `asked for a double click on e…${done}`)
+    assert.equal(result.observed.navigated, true)
+  }
+  documents[10] = 'doc10'
 })
 
 test('what a scroll sets off in a tab that had to be loaded for it is waited for', async () => {
@@ -2666,7 +2709,7 @@ test('a page that is put away in the middle of a step is asked no longer', async
     const goes = () => (leave(), says('pagehide', { persisted }), arrive(`new5${i}`), parse())
     const { result, took } = await act(() => later(20, goes), { slow, snapshot: 'full' })
     assert.ok(took < 1000, `${i}: ${took} ms`)
-    assert.equal(/; the page went away before it said how they went$/.test(result.done), gone, result.done)
+    assert.equal(UNTOLD.test(result.done), gone, result.done)
     assert.equal(result.observed.navigated, true)
     // Its refs hold again once it is back, if it was kept for that.
     documents[10] = 'doc10'
@@ -2685,6 +2728,13 @@ test('a page that is put away in the middle of a step is asked no longer', async
   for (const one of both) assert.equal((await settled(one)).result?.verified, true)
   during = null
   assert.ok(Date.now() - start < 1000, `${Date.now() - start} ms`)
+  // The refs of one hold too that is back before its answer was given up.
+  documents[10] = 'doc10'
+  const returns = () => (says('pagehide', { persisted: true }), later(40, () => says('pageshow')))
+  const { result, took } = await act(() => later(20, returns), { slow: 1e6, snapshot: null })
+  assert.match(result.done, UNTOLD)
+  assert.ok(took < 1000, `${took} ms`)
+  assert.equal((await settled(send('click', { ref }))).error, undefined)
 })
 
 // ---------- wait ----------

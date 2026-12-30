@@ -80,6 +80,26 @@
       addEventListener('scroll', () => scrollY > innerHeight && later(), true)
       return none
     },
+    // It goes to its end, turns back at once, and asks as it is scrolled to its end again.
+    turn() {
+      document.body.append(space())
+      const next = (does) => addEventListener('scroll', does, { capture: true, once: true })
+      return () => {
+        scrollTo(0, 1e6)
+        next(() => (scrollBy(0, -240), next(() => next(later))))
+      }
+    },
+    // It has another root element by then than as it began.
+    root() {
+      setTimeout(() => {
+        const { documentElement: root, head, body } = document
+        const other = document.createElement('html')
+        root.replaceWith(other)
+        other.append(head, body)
+      }, 1000)
+      observe(() => box.checked && later(), { childList: true })
+      return none
+    },
     // The answer is worked on in two steps, of which the first shows nothing.
     answer: () => async () => {
       setTimeout(none)

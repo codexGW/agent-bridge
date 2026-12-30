@@ -629,7 +629,8 @@ function due(t, act, options = {}) {
   if (ready) runs(ready)
   for (let second = 0; second < idle; second++) (draws(1e6) && page.draw(), wait(1000))
   unseen?.(page)
-  wait(1000 * ago)
+  // By steps: what is asked for within one is asked for at its end here.
+  for (let at = 0; at < 1000 * ago; at += 5) wait(5)
   return runs(act)
 }
 const news = (page) => page.change()
@@ -967,6 +968,38 @@ test("what Bitwarden asks for as a page changes isn't the page's, but all else i
         assert.deepEqual(due(t, act, { ...listens(how, its), ...more }), result, `${act}`)
       }
   }
+  // For 50 ms after it looked where the page is it doesn't look again. As the page is back there
+  // after that, it asks for one timer, and another one is the page's. at: when the page is where
+  // it asks for that.
+  const jumps = (...ys) =>
+    all(...ys.map((to, i) => later(20 * i, (page) => page.scroll({ to, bridge: false }))))
+  const to = (y) => (page) => page.scroll({ to: y })
+  const seen = (before) => ({ ready: before, idle: 1 })
+  const unseen = (before) => ({ ready: later(300, jumps(700)), unseen: before, ago: 1 })
+  for (const [name, act, y, at, how] of [
+    ['there', to(500), 500, 0, seen(jumps(500, 400))],
+    ['there, by steps', to(500), 500, 0, seen(jumps(500, 400, 300))],
+    ['elsewhere', to(900), 900, 0, seen(jumps(500, 400))],
+    ['there a second time', all(to(600), later(300, to(500))), 500, 300, seen(jumps(500, 400))],
+    // If nobody watched then, it may have been at an end of the page, or where that is now.
+    ['the end', later(300, to(4999.5)), 4999.5, 300, unseen(jumps(4999.5, 4700))],
+    ['the top', later(300, to(0)), 0, 300, unseen(jumps(0, 100))],
+    ['between', later(300, to(900)), 900, 300, unseen(jumps(4999.5, 400))],
+    ['as it is', later(300, area), 900, 300, unseen(jumps(900))],
+    // ...until it is seen to look.
+    ['the top, later', all(later(300, to(900)), later(600, to(0))), 0, 600, unseen(jumps(800))],
+  ])
+    for (const others of [alone, besides])
+      for (const wants of [none, asks]) {
+        let acts = false
+        const its = (page) => acts && page.place() === y && wants(page)
+        const result = due(
+          t,
+          all(() => (acts = true), act),
+          { ...listens(others, its), ...how },
+        )
+        assert.deepEqual(result, wants === none ? [] : [at, at + 500], `${name} ${wants}`)
+      }
   // It isn't known if it asks for one as the page scrolls by itself, at a click, or as a popover
   // or a dialog opens, so that is waited for.
   const form = { ...alone, others: (page) => bitwarden(page, { form: true }) }
@@ -1063,7 +1096,7 @@ test("a timer isn't taken for one of Bitwarden's where that has none", (t) => {
     ...[{ vault: false }, { off: 50 }],
     ...[
       ...[null, {}, { create: null }, { create() {} }, { create: (() => {}).bind() }],
-      { create: create.bind() },
+      ...[{ create: create.bind() }, { create: { name: create.name } }],
       Object.defineProperty({}, 'create', { get }),
       { create: Object.defineProperty(() => {}, 'name', { get }) },
       { create: new Proxy(create, { getOwnPropertyDescriptor: () => assert.fail('it throws') }) },
@@ -1087,6 +1120,10 @@ test("a timer isn't taken for one of Bitwarden's where that has none", (t) => {
   const moved = (page) => (page.document.URL += '?next')
   for (const act of [gone, names('new'), all(moved, news)])
     assert.deepEqual(due(t, act, how), [0, 500], `${act}`)
+  // ...and once the page has another root element than the one that Bitwarden watches.
+  const anew = (page) => (page.document.documentElement = {})
+  assert.deepEqual(due(t, all(anew, news), how), [0, 500])
+  assert.deepEqual(due(t, news, { ...how, ready: anew }), [0, 500])
   // ...and if the page asks for it a moment after the change.
   assert.deepEqual(due(t, all(news, asks, sets('style')), { ...how, others: () => [] }), [0, 500])
   // For half a second it may be waiting: after nobody looked for over a minute, in which the
@@ -1094,11 +1131,12 @@ test("a timer isn't taken for one of Bitwarden's where that has none", (t) => {
   const waits = { ...how, others: (page) => [...own(asks)(page), ...bitwarden(page)] }
   assert.deepEqual(due(t, news, { ...waits, unseen: asks }), [0, 500])
   assert.deepEqual(due(t, later(501, news), { ...how, unseen: asks }), [])
-  // In a shadow tree too, one of the page's isn't told from one of Bitwarden's.
+  // In a shadow tree too, one of the page's isn't told from one of Bitwarden's, whatever root
+  // element the page has by then.
   const root = {}
   const inside = (page) => page.change({ ...set('style'), root })
   const deep = { ...how, others: own(asks, root), root }
-  assert.deepEqual(due(t, inside, deep), [])
+  for (const act of [inside, all(anew, inside)]) assert.deepEqual(due(t, act, deep), [])
   for (const more of [{ passkeys: {} }, { vault: false }, { others: own(all(asks, asks), root) }])
     assert.deepEqual(due(t, inside, { ...deep, ...more }), [0, 500], JSON.stringify(more))
 })
@@ -1262,6 +1300,7 @@ test('frame reads target exact documents, honor ref ownership, and discard incom
   const injections = []
   let truncated = null
   let removed
+  let silent = false
   const pages = createPages({
     runtime: { onMessage: { addListener() {} } },
     storage: { local: storage() },
@@ -1284,6 +1323,7 @@ test('frame reads target exact documents, honor ref ownership, and discard incom
         assert.equal(op, 'snapshot')
         assert.equal(args.maxNodes, target.frameId ? 99999 : 100000)
         assert.deepEqual(target, target.frameId ? { frameId: 2, documentId: 'child' } : top)
+        if (silent) return undefined
         const record = target.frameId ? { role: 'button', name: 'Click' } : { role: 'Iframe', frame: 2 }
         const records = [{ ...record, id: 1, d: 1 }]
         return { value: answered({ records, stats: { visited: 1, ms: 1 }, truncated }) }
@@ -1310,6 +1350,13 @@ test('frame reads target exact documents, honor ref ownership, and discard incom
   truncated = null
   assert.match(await snapshot(), /No earlier snapshot/)
   assert.equal(injections.length, 2)
+  // Nobody is there to answer any more, so the refs are gone, and it is read anew.
+  silent = true
+  await assert.rejects(snapshot(), /^Error: the page reader is gone \(the page went away\); take a new/)
+  silent = false
+  await assert.rejects(pages.tabFor({ ref: 'e1' }), { code: 'STALE_REF' })
+  assert.match(await snapshot(), /\n\+ {3}- Iframe \[ref=e3\]\n- {3}- Iframe \[ref=e1\]$/)
+  assert.equal(injections.length, 3)
   removed(1)
   await assert.rejects(pages.tabFor({ ref: 'e2' }), { code: 'STALE_REF' })
 })

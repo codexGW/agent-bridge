@@ -257,16 +257,16 @@ export async function after({ t, m, site, ok }) {
     return { by, tabId: json.tabId, ref: refOf(page, 'checkbox', 'Approve') }
   }
   const approve = async ({ by, tabId, ref }, active) => {
-    // One of them does so as the bridge scrolls it, for the second time in a row.
-    const scrolls = by === 'scroll'
+    // Two of them do so as the bridge scrolls them to the end, once they have scrolled before.
+    const scrolls = ['scroll', 'turn'].includes(by)
     if (active) {
       await m.call('browser_api', { method: 'tabs.update', args: [tabId, { active }] })
       await sleep(scrolls ? 800 : 200)
     }
-    if (scrolls) await m.call('scroll', { tabId, to: 'down' })
-    const r = scrolls
-      ? await m.call('scroll', { tabId, to: 'bottom', snapshot: 'diff' })
-      : await m.call('set_checked', { ref, checked: true, snapshot: 'diff' })
+    const checks = () => m.call('set_checked', { ref, checked: true, snapshot: 'diff' })
+    if (by === 'scroll') await m.call('scroll', { tabId, to: 'down' })
+    if (by === 'turn') await checks()
+    const r = scrolls ? await m.call('scroll', { tabId, to: 'bottom', snapshot: 'diff' }) : await checks()
     await m.call('close_tab', { tabId })
     const told = r.page?.includes('text: Refused') && (scrolls || r.json.verified === false)
     return { r, told, what: `${by}, ${active ? 'selected' : 'in the background'}` }
@@ -274,9 +274,11 @@ export async function after({ t, m, site, ok }) {
   async function works() {
     const ways = [
       ...['itself', 'promise', 'message', 'observer', 'text', 'name', 'back', 'shadow', 'release'],
-      ...['toggle', 'dialog', 'list', 'scroll', 'answer', 'soon'],
+      ...['toggle', 'dialog', 'list', 'scroll', 'root', 'answer', 'soon'],
     ]
-    const [some, others] = [await Promise.all(ways.map(working)), await Promise.all(ways.map(working))]
+    const some = await Promise.all(ways.map(working))
+    // A page can turn back at once only where it is drawn often.
+    const others = await Promise.all([...ways, 'turn'].map(working))
     // What the add-ons wait for is only known a moment after a page is first read, and once it
     // has been drawn. Until then all counts as the page's.
     await sleep(2000)

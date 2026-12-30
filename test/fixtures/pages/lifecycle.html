@@ -4,13 +4,17 @@
 <h1>Lifecycle</h1>
 <button>Other</button>
 <button id="leave">Leave</button>
+<button id="visit">Leave and return</button>
 <script>
-  // It is at work until the next page has come.
-  document.getElementById("leave").addEventListener("pointerdown", () => {
-    location.href = "/page?title=Away";
-    const end = performance.now() + 200;
-    while (performance.now() < end);
-  });
+  // It is at work until the next page has come, which may lead back here at once.
+  const leads = { leave: "/page?title=Away", visit: "?returns" };
+  for (const [id, to] of Object.entries(leads))
+    document.getElementById(id).addEventListener("pointerdown", () => {
+      location.href = to;
+      const end = performance.now() + 200;
+      while (performance.now() < end);
+    });
+  if (location.search === "?returns") setTimeout(() => history.back());
   addEventListener("pageshow", (e) => { window.lastPageshowPersisted = e.persisted; });
 </script>
 </body></html>
