@@ -289,6 +289,8 @@ A new page counts from when its document has been parsed. Its own requests are
 waited for, but not its timers, which almost every page has, nor its pictures
 and what its frames ask for. Half a second after its last answer it is shown
 even if it goes on changing, and three seconds after it was parsed in any case.
+So one that shows its first content only from a timer can come back empty,
+above all from a background tab, where that timer is held.
 
 Some pages never stop asking their server for more, such as those full of ads.
 An answer that comes more than five seconds after the action gets them no

@@ -204,6 +204,8 @@ export async function after({ t, m, site, ok }) {
   )
   await m.call('close_tab', { tabId: many })
 
+  // (In the background its timer would be held for longer than an empty page is waited for.)
+  await m.call('browser_api', { method: 'tabs.update', args: [tabId, { active: true }] })
   r = await m.call('navigate', { tabId, url: site.url('/pages/after.html'), snapshot: 'interactive' })
   r = await m.call('click', { ref: refOf(r.page, 'link', 'Late page'), snapshot: 'full' })
   ok(
