@@ -425,6 +425,21 @@ test('a page tells whether it changed, when it last did and whether what it aske
   assert.equal(page.watched().length, 1)
 })
 
+// In a background tab Firefox has all timers wait for another second each time that the
+// next one due is cancelled.
+test("looking at a page doesn't put its timers off", (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const page = watchedPage({ hears: () => page.timer(() => {}, 1) })
+  page.pulse({ fresh: true })
+  for (let at = 0; at < 2000; at += 25) {
+    if (at % 400 < 100) page.change()
+    page.pulse(at === 500 ? { rest: at, frame: true } : {})
+    t.mock.timers.tick(25)
+  }
+  assert.ok(page.cancelled.length > 100)
+  assert.ok(Math.min(...page.cancelled) > 4900, `${Math.min(...page.cancelled)} ms`)
+})
+
 test("what others ask for as they hear of a change isn't the page's", (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const none = () => {}

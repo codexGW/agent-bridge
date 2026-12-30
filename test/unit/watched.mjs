@@ -51,7 +51,8 @@ export const classes = {
 // told to. Its timers and frames are numbered one by one, as in a browser; a timer comes
 // after delay(ms), and the frames when it is drawn. alive: whether it is still there. say:
 // what it tells the background. hears: what others that watch the page do as they hear of a
-// change, if the page came in with the add-on there.
+// change, if the page came in with the add-on there. cancelled: of each timer cancelled, how
+// long it still had.
 export function watchedPage({
   delay = (ms) => ms,
   alive = () => true,
@@ -60,6 +61,7 @@ export function watchedPage({
   hears,
 } = {}) {
   const timers = new Map()
+  const cancelled = []
   const frames = new Map()
   let [timer, frame] = [0, 0]
   let made = 0
@@ -69,14 +71,15 @@ export function watchedPage({
     document: {},
     performance: { now: () => Date.now() },
     setTimeout(fn, ms) {
-      const id = ++timer
-      timers.set(
-        id,
-        setTimeout(() => alive() && fn(), delay(ms)),
-      )
-      return id
+      const real = setTimeout(() => alive() && fn(), delay(ms))
+      timers.set(++timer, { real, due: Date.now() + ms })
+      return timer
     },
-    clearTimeout: (id) => clearTimeout(timers.get(id)),
+    clearTimeout(id) {
+      const { real, due } = timers.get(id) ?? {}
+      if (due > Date.now()) cancelled.push(due - Date.now())
+      clearTimeout(real)
+    },
     requestAnimationFrame: (fn) => (frames.set(++frame, fn), frame),
     cancelAnimationFrame: (id) => frames.delete(id),
     addEventListener: (type, fn) => listeners.add({ type, fn }),
@@ -122,6 +125,7 @@ export function watchedPage({
       const told = [...observers.values()].sort((a, b) => a.nth - b.nth)
       for (const { fn } of told) fn(Array(times).fill(record))
     },
+    cancelled,
     watched: () => [...observers.values()].flatMap(({ roots }) => roots),
     draw() {
       const due = [...frames.values()]

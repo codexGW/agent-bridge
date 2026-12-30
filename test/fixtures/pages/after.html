@@ -13,6 +13,7 @@
 <button id="leave">Save and leave</button>
 <button id="soon">Leave soon</button>
 <button id="send">Send</button>
+<button id="held">Show in 450 ms</button>
 <button id="enable">Open the note</button>
 <article id="note">A note</article>
 <a href="/slow?ms=1500&amp;title=Slow+page">Slow page</a>
@@ -61,6 +62,10 @@
   $('soon').onclick = () => setTimeout(() => (location.href = '?draw=100'), 300)
   // It changes at once, and does something from a timer.
   $('send').onclick = (e) => ((e.target.disabled = true), setTimeout(() => (location.hash = 'sent'), 300))
+  $('held').onclick = () => {
+    const asked = performance.now()
+    setTimeout(() => show(`Came after ${Math.round(performance.now() - asked)} ms`), 450)
+  }
   $('enable').onclick = () => $('note').setAttribute('onclick', "this.textContent = 'Opened'")
   // As a search field does: it waits until the typing stops, then asks.
   let typing

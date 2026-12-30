@@ -226,6 +226,21 @@ export async function after({ t, m, site, ok }) {
     r.text,
   )
 
+  // Firefox runs a background tab's timers once a second, and later if the next one due is
+  // cancelled again and again.
+  const held = await m.call('open_tab', { url: site.url('/pages/after.html'), snapshot: 'interactive' })
+  const came = []
+  for (let i = 0; i < 3; i++) {
+    r = await m.call('click', { ref: refOf(held.page, 'button', 'Show in 450 ms'), snapshot: 'diff' })
+    came.push(+/\+ .*text: Came after (\d+) ms/.exec(r.page)?.[1])
+  }
+  await m.call('close_tab', { tabId: held.json.tabId })
+  ok(
+    "click: looking at a page in the background doesn't put its timers off",
+    Math.min(...came) < 1300,
+    `${came}\n${r.text}`,
+  )
+
   // Another add-on looks through what is new after each change, for which it asks for timers
   // and a frame. If those counted, a click would take the half second, in the background a whole one.
   const extensionData = { type: 'path', path: LOOKS }

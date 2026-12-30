@@ -340,14 +340,16 @@ open before the add-on was installed or updated has no such first observer
 until it is loaded again.
 
 Firefox runs a background tab's timers once a second and its frames less and
-less often, so half a second of such a page's time takes one or two. On a busy
-page that gets to only one timer a time it could take much longer, so after
-three seconds the page is read as it is. The extension warms the tab up first,
-as Firefox does for one under the mouse pointer, which brings frames back to
-one a second. In a minimized window that has no effect, so no frame is awaited
-there and a page that draws in frames can lag behind. A few pages, such as
-YouTube, also wait for the browser to be idle, which takes a background tab 10
-seconds or more. Select the tab for those, or take a snapshot later.
+less often, so half a second of such a page's time can take one and a half.
+Each time that the next timer due is cancelled there, all of them wait for
+another second, so the one that is asked for only to count is far off. On a
+busy page that gets to only one timer a time it could take much longer, so
+after three seconds the page is read as it is. The extension warms the tab up
+first, as Firefox does for one under the mouse pointer, which brings frames
+back to one a second. In a minimized window that has no effect, so no frame is
+awaited there and a page that draws in frames can lag behind. A few pages, such
+as YouTube, also wait for the browser to be idle, which takes a background tab
+10 seconds or more. Select the tab for those, or take a snapshot later.
 
 A new page counts from when its document has been parsed. Its own requests are
 waited for, but not its timers, which almost every page has, nor its pictures

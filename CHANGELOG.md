@@ -10,6 +10,8 @@
   second longer, and up to 2.4 seconds in a background tab. A small script runs
   in every page for this now. Load a page again that was open before the
   update.
+- Get what a page in a background tab shows from a timer up to half a second
+  sooner. The bridge's own looks at the page put its timers off.
 - Read a busy page in a background tab after three seconds, not ten, if it
   doesn't get to its timers. The header then says that it wasn't done.
 

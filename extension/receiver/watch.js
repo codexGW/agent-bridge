@@ -106,7 +106,9 @@
     }
     const setTimeout = (fn, ms) => take('setTimeout', fn, ms)
     const requestAnimationFrame = (fn) => take('requestAnimationFrame', fn)
-    const timers = () => (target.clearTimeout(setTimeout(() => {})), others.setTimeout)
+    // Far off: each time that the next one due is cancelled in a background tab, Firefox
+    // has those after it wait for another second.
+    const timers = () => (target.clearTimeout(setTimeout(() => {}, 1e9)), others.setTimeout)
     const frames = () => (
       target.cancelAnimationFrame(requestAnimationFrame(() => {})),
       others.requestAnimationFrame
@@ -146,7 +148,7 @@
     let asked = -1 // how much the page had asked for by the last pulse, which isn't known at first
     let known // the same, when it was last looked at
     let before = null // ...and when first was told of a change
-    let after = null // the timer that tells what others asked for in turn, and until when that may be
+    let after = null // until others have asked for more in turn: { until }, the longest that takes
     let framed = false // whether its frames are waited for
     let rested = 0 // when the last half second that is over began, by the add-on's clock
     let due = null // the half second since the page last asked for something, until it is over
@@ -168,9 +170,10 @@
       before = null
       if (n <= 0) return
       clock.leaveOut(n)
-      if (after) clock.clearTimeout(after.timer)
-      else ((after = { until: clock.now() + 50 }), (known = clock.asked()))
-      after.timer = clock.setTimeout(() => {
+      if (!after) known = clock.asked()
+      const mark = (after = { until: after?.until ?? clock.now() + 50 })
+      clock.setTimeout(() => {
+        if (after !== mark) return // others heard of another change since
         after = null
         clock.leaveOut(clock.asked() - known)
       }, 5)
