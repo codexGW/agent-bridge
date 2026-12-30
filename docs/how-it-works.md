@@ -349,9 +349,9 @@ view, and as a popover or a dialog opens that it has come across.
 
 Bitwarden does this only while someone is signed in, on https pages and at
 `localhost`. It puts functions of its own in place of the browser's for
-passkeys there, and the name of one shows that it is at work. If passkeys are
-turned off in its settings nothing shows that, so all it asks for counts as the
-page's.
+passkeys there, and is taken to be at work where the name of one says so. If
+passkeys are turned off in its settings none does, so all it asks for counts as
+the page's.
 
 Some things follow from that. Sometimes only the part a millisecond later tells
 whose the first was: when that is a lone timer, until uBlock Origin was seen at
