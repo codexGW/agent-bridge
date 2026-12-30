@@ -8,8 +8,9 @@
   much of each is shown. Bodies are kept from the first such call on, for its
   tab alone, until 15 minutes after the last one or until `bodies: false`.
   Meanwhile that tab's responses pass through the add-on, which takes about 0.2
-  ms for each, and a script isn't told if its response breaks off or was
-  damaged. The result shows the first of these. Other tabs go on as before.
+  ms for each, and a script isn't told if its response breaks off or is damaged
+  in its first MiB. The result shows the first of these. Other tabs go on as
+  before.
 - The add-on has two more permissions for this, `webRequestBlocking` and
   `webRequestFilterResponse`. Firefox doesn't ask about them when it updates.
 - A request that Firefox signs in for is one row in `network_requests`, which

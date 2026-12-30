@@ -404,7 +404,7 @@ export const TOOLS = [
         bodies: {
           type: 'boolean',
           description:
-            "Add what requests sent and what came back, from the first call with this on: of documents, frames, fetches and XHR, as far as it is text, up to 1 MiB each, passwords included. The tab's responses then pass through the add-on until 15 minutes after the last call with it, and meanwhile scripts aren't told if one breaks off or is damaged. false ends that",
+            "Add what requests sent and what came back, from the first call with this on: of documents, frames, fetches and XHR, as far as it is text, up to 1 MiB each, passwords included. The tab's responses then pass through the add-on until 15 minutes after the last call with it, and meanwhile scripts aren't told if one breaks off or is damaged in its first MiB. false ends that",
         },
         maxChars: {
           type: 'integer',

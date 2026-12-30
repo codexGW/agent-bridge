@@ -82,7 +82,7 @@ export async function bodies({ t, m, site, ok }) {
     [body({ text: 'cut é', as: 'latin1' })]: '  < body (5 characters): cut \ufffd',
     [body({ text: '{"error":"expired"}', type: 'application/json', status: 401 })]:
       '  < body (19 characters): {"error":"expired"}',
-    [body({ text: 'no token', status: 401, asks: 'Bearer realm="our, basic users"' })]:
+    [body({ text: 'no token', status: 401, asks: 'Bearer realm="our, basic users", digest="x"' })]:
       '  < body (8 characters): no token',
     [body({ type: 'application/json' })]: NONE,
     [body({ type: 'application/json', status: 204 })]: '',
@@ -161,8 +161,8 @@ export async function bodies({ t, m, site, ok }) {
 
   // ---------- what a page isn't given or told ----------
   // Fetches of one that breaks off, one that does so after 1 MiB, one of another site without
-  // CORS headers, one that isn't packed as it says and one that was damaged once it was. Then a
-  // frame that breaks off.
+  // CORS headers, one that isn't packed as it says and two that were damaged once they were, one
+  // of them longer than 1 MiB. Then a frame that breaks off.
   const half = (more) => body({ ms: 50, breaks: 1, ...more })
   const lost = [
     half({ text: 'half of it' }),
@@ -170,6 +170,7 @@ export async function bodies({ t, m, site, ok }) {
     site.cross(body({ text: 'not for you' })),
     body({ text: 'not packed', gzip: 'no' }),
     body({ size: 50_000, damaged: 1, ms: 50 }),
+    body({ size: 2_000_000, damaged: 1, ms: 50 }),
     half({ text: '<title>Half</title>'.padEnd(38, '.'), type: 'text/html' }),
   ]
   const gets = () =>
@@ -192,8 +193,8 @@ export async function bodies({ t, m, site, ok }) {
   const kept = await gets()
   ok(
     'a response that breaks off or is damaged: while bodies are kept a fetch is told only after 1 MiB. A page always is',
-    without === 'told|told|told|told|told|interactive' &&
-      kept === 'got half |told|told|got |got 00000…50000|interactive',
+    without === 'told|told|told|told|told|told|interactive' &&
+      kept === 'got half |told|told|got |got 00000…50000|told|interactive',
     `${without}\n${kept}`,
   )
   const said = shown(await ask({ maxChars: 20 }))
@@ -207,6 +208,7 @@ export async function bodies({ t, m, site, ok }) {
         NONE,
         NONE,
         '  < body (20 of 50000 characters, see maxChars): 000000000\n000000001\n',
+        '  < body (20 of the first 1048576 characters, see maxChars): 000000000\n000000001\n',
         '  < body (19 characters): <title>Half</title>',
       ]),
     JSON.stringify(lines),

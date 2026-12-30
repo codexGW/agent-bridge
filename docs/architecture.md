@@ -186,9 +186,10 @@ afresh even during the one-minute backoff after an unavailable result.
 - **Bodies are kept only where they were asked for.** A response filter sits in
   the way of the page's traffic. It costs about 0.2 ms per response. A crash of
   the add-on's process breaks off a response that passes through it, and a
-  script isn't told when one breaks off by itself or was damaged. So no tab
-  gets one until a call asks, and it doesn't stay for good. The first call
-  can't show what came before it, and the requests have to be made again.
+  script isn't told when one breaks off by itself or is damaged in its first
+  MiB. So no tab gets one until a call asks, and it doesn't stay for good. The
+  first call can't show what came before it, and the requests have to be made
+  again.
 - **Pages are read with the browser's own getters.** In the isolated world each
   property of a page's node is looked up through Firefox's wrapper around it,
   which takes about ten times as long as the getter alone. So `outline.js`

@@ -2,9 +2,9 @@
 // for a tab that this was asked for, and only until FOR_MS after the last call that asked: a
 // response then passes through this script on its way to the page, piece by piece, at once and
 // unchanged. After MAX_BODY bytes of it the browser goes on without us. Scripts, styles,
-// pictures, media and fonts never pass here, nor does what isn't text by its type. A fetch or an
-// XHR isn't told that its response broke off on its way through here, or that it was damaged so
-// that Firefox couldn't unpack all of it: Firefox ends it as if whole.
+// pictures, media and fonts never pass here, nor does what isn't text by its type. If a response
+// breaks off on its way through here, or turns out to be damaged so that Firefox can't unpack all
+// of it, a fetch or an XHR isn't told: Firefox ends it as if whole.
 export const MAX_BODY = 1 << 20
 export const MAX_KEPT = 16 << 20 // for a tab; the oldest go first
 export const FOR_MS = 15 * 60_000
@@ -13,7 +13,7 @@ const TEXT = /^(text|multipart\/mixed|$)|json|[/+]xml|script|urlencoded|yaml|gra
 const REDIRECTS = [301, 302, 303, 307, 308]
 // What names a way to sign in that Firefox knows, by status.
 const ASKS = { 401: 'www-authenticate', 407: 'proxy-authenticate' }
-const SIGN_IN = /(^|[,\n])\s*(basic|digest|ntlm|negotiate)\b/i
+const SIGN_IN = /(^|[,\n])\s*(basic|digest|ntlm|negotiate)(?![^\s,]|\s*=)/i
 
 const on = new Map() // tabId -> what listen() gives
 

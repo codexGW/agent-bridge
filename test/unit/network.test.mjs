@@ -691,15 +691,17 @@ test('bodies: what came back, in any charset, and what is none or no text', asyn
       },
       signsIn,
     ],
+    [{ got: asks('Bearer digest="x",NTLM,Bearer'), status: 401, passes: 0 }, signsIn],
     // It knows no other way.
-    [
-      {
-        got: asks('Bearer realm="the \\", basic users", scope=basic', 'Basics x'),
-        status: 401,
-        pieces: [utf8('why')],
-      },
+    ...[
+      ['Bearer realm="the \\", basic users", scope=basic', 'Basics x'],
+      ['Bearer realm="x", digest="y"'],
+      ['Bearer realm="x", basic = y'],
+      ['Basic-Test realm="x"'],
+    ].map((values) => [
+      { got: asks(...values), status: 401, pieces: [utf8('why')] },
       '  < body (3 characters): why',
-    ],
+    ]),
     [{ got: JSON_TYPE, status: 401, pieces: [utf8('why')] }, '  < body (3 characters): why'],
     [{ got: asks('Basic realm="x"'), status: 403, pieces: [utf8('why')] }, '  < body (3 characters): why'],
     [{ got: asks('Basic realm="x"'), status: 407, pieces: [utf8('why')] }, '  < body (3 characters): why'],

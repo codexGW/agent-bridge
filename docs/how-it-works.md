@@ -681,13 +681,15 @@ as well.
 While bodies are kept, a script isn't told when its response breaks off, such
 as when the server goes away. Firefox tells the filter only that the response
 has ended, and gives the script what came as if it were whole. The row shows
-the failure, and the body's line says that the page isn't told. After 1 MiB,
-when the filter is gone, the script is told, and pages and frames always are.
-Nor is it told of a compressed response that isn't packed as it says or was
-damaged on the way. It gets what Firefox could unpack, which may be nothing or
-end in wrong text, and the row and the body's line don't show it. All this goes
-for a service worker too while the bodies of tab `-1` are kept. To see how a
-page deals with such failures, call with `bodies: false` first.
+the failure, and the body's line says that the page isn't told. Nor is a script
+told of a compressed response that isn't packed as it says or was damaged on
+the way. It gets what Firefox could unpack, which may be nothing or end in
+wrong text, and the row and the body's line don't show it.
+
+All this goes for the first MiB of a response. After that the filter is gone
+and the script is told, and pages and frames always are. It goes for a service
+worker too while the bodies of tab `-1` are kept. To see how a page deals with
+such failures, call with `bodies: false` first.
 
 Firefox puts up no prompt for the two permissions this needs,
 `webRequestBlocking` and `webRequestFilterResponse`. If the add-on's process

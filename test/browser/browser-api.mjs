@@ -36,7 +36,7 @@ export async function browserApi({ t, m, site, ok }) {
     sorted(held.optional) === sorted(manifest.optional_permissions),
     `${sorted(held.optional)}\n${sorted(manifest.optional_permissions)}`,
   )
-  // bodies.js uses these two to keep a copy. bodies.mjs checks that nothing is changed by that.
+  // bodies.js uses these two to keep a copy. bodies.mjs compares what pages get with and without.
   ok(
     '...of those that could block or change requests only the two that bodies need',
     sorted(
