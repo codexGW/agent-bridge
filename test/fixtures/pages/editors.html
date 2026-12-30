@@ -8,6 +8,7 @@
 <div contenteditable="true" id="paras" aria-label="Paragraph editor"><p>start</p></div>
 <div contenteditable="true" id="sel" aria-label="Selection editor">abc</div>
 <div contenteditable="true" id="dropper" aria-label="Dropping editor">abc</div>
+<div contenteditable="true" id="tidy" aria-label="Tidy editor"><p>start</p></div>
 <script>
   // An editor that rewrites its text in its own way on every input.
   const rewrite = document.getElementById("rewrite");
@@ -15,6 +16,10 @@
   // An editor that keeps only what was just typed, losing the rest.
   const dropper = document.getElementById("dropper");
   dropper.addEventListener("input", (e) => (dropper.textContent = e.data ?? ""));
+  // An editor that makes a paragraph of each line, but for empty ones.
+  const tidy = document.getElementById("tidy");
+  const paragraph = (textContent) => Object.assign(document.createElement("p"), { textContent });
+  tidy.addEventListener("input", () => tidy.replaceChildren(...tidy.innerText.split("\n").filter(Boolean).map(paragraph)));
   // An editor that keeps one paragraph per line, as many rich-text editors do.
   document.execCommand("defaultParagraphSeparator", false, "p");
 </script>

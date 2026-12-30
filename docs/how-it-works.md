@@ -538,12 +538,13 @@ own see of each whether it went to that field. Nothing in the page is hooked
 for that.
 
 `verified` says that the field held exactly the text after all of its keys. If
-not, `value` is what it held. In an editor there may be more line breaks than
-were typed, as its paragraphs show some of their own, but not fewer. What a
-page draws itself can't be read back. Then `verified` is false, and a
-`screenshot` shows the text. `observed` is left out if the text is there as
-sent and neither `submit` nor `snapshot` is asked for, since that takes another
-150 ms.
+not, `value` is what it held. In an editor there may be more empty lines than
+were typed, but not fewer. They are counted as they show: its `innerText` has
+two line breaks after a paragraph, and one for the `<br>` that keeps an empty
+last line open. What a page draws itself can't be read back. Then `verified` is
+false, and a `screenshot` shows the text. `observed` is left out if the text is
+there as sent and neither `submit` nor `snapshot` is asked for, since that
+takes another 150 ms.
 
 ## Real clicks and gestures
 

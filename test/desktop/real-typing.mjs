@@ -220,6 +220,15 @@ export async function realTyping({
     r.json?.verified === false && r.json.value === 'one' && /doesn't hold exactly that now/.test(r.json.note),
     r.text,
   )
+  r = [await p.type('Two lines', 'one\n'), await p.type('Two lines', 'one\n\n')]
+  ok(
+    '...nor if it is only the last one, which leaves the area empty lines enough by its innerText',
+    r[0].json?.verified === true &&
+      r[1].json?.verified === false &&
+      r[1].json.value === 'one\n' &&
+      (await p.text('couple')) === 'one\n\n',
+    `${r[0].text}\n${r[1].text}\n${JSON.stringify(await p.text('couple'))}`,
+  )
   await p.run(`document.getElementById('cell').focus(), true`)
   r = await m.call('type', { tabId: p.tabId, text: 'x'.repeat(600), real: true })
   const inCell = await p.run(`document.querySelector('#cell + input').value.length`)

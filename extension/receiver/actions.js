@@ -311,6 +311,47 @@
     // valueLength, selection, checked, ariaChecked, selected, matchesSet }.
     const lastSet = new WeakMap() // element -> the value that typing into it last was to give it
     const MAX_EDITABLE_TEXT = 20_000
+    // An editable area's text with one line break between each two lines that it shows.
+    // innerText has more where a paragraph ends, and one for the <br> that keeps an empty last
+    // line open. Its lines are put where a walk through the area finds some with text in them,
+    // or if there aren't as many, it is given as it is.
+    const OF_A_LINE = /^(inline|contents|ruby|table-c(ell|olumn))/
+    const DRAWN = /^(audio|canvas|embed|iframe|img|input|math|object|select|svg|textarea|video)$/
+    function byLine(el) {
+      const text = el.innerText ?? el.textContent ?? ''
+      if (!text.includes('\n') || text.length > MAX_EDITABLE_TEXT) return text
+      const lines = [] // whether each has text
+      let line = null // the same of the last, until it ends
+      const end = () => {
+        if (line !== null) lines.push(line)
+        line = null
+      }
+      const read = (node, { whiteSpaceCollapse: space }) => {
+        const broken = !/^(collapse|preserve-spaces)$/.test(space) // at each line break in it
+        const blank = /^(collapse|preserve-breaks)$/.test(space) ? /^[ \t\n\r\f]*$/ : /^$/
+        for (const n of node.childNodes) {
+          if (n.nodeType === 3)
+            (broken ? n.data.split('\n') : [n.data]).forEach((part, i) => {
+              if (i) ((line ??= false), end())
+              if (!blank.test(part)) line = true
+            })
+          if (n.nodeType !== 1) continue
+          const style = getComputedStyle(n)
+          if (style.display === 'none') continue
+          const apart = !OF_A_LINE.test(style.display)
+          if (apart) end()
+          if (n.localName === 'br') ((line ??= false), end())
+          else if (DRAWN.test(n.localName)) line ??= false
+          else read(n, style)
+          if (apart) end()
+        }
+      }
+      read(el, getComputedStyle(el))
+      end()
+      const texts = text.split('\n').filter(Boolean)
+      if (texts.length !== lines.filter(Boolean).length) return text
+      return lines.map((has) => (has ? texts.shift() : '')).join('\n')
+    }
     // Fields seen as passwords at any check or step boundary: once seen, their
     // text is never read out again (a page may switch a field's type back and
     // forth while it's being acted on).
@@ -340,11 +381,11 @@
           out.readonly = !!el.readOnly
         }
         if (el.isContentEditable) {
-          // The area's text as rendered, line breaks included (no-break
-          // spaces as spaces), for verifying a typed text; past the bound it's
-          // reported as cut.
+          // The area's text as rendered, line by line (no-break spaces as
+          // spaces), for verifying a typed text; past the bound it's reported
+          // as cut.
           out.editable = true
-          const raw = String(el.innerText ?? el.textContent ?? '')
+          const raw = byLine(el)
           const stored = String(el.textContent ?? '')
           out.textCut = raw.length > MAX_EDITABLE_TEXT || stored.length > MAX_EDITABLE_TEXT
           out.text = raw.slice(0, MAX_EDITABLE_TEXT).replace(/\u00a0/g, ' ')

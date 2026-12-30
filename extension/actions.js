@@ -53,14 +53,13 @@ export function pointGiven(at) {
 // text itself; without, the earlier text with the typed text put in one
 // place, over whatever was selected there (nothing, at a caret). That is,
 // after = A + text + B where before = A + (the selection) + B. Texts are
-// compared as rendered. Paragraphs of the editor's can give more line breaks
-// than there are, so of the typed ones there have to be at least as many, and
-// of the others some where there were some. At either end there may always be.
+// compared as rendered. An editor can add empty lines of its own, so of the
+// typed line breaks there have to be at least as many, and of the others some
+// where there were some. At either end there may always be.
+// (Zero-width spaces, which some editors keep in empty lines, don't count.)
+const plain = (s) => s.replace(/\u00a0/g, ' ').replace(/[\u200b\ufeff]/g, '')
 function asRendered(s) {
-  const lines = s
-    .replace(/\u00a0/g, ' ')
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
+  const lines = plain(s).replace(/\r\n?/g, '\n').split('\n')
   const breaks = new Map() // how many come before which of the other characters
   let at = 0
   for (const line of lines.slice(0, -1)) breaks.set((at += line.length), (breaks.get(at) ?? 0) + 1)
@@ -70,17 +69,7 @@ function asRendered(s) {
 // nodes', where markup line breaks don't show) after typing must be what it
 // was, with the typed text in place of what was selected when the text went
 // in (at the caret, nothing), line breaks left out of both.
-// (Zero-width spaces, which some editors keep in empty lines, don't count.)
-const [NBSP, ZWSP, BOM] = [0xa0, 0x200b, 0xfeff].map((c) => String.fromCharCode(c))
-const flat = (s) =>
-  s
-    .split(NBSP)
-    .join(' ')
-    .split(ZWSP)
-    .join('')
-    .split(BOM)
-    .join('')
-    .replace(/[\r\n]/g, '')
+const flat = (s) => plain(s).replace(/[\r\n]/g, '')
 export function replacedExactly(before, after, text) {
   if (!before || typeof after !== 'string') return false
   return (

@@ -28,6 +28,8 @@
 <label>City <input id="city"></label>
 <!-- It takes no line breaks. -->
 <div id="single" contenteditable role="textbox" aria-label="Single"></div>
+<!-- It takes one. -->
+<div id="couple" contenteditable role="textbox" aria-label="Two lines"></div>
 <!-- It puts in the key itself, and hands on the focus as that is let go. -->
 <label>Initial <input id="initial"></label>
 <!-- As a cell of a sheet: the first key brings up a field beside it. -->
@@ -85,6 +87,7 @@
   $('initial').onkeydown = (e) => void (lone(e) && (e.preventDefault(), (e.target.value = e.key)))
   $('initial').onkeyup = (e) => lone(e) && $('notes').focus()
   $('single').onkeydown = (e) => void (e.key === 'Enter' && e.preventDefault())
+  $('couple').onkeydown = (e) => void (e.key === 'Enter' && $('couple').innerText.includes('\n') && e.preventDefault())
   $('cell').onkeydown = (e) => {
     if (e.key.length > 1) return
     $('cell').after(document.createElement('input'))

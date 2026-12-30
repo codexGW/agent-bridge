@@ -1057,6 +1057,21 @@ export async function actions({ t, m, site, ok, snap }) {
     r.json?.verified === true && /^first\n+second$/.test(await edText('paras')),
     `${r.text}\n${await inPage(ed, "document.getElementById('paras').innerHTML")}`,
   )
+  r = await m.call('type', { ref: R('generic', 'Paragraph editor'), text: 'first\n\nsecond\n' })
+  ok(
+    'editors: ...and with empty lines among them',
+    r.json?.verified === true,
+    `${r.text}\n${await inPage(ed, "document.getElementById('paras').innerHTML")}`,
+  )
+  // innerText has an empty line between two paragraphs, whether there is one or not.
+  r = await m.call('type', { ref: R('generic', 'Tidy editor'), text: 'first\n\nsecond' })
+  ok(
+    "editors: one that drops an empty line isn't verified, and the lines are given as they are",
+    r.json?.verified === false &&
+      r.json.value === 'first\nsecond' &&
+      (await edText('tidy')) === 'first\n\nsecond',
+    `${r.text}\n${await inPage(ed, "document.getElementById('tidy').innerHTML")}`,
+  )
   await inPage(
     ed,
     "(() => { const t = document.getElementById('sel').firstChild; getSelection().setBaseAndExtent(t, 1, t, 2); })()",

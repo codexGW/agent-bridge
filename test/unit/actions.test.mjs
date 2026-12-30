@@ -31,6 +31,8 @@ test('editableMatches: what an editable area should read after typing, as render
     ['hello\n\n', 'hello\n\n', true],
     ['one\ntwo', 'one\n\ntwo', false],
     ['one\n\n\n\ntwo', 'one\n\ntwo', true],
+    ['one\n\ufeff\n\u200btwo', 'one\n\ntwo', true],
+    ['one\n\ufefftwo', 'one\n\ntwo', false],
     ['one\ntwo', 'onetwo', false],
     ['\n\none', 'one', true],
     ['one', '\none', false],
