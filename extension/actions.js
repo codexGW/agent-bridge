@@ -540,13 +540,17 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
   // Has the element, or a point of it, come into view, unless the pointer gets to it already:
   // the page may show it only while the pointer is where it is, as an item of a menu. For one
   // in a frame, that is up to the pages around it as well. Why the pointer doesn't get to it
-  // there, if it doesn't.
+  // there, if it doesn't. The pages hear that they were scrolled a moment later, which is
+  // waited for: what they ask for then isn't what the next step sets off.
   async function bringIntoView(a, at) {
     const framed = a.b.frameId !== 0
     const unless = !framed || !(await unreached(a, at).catch(() => true))
     const { scrolled, why } = await a.step('scroll', { at, unless })
     a.scrolled = scrolled
-    return why ?? (framed && scrolled ? unreached(a, at) : null)
+    if (why || !scrolled) return why ?? null
+    const heard = Promise.all(a.recs.map((rec) => ask(rec, 'scrolled').catch(() => {})))
+    if (await drawn(a.tabId)) await Promise.race([heard, sleep(FRAMES_MS)])
+    return framed ? unreached(a, at) : null
   }
   // Why the pointer doesn't get to an element, or a point of it, now, or null if it does.
   const unreached = (a, at) => whyNot(screenPoint(a, a.ref, at))
@@ -1558,7 +1562,7 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
   const X_BUTTON = { left: 1, middle: 2, right: 3 }
   const HOVER_MS = 1500 // how long the hover may take to reach the element
   const HOVER_AGAIN_MS = 400 // the hover is sent again this often meanwhile (a tab just selected may not be drawn yet)
-  const FRAMES_MS = 50 // how long the page may take to hear that the pointer moved: its next frame, if it is drawn
+  const FRAMES_MS = 50 // how long the page may take to hear that it scrolled, or that the pointer moved: its next frame, if it is drawn
   const DRAWN_MS = 100 // how long a page just brought forward may take to be drawn, if it is at all
   const CLICK_MS = 1000 // how long the click may take to reach it after the press
   const untilSeen = (fn, ms) => until(fn, ms, 5) // the page is asked for either this often

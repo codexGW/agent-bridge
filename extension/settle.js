@@ -14,13 +14,18 @@ const LONG_MS = 3_000 // ...while something is due, and while that page still as
 export const SETTLE_MS = 10_000 // the longest a page is waited for in all
 const READ_MS = 1_000 // what is left of a call's time to read it then
 const STEP_MS = 1_500 // by then a page in a background tab had a step, and hardly two
-const UBLOCK = 'uBlock0@raymondhill.net'
+// Add-ons that ask pages for timers of their own, which aren't waited for, and what a page is
+// told of them as.
+const OTHERS = {
+  blocker: 'uBlock0@raymondhill.net', // uBlock Origin
+  vault: '{446900e4-71c2-419f-a6a7-df9c091e268b}', // Bitwarden
+}
 
 export function createFollow(browser, pages, { pageOf, went, drawn, downloads }, dialogs) {
-  // Whether uBlock Origin is on. What it asks a page for isn't waited for.
-  let blocker = false
+  const on = {} // which of those are
   async function look() {
-    blocker = !!(await browser.management.get(UBLOCK).catch(() => null))?.enabled
+    for (const [name, id] of Object.entries(OTHERS))
+      on[name] = !!(await browser.management.get(id).catch(() => null))?.enabled
   }
   for (const event of ['onInstalled', 'onUninstalled', 'onEnabled', 'onDisabled'])
     browser.management[event].addListener(look)
@@ -62,7 +67,7 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
       const asked = (recs ??= [await pages.topReceiver(tabId)])
       // It may be at work on an answer, with nothing to show for that yet.
       const early = lastAnswer(tabId, since) >= since && Date.now() - done < STEP_MS
-      const told = { ...args, blocker, early }
+      const told = { ...args, ...on, early }
       const all = await Promise.all(asked.map((rec) => pages.ask(rec, 'pulse', told)))
       if (asked === acted) changed ||= all.some((s) => s.changed)
       const last = was

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
-import { answered, ublock, watchedPage } from './watched.mjs'
+import { answered, bitwarden, ublock, watchedPage } from './watched.mjs'
 
 // The clock moves only in settled(), so waits cost no time and always run alike.
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
@@ -102,7 +102,8 @@ function newPage(others) {
   return page
 }
 let web = newPage()
-let blocker = null // whether uBlock Origin is on, if it is in the browser
+// Whether uBlock Origin is on, and Bitwarden, if it is in the browser.
+let [blocker, vault] = [null, null]
 
 const button = (name, id = 5) => ({ role: 'button', d: 0, id, name })
 const page = {
@@ -183,8 +184,9 @@ const browser = (globalThis.browser = {
   sessions: { getWindowValue: async () => undefined, setWindowValue: async () => {} },
   management: api({
     async get(id) {
-      if (blocker === null || id !== 'uBlock0@raymondhill.net') throw Error(`No such addon ${id}`)
-      return { enabled: blocker }
+      const all = { 'uBlock0@raymondhill.net': blocker, '{446900e4-71c2-419f-a6a7-df9c091e268b}': vault }
+      if (typeof all[id] !== 'boolean') throw Error(`No such addon ${id}`)
+      return { enabled: all[id] }
     },
   }),
   windows: api({
@@ -271,7 +273,7 @@ const harmless = new Set([
   ...['unloaded tab', 'windows', 'dialogs', 'frames', 'capture', 'warmup', 'viewport', 'preflight'],
   ...['hitCheck', 'frameAt', 'screen', 'readState', 'selectedAre', 'fileState', 'pulse', 'room'],
   ...['keyCheck', 'hasFocus', 'focusedId', 'focusedFrame', 'fieldFocused', 'typed'],
-  ...['realArm', 'realSeen', 'realDisarm', 'unhover'],
+  ...['realArm', 'realSeen', 'realDisarm', 'unhover', 'scrolled'],
 ])
 const isStep = (name) => !harmless.has(name)
 // Each call with all its steps.
@@ -495,19 +497,22 @@ const saved = (id, more) => ({
 // "Before": its result, and how long it took. back: its tab isn't selected. slow: how
 // long the step takes that sets it off. kind: of field. others: what else watches the page
 // for changes, with uBlock Origin on, unless told. They are done with it by then, but for
-// what it does since the bridge last looked (since).
+// what it does since the bridge last looked (since), some seconds before (ago). signedIn:
+// Bitwarden is on, too.
 async function act(setOff, options = {}) {
   const { method = 'click', step = 'pointerClick', snapshot = 'diff', ...more } = options
-  const { kind, back, slow, ms, others, on = others ? true : null, since, ...params } = more
+  const { kind, back, slow, ms, others, on = others ? true : null, signedIn, ...rest } = more
+  const { since, ago = 0, ...params } = rest
   page.preflight = { ...field, ...(kind && { kind }) }
   tabs[0].active = !back
   blocker = on
+  vault = signedIn ?? null
   browser.management.onEnabled.fire()
   web = newPage(others)
   show('Before')
   await look()
   const pass = () => [1, 2, 3].forEach(() => (mock.timers.tick(1000), web.draw()))
-  if (others) (pass(), web.pulse({ blocker }), pass(), since?.())
+  if (others) (pass(), web.pulse({ blocker, vault }), pass(), mock.timers.tick(ago * 1000), since?.())
   did = []
   warm = false
   during = (name) => {
@@ -842,11 +847,11 @@ for (const [what, at, sees, setOff, options] of [
     { others: ublock, back: true },
   ],
   [
-    '...if it may have been waiting already',
+    '...if it may have been waiting already, as nobody looked for a minute',
     1000,
     'After',
     () => show('After'),
-    { others: ublock, back: true, since: () => web.timer(() => {}, 0) },
+    { others: ublock, back: true, ago: 60, since: () => web.timer(() => {}, 0) },
   ],
   [
     '...if it was, and an observer of the page asks for a timer',
@@ -890,6 +895,23 @@ for (const [what, at, sees, setOff, options] of [
     () => show('After'),
     { others: ublock, on },
   ]),
+  // Nor is what Bitwarden asks for, with or without uBlock Origin.
+  ...[true, false].flatMap((back) =>
+    [bitwarden, (page) => [...ublock(page), ...bitwarden(page)]].map((others, i) => [
+      `a change that Bitwarden is told of${i ? ' with uBlock Origin' : ''}${back ? ', in a background tab' : ''}`,
+      150,
+      'After',
+      () => show('After'),
+      { others, on: !!i, signedIn: true, back },
+    ]),
+  ),
+  [
+    'a change that Bitwarden is told of, and that an observer of the page works on',
+    500,
+    'After',
+    () => show('Working'),
+    { others: (page) => [...works(page), ...bitwarden(page)], on: null, signedIn: true },
+  ],
   // Other pages.
   [
     'a new page',
@@ -2176,6 +2198,48 @@ test('a click that would go to something else is refused, and nothing waited for
   const { result } = await settled(send('click', { ref, force: true }))
   assert.match(result.done, /, then a click, all sent to the element itself \(force\)$/)
   during = null
+})
+
+// A page hears that it was scrolled only a moment later, as here in so many milliseconds.
+test("what a page asks for as it hears that it was scrolled to a click isn't the click's", async () => {
+  page.preflight = field
+  blocker = vault = null
+  for (const [hears, took, { back = false, state = 'normal' } = {}] of [
+    [10, 160],
+    [10, 160, { back: true }],
+    // Its next frame would have come after that, so it is waited for no longer. Nor is it for
+    // long where that takes its time, or at all where none comes.
+    [100, 540],
+    [null, 170],
+    [null, 200, { back: true }],
+    [null, 150, { state: 'minimized' }],
+  ]) {
+    tabs[0].active = !back
+    windows[0].state = state
+    web = newPage()
+    await look()
+    did = []
+    warm = false
+    let scrolled = true
+    during = (name) => {
+      if (name === 'scrolled') return web.scrolled()
+      if (name !== 'scroll') return
+      if (hears) later(hears, () => (web.timer(() => {}, 100), web.fire('scroll')))
+      return { scrolled }
+    }
+    const name = `${hears} ms, ${back ? 'in the background' : state}`
+    for (scrolled of [true, false]) {
+      const start = (drawn = Date.now()) // its last frame was just now
+      const { error } = await settled(send('click', { ref }))
+      assert.equal(error, undefined)
+      if (scrolled) about(Date.now() - start, took, 40)
+    }
+    assert.equal(did.filter((name) => name === 'scrolled').length, 1, name)
+    mock.timers.tick(5000)
+  }
+  during = null
+  tabs[0].active = true
+  windows[0].state = 'normal'
 })
 
 test('what the pointer gets to already is not scrolled, which in a frame is up to those around it', async () => {

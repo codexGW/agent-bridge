@@ -79,13 +79,31 @@ export function ublock({ timer, noTimer, frame }, had = []) {
   ]
 }
 
+// What Bitwarden 2026.11 does in a page while someone is signed in. It looks for shadow roots
+// half a second after anything came, but not after the first change at another address. It has
+// one timer hold back what it does at the next clicks, once it found a form to fill in, and
+// asks for one as a popover or a dialog opens.
+export function bitwarden({ timer, noTimer, document, dialog }, { form = true } = {}) {
+  let [at, scan, held] = [document.URL]
+  const over = () => (scan = undefined)
+  const hold = () => (held ??= timer(() => (held = undefined), 150))
+  if (form) for (const type of ['click', 'mouseup']) document.addEventListener(type, hold)
+  dialog.addEventListener('toggle', ({ newState }) => newState === 'open' && timer(() => {}, 100))
+  return [
+    (list) => {
+      if (at !== document.URL) return ((at = document.URL), noTimer(scan), over())
+      if (list.some((r) => r.addedNodes.length)) scan ??= timer(over, 500)
+    },
+  ]
+}
+
 // A page with the real script that watches it, on the test's clock. Its DOM changes when
 // told to. Its timers and frames are numbered one by one, as in a browser; a timer comes
 // after delay(ms), and the frames when it is drawn. alive: whether it is still there.
 // hidden: whether its tab isn't shown. say: what it tells the background. others: what else
 // watches the page, if that came in with the add-on there: gives what each does as it hears
 // of a change, or that and the root it watches. cancelled: of each timer cancelled, how long
-// it still had.
+// it still had. signedIn: whether someone is signed in to Bitwarden, if that is on.
 export function watchedPage({
   delay = (ms) => ms,
   alive = () => true,
@@ -93,6 +111,7 @@ export function watchedPage({
   say = () => {},
   shadowRootsIn = () => ({ roots: new Set(), complete: true }),
   others,
+  signedIn = true,
 } = {}) {
   const timers = new Map()
   const cancelled = []
@@ -100,9 +119,29 @@ export function watchedPage({
   let [timer, frame] = [0, 0]
   let made = 0
   const observers = new Map() // those that look: what they call, and the roots they watch
-  const listeners = new Set() // of the window
+  // What events go through, and who listens there.
+  const listeners = new Set()
+  function target(more = {}) {
+    const listener = (type, fn, how) => ({ on, type, fn, capture: how === true || !!how?.capture, how })
+    const same = (l) => (has) => ['on', 'type', 'fn', 'capture'].every((k) => l[k] === has[k])
+    const on = Object.assign(more, {
+      addEventListener(...args) {
+        const l = listener(...args)
+        if (![...listeners].some(same(l))) listeners.add(l)
+      },
+      removeEventListener: (...args) => listeners.delete([...listeners].find(same(listener(...args)))),
+    })
+    return on
+  }
+  const document = Object.defineProperty(target({ URL: 'http://localhost/' }), 'hidden', { get: hidden })
+  document.documentElement = target()
+  const dialog = target({ matches: (selector) => selector === '[popover], dialog' })
+  const credentials = { wrappedJSObject: signedIn ? { create() {} } : {} }
+  const window = target()
   const world = createContext({
-    document: Object.defineProperty({}, 'hidden', { get: hidden }),
+    ...window,
+    document,
+    navigator: { credentials },
     performance: { now: () => Date.now() },
     setTimeout(fn, ms) {
       const real = setTimeout(() => alive() && fn(), delay(ms))
@@ -116,10 +155,6 @@ export function watchedPage({
     },
     requestAnimationFrame: (fn) => (frames.set(++frame, fn), frame),
     cancelAnimationFrame: (id) => frames.delete(id),
-    addEventListener: (type, fn) => listeners.add({ type, fn }),
-    removeEventListener(type, fn) {
-      for (const l of listeners) if (l.type === type && l.fn === fn) listeners.delete(l)
-    },
     MutationObserver: class {
       constructor(fn) {
         const nth = ++made
@@ -134,10 +169,12 @@ export function watchedPage({
     timer: world.setTimeout,
     noTimer: world.clearTimeout,
     frame: world.requestAnimationFrame,
+    document,
+    dialog,
   }
   if (others) {
     runInContext(starter, world)
-    for (const [hears, root = world.document] of others(asks).map((other) => [other].flat()))
+    for (const [hears, root = document] of others(asks).map((other) => [other].flat()))
       new world.MutationObserver(hears).observe(root)
   }
   runInContext(watcher, world)
@@ -152,18 +189,28 @@ export function watchedPage({
     ...asks,
     pulse: ops.pulse,
     drawn: ops.drawn,
+    scrolled: ops.scrolled,
     tell: ops.tell,
     realArm: () => ops.realArm({ id: 1, x: 0, y: 0, tx: 1, ty: 1 }),
     realDisarm: ops.realDisarm,
-    // An event that nothing stops on its way: the window hears of it.
+    // An event that nothing stops on its way to its target and, but for some kinds, back.
     fire(type, more) {
-      for (const l of [...listeners]) if (l.type === type) l.fn({ type, isTrusted: true, button: 0, ...more })
+      const event = { type, target: document.documentElement, isTrusted: true, button: 0, ...more }
+      const around = [window, document, ...(event.target === dialog ? [document.documentElement] : [])]
+      const back = type === 'toggle' ? [] : around.toReversed()
+      const way = [...around.map((on) => [on, true]), [event.target, true], [event.target, false]]
+      for (const [on, capture] of [...way, ...back.map((on) => [on, false])])
+        for (const l of [...listeners]) {
+          if (l.on !== on || l.type !== type || l.capture !== capture) continue
+          if (l.how?.once) listeners.delete(l)
+          l.fn(event)
+        }
     },
     // Those who watch the tree of that root hear of changes, in the order they were made: of
     // a new element, unless the records say otherwise. value: what an attribute has now.
     change(changes = { addedNodes: [node()] }, times = 1) {
       const all = Array(times).fill(changes).flat()
-      const { root = world.document } = all[0]
+      const { root = document } = all[0]
       const records = all.map(({ value = null, ...more }) => ({
         ...{ type: 'childList', addedNodes: [], target: { getAttribute: () => value } },
         ...more,
