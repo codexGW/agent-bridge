@@ -11,14 +11,27 @@
 <div class="card" id="filled" tabindex="0" aria-label="Filled card"><button id="drop">Drop</button></div>
 <!-- A button comes up in it a moment after the pointer. -->
 <div class="card" id="late" tabindex="0" aria-label="Late card"><button id="wipe" hidden>Wipe</button></div>
-<canvas id="sketch" width="100" height="60" title="Sketch"></canvas>
+<canvas id="sketch" width="100" height="60" title="Sketch" style="position: relative; top: 0"></canvas>
 <button id="swaps">Swaps</button>
+<!-- It moves a few times just after the pointer has come, and one that goes then. -->
+<canvas id="settles" width="100" height="60" title="Settles"></canvas>
+<button id="fades">Fades</button>
 <button id="far">Far</button>
 <script>
-  for (const type of ['click', 'dblclick'])
-    addEventListener(type, (e) => top.got.push([type, e.target.id, Math.round(e.offsetX), Math.round(e.offsetY)]), true)
+  const nameOf = (el) => (el.isConnected ? el.id : `${el.id}, which is gone`)
+  const note = (e) => top.got.push([e.type, nameOf(e.target), Math.round(e.offsetX), Math.round(e.offsetY)])
+  for (const type of ['click', 'dblclick']) addEventListener(type, note, true)
   const $ = (id) => document.getElementById(id)
   $('late').onmousemove = () => setTimeout(() => ($('wipe').hidden = false), 1)
   $('swaps').onclick = (e) => e.target.replaceWith(Object.assign(e.target.cloneNode(true), { id: 'swapped' }))
+  for (const id of ['filled', 'sketch', 'settles', 'fades']) window[id] = $(id)
+  window.moves = ({ currentTarget: el }) => {
+    if (el.style.marginLeft) return
+    for (const ms of [0, 2, 4, 6]) setTimeout(() => (el.style.marginLeft = `${5 * (1 + ms)}px`), ms)
+  }
+  window.roams = ({ currentTarget: { style } }) => setTimeout(() => (style.top = `${(parseInt(style.top) + 5) % 40}px`), 1)
+  settles.onpointerenter = moves
+  fades.onpointerenter = () => setTimeout(() => fades.remove(), 1)
+  sketch.onpointerdown = settles.onpointerdown = fades.onpointerdown = note
 </script>
 </body></html>

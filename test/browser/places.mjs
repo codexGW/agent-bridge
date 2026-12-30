@@ -108,6 +108,11 @@ export async function places({ m, site, ok }) {
     ['generic', 'Shy card', 'shy', 'a button that comes up in a card'],
     ['link', 'Linked card', 'linked', '...in a link'],
     ['generic', 'Menu card', 'menu', "...or an item of the page's own menu, which no key gets to,"],
+    ['generic', 'Scroller card', 'scroller', "...or the page's own scrollbar"],
+    ['generic', 'Noted card', 'noted', '...or a text to edit'],
+    ['generic', 'Dated card', 'dated', '...or a calendar'],
+    ['generic', 'Dealt card', 'dealt', '...or a table to unfold'],
+    ['generic', 'Split card', 'split', '...or a bar to move'],
     ['checkbox', 'Watched', 'watched', "...or the page's own kind of button in the label of a checkbox"],
   ]) {
     r = await on(role, name)
@@ -137,6 +142,15 @@ export async function places({ m, site, ok }) {
       byForce.of('click')[0]?.[0] === 'bare',
     `${r.show}\n${byForce.show}`,
   )
+  r = await on('generic', 'Ruled card')
+  ok(
+    'places: ...but a line that comes up there, and does nothing, is no reason to refuse it',
+    same(
+      r.of('click').map((e) => e[0]),
+      ['rule'],
+    ) && / at its centre, then a click$/.test(r.json?.done),
+    r.show,
+  )
   r = await on('canvas', 'Runner', { at: [60, 10] })
   ok(
     'places: a point asked for is clicked where it is once the pointer has come, though it moved for that',
@@ -160,13 +174,15 @@ export async function places({ m, site, ok }) {
   )
   for (const [name, more] of [
     ['Goes', {}],
+    ['Goes by force', { force: true }],
     ['Goes in there', { count: 2 }],
+    ['Flees with its frame', {}],
   ]) {
     r = await on('button', name, more)
     ok(
       `places: what goes as the pointer comes over it isn't pressed, and the answer says so: ${name}`,
       r.isError &&
-        /wasn't clicked: as the pointer came over it, it left the page\. (It was .*view first\. )?Nothing was pressed\. Take a new snapshot\.$/.test(
+        /wasn't clicked: as the pointer came over it, (it left the page|its page went away)\. (It was .*view first\. )?Nothing was pressed\. Take a new snapshot\.$/.test(
           r.text,
         ) &&
         !r.of('pointerdown').length &&
@@ -223,6 +239,51 @@ export async function places({ m, site, ok }) {
           ),
     ),
     late.map((r) => r.show).join('\n'),
+  )
+  const inFrame = (of) =>
+    run(`(({ contentWindow: w }) => (${of}, 0))(document.querySelector('[title=Zoomed]'))`)
+  const [settled, held, faded] = [[], [], []]
+  await inFrame('w.filled.onpointerenter = w.moves')
+  for (let i = 0; i < 5; i++) {
+    await inFrame(
+      `w.settles.style.marginLeft = w.filled.style.marginLeft = '', w.document.body.append(w.fades)`,
+    )
+    settled.push(await on('canvas', 'Settles', { at: [20, 10] }))
+    held.push(await on('generic', 'Filled card', { at: [20, 10] }))
+    faded.push(await on('button', 'Fades'))
+  }
+  ok(
+    'places: ...nor is another point pressed of what moves a few times after it',
+    settled.every((r) => /^settles,(19|20|21),10$/.test(r.of('pointerdown').join('; '))),
+    settled.map((r) => r.show).join('\n'),
+  )
+  // (On a busy machine they may move, or go, only once the press has begun.)
+  ok(
+    'places: ...and if a button was there from the start, it may still take the click',
+    held.every((r) => !r.isError) && held.some((r) => /^drop,\d+,\d+$/.test(r.of('click').join('; '))),
+    held.map((r) => r.show).join('\n'),
+  )
+  await inFrame('w.sketch.onpointermove = w.roams')
+  r = await on('canvas', 'Sketch', { at: [20, 10] })
+  ok(
+    'places: ...while one that never comes to rest is given up',
+    r.isError
+      ? /that changed what is there: it moves away each time\./.test(r.text) && !r.got.length
+      : /^sketch,(19|20|21),10$/.test(r.of('pointerdown').join('; ')),
+    r.show,
+  )
+  const unpressed = faded.filter((r) => r.isError)
+  ok(
+    "places: ...and what goes after it isn't pressed, and the answer says so",
+    unpressed.length > 0 &&
+      unpressed.every(
+        (r) =>
+          /as the pointer came over it, it left the page\. .*Nothing was pressed\. Take a new snapshot\.$/.test(
+            r.text,
+          ) && !r.got.length,
+      ) &&
+      faded.every((r) => r.got.every(([, name]) => name === 'fades')),
+    faded.map((r) => r.show).join('\n'),
   )
   // What is around a frame counts as well.
   const veil = 'in the page around its frame, something else covers it (a <p>).'

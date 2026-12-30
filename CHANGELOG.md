@@ -29,6 +29,8 @@
   that the pointer gets to already, as that could close the menu.
 - Aim a click anew if the page moves the element or brings up a control in it
   as the pointer comes. That control got the click.
+- Press nothing if the element leaves the page as the pointer comes. The events
+  went to what was no longer there.
 - Refuse a click on something in a frame that the page around it covers, even
   if only as the pointer comes. It went through.
 - Say `verified: false` if an editor drops line breaks of a text typed into it.

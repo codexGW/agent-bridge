@@ -305,12 +305,15 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
           // One that the page took away on hearing of its input gets no change either.
           if (name === 'change') return {}
           throw ran.length
-            ? failure(
-                `${ref}'s element left the page during the ${tool}, ${sofar()}, so its ${name} step didn't run; the ${tool} may have had part of its effect. Take a new snapshot.`,
+            ? Object.assign(
+                failure(
+                  `${ref}'s element left the page during the ${tool}, ${sofar()}, so its ${name} step didn't run; the ${tool} may have had part of its effect. Take a new snapshot.`,
+                ),
+                { left: true },
               )
             : stale(ref, 'its element left the page; nothing was done')
         }
-        ran.push(name)
+        if (!v?.again) ran.push(name)
         return v ?? {}
       },
       // A step the page turned down ({ refused }): what had happened by then.
@@ -505,20 +508,29 @@ export function createActions(browser, pages, { userOn, load, drawn, downloads }
     const refuse = (why, left) => {
       throw notClicked(a, why, left ? 'Nothing was pressed. Take a new snapshot' : FORCE)
     }
-    // The pages around a frame may change too as the pointer comes over what is in it.
-    if (a.b.frameId !== 0 && !args.force && !args.second) {
-      const over = await a.step('hover', { at: args.at, press: true })
-      if (over.why) refuse(over.why, over.left)
-      const why = await whyNot(outwards(a, a.ref, over))
-      if (why) refuse(`as the pointer came over it, that changed what is there: ${why}`)
-      args = { ...args, over }
+    const framed = a.b.frameId !== 0 && !args.force && !args.second
+    let over
+    const step = (name, more, gone) =>
+      a.step(name, more).catch((e) => {
+        if (e.pageGone) return gone()
+        if (e.left) refuse(`${over ? 'as the pointer came over it, ' : ''}it left the page`, true)
+        throw e
+      })
+    for (let tries = 5; ; tries--) {
+      // The pages around a frame may change too as the pointer comes over what is in it.
+      if (framed) {
+        over = await step('hover', { at: args.at, press: true, over }, () =>
+          refuse('as the pointer came over it, its page went away', true),
+        )
+        if (over.why) refuse(over.why, over.left)
+        const why = await whyNot(outwards(a, a.ref, over))
+        if (why) refuse(`as the pointer came over it, that changed what is there: ${why}`)
+      }
+      const pc = await step('pointerClick', { ...args, over }, () => ({ gone: true }))
+      if (pc.again && tries) continue
+      if (pc.refused) refuse(pc.refused, pc.left)
+      return pc
     }
-    const pc = await a.step('pointerClick', args).catch((e) => {
-      if (!e.pageGone) throw e
-      return { gone: true }
-    })
-    if (pc.refused) refuse(pc.refused, pc.left)
-    return pc
   }
   const FORCE = 'Click with force: true clicks it anyway, with the events sent to the element itself'
   const notClicked = (a, why, then) =>

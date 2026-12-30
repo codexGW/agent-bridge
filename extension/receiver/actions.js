@@ -130,10 +130,12 @@
     // passes any other click on it on to its control.
     const OWN_CLICK =
       ':any-link, audio[controls], button, details, embed, iframe, img[usemap], input, label, select, textarea, video[controls]'
-    // What else does in anything that can be clicked, such as a row of a table.
+    // What else does in anything that can be clicked, such as a row of a table. Of a grid that is
+    // all of it rather than a cell, as a click on a row of one has to go to a cell.
     const OWN_TOO = [
-      ...['[onclick]', '[tabindex]:not([tabindex^="-"])'],
-      ...[...INTERACTIVE].map((role) => `[role~=${role} i]`),
+      ...['[onclick]', '[tabindex]:not([tabindex^="-"])', '[role~=separator i][tabindex]'],
+      '[contenteditable]:not([contenteditable=false i])',
+      ...[...INTERACTIVE, 'grid', 'treegrid', 'scrollbar'].map((role) => `[role~=${role} i]`),
     ].join()
     // The innermost element at a point of the visible area, in shadow trees too.
     function elementAt(x, y) {
@@ -784,23 +786,35 @@
       button: 0,
     })
     const overIt = (why) => `as the pointer came over it, that changed what is there: ${why}`
+    const LEFT = { why: 'as the pointer came over it, it left the page', left: true }
+    // Whether a click still gets to an element where that was found to be so: at the same point
+    // of the visible area, and if one of the element was asked for (at), of that.
+    function still(el, found, { at, taker }) {
+      const now = hitCheck(el, { point: found, taker })
+      const moved = at && now.ok && Math.hypot(now.dx - found.dx, now.dy - found.dy) >= 1
+      return moved ? { why: 'it moves away each time' } : now
+    }
     // Has the pointer come over an element, where a click is to go. That may change what is
     // there: then it is aimed at anew, but not at a control in it that only came up for this.
-    async function comeOver(el, at) {
-      let found = hitCheck(el, { at })
-      const { taken: taker } = found
-      let changed
+    // taker: what in it may take the click, if it has been aimed at before.
+    async function comeOver(el, at, taker) {
+      const again = taker !== undefined
+      let found = hitCheck(el, { at, taker })
+      if (!again) taker = found.taken
+      let changed = again && found.why
       for (let tries = 5; found.ok && tries; tries--) {
         await moveTo(elementAt(found.x, found.y), eventAt(found))
         await nextTask()
-        const now = hitCheck(el, { point: found, taker })
-        if (now.ok && (!at || Math.hypot(now.dx - found.dx, now.dy - found.dy) < 1)) return now
+        const now = still(el, found, { at, taker })
+        if (now.ok) return now
         found = hitCheck(el, { at, taker })
-        changed = found.why ?? now.why ?? 'it moves away each time'
+        changed = found.why ?? now.why
       }
-      if (!el.isConnected) return { why: 'as the pointer came over it, it left the page', left: true }
+      if (!el.isConnected) return LEFT
       return changed ? { why: overIt(changed) } : found
     }
+    // What took the click where it was aimed before (over), or null if nothing did.
+    const takerOf = (over) => reg.elementOf(over.taken) ?? null
     const RAW_STEPS = {
       // Into view, with a point of it (at) if one is asked for. unless: not if the pointer
       // gets to it already; if it doesn't by the end, why. drawn: given if the page is to have
@@ -913,9 +927,10 @@
           return { applied: true }
         }),
       // The pointer over the element, where a click would go, by the events a mouse gives.
-      // press: it is to be pressed there next (pointerClick, over).
-      hover: async (el, { at, press }) => {
-        if (press) return { ...plain(await comeOver(el, at)), ratio: devicePixelRatio }
+      // press: it is to be pressed there next (pointerClick, over). over: where it was before,
+      // if it didn't get to that.
+      hover: async (el, { at, press, over }) => {
+        if (press) return { ...plain(await comeOver(el, at, over && takerOf(over))), ratio: devicePixelRatio }
         const found = hitCheck(el, { at })
         if (found.why) return { refused: found.why }
         await moveTo(elementAt(found.x, found.y), eventAt(found))
@@ -941,7 +956,8 @@
       // detail 2 and the dblclick after it, sent at the point the first used
       // (point) to whatever is there by then, with no hover first; its
       // element (el) may have left the page, and is then null. over: where a
-      // hover step has had the pointer come over the element already.
+      // hover step has had the pointer come over the element already. If that
+      // is no longer so, nothing is pressed (again: it is to be aimed at anew).
       pointerClick: async (
         el,
         { force = false, at: spot, button = 'left', modifiers = [], second = false, point = null, over } = {},
@@ -968,12 +984,12 @@
           found = { ...nearest(pointOf(boxOf(el), spot)), where: spot ? inIt(...spot) : 'at its centre' }
           await moveTo(el, eventAt(found))
           await nextTask()
-        } else if (!second) {
-          found = over
-            ? hitCheck(el, { point: over, taker: reg.elementOf(over.taken) ?? null })
-            : await comeOver(el, spot)
-          if (found.why) return { refused: over ? overIt(found.why) : found.why, left: found.left }
-        }
+          if (!el.isConnected) found = LEFT
+        } else if (!second && over) {
+          found = still(el, over, { at: spot, taker: takerOf(over) })
+          if (found.why) return { refused: overIt(found.why), again: true }
+        } else if (!second) found = await comeOver(el, spot)
+        if (found.why) return { refused: found.why, left: found.left }
         const { x, y, where } = found
         const BUTTON = { left: 0, middle: 1, right: 2 }
         const PRESSED = { left: 1, middle: 4, right: 2 } // its bit in buttons

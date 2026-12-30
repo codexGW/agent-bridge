@@ -34,14 +34,21 @@
 <!-- What changes as the pointer comes to it: a control comes up in it, beside a text or alone, or it moves, once or each time, or goes. And what is in a frame that something covers, by then or from the start. -->
 <div class="card" id="shy" tabindex="0" aria-label="Shy card">Text in it<button id="shred" hidden>Shred</button></div>
 <div class="card" id="bare" tabindex="0" aria-label="Bare card"><button id="burn" hidden>Burn</button></div>
+<div class="card" id="ruled" tabindex="0" aria-label="Ruled card"><span role="separator" contenteditable="false" id="rule" hidden></span></div>
 <a class="card" id="linked" href="#linked" aria-label="Linked card">Text in it<button id="fave" hidden>Fave</button></a>
 <div class="card" id="menu" tabindex="0" aria-label="Menu card">Text in it<span role="menuitem" tabindex="-1" id="pick" hidden>Pick</span></div>
+<div class="card" id="scroller" tabindex="0" aria-label="Scroller card">Text in it<span role="scrollbar" tabindex="-1" id="thumb" hidden></span></div>
+<div class="card" id="noted" tabindex="0" aria-label="Noted card">Text in it<span contenteditable id="note" hidden>Note</span></div>
+<div class="card" id="dated" tabindex="0" aria-label="Dated card">Text in it<span role="grid" id="days" hidden><span role="row"><span role="gridcell" tabindex="-1">Day</span></span></span></div>
+<div class="card" id="dealt" tabindex="0" aria-label="Dealt card">Text in it<span role="treegrid" id="deals" hidden>Deals</span></div>
+<div class="card" id="split" tabindex="0" aria-label="Split card">Text in it<span role="separator" tabindex="-1" id="bar" hidden></span></div>
 <label class="card"><input type="checkbox" id="watched" class="hidden" aria-label="Watched">Text in it<span role="button" id="star" hidden>Star</span></label>
-<button id="goes" onpointerenter="this.remove()">Goes</button>
+<button id="goes" onpointerenter="this.remove()">Goes</button> <button id="forced" onpointerenter="this.remove()">Goes by force</button>
 <div class="over"><canvas id="runner" width="200" height="30" title="Runner"></canvas></div>
 <div class="over"><canvas id="dodger" width="200" height="30" title="Dodger"></canvas></div>
 <div class="over"><iframe title="Veiled" style="width: 200px; height: 30px; border: 0" srcdoc="<body style='margin: 0'><button onclick='parent.got.push([`click`, `behind`])'>Behind</button><input type=checkbox aria-label='Also behind'>"></iframe><p>Veil</p></div>
 <div class="over"><iframe title="Veils" style="width: 500px; height: 30px; border: 0" srcdoc="<body style='margin: 0' onclick='top.got.push([`click`, event.target.textContent])'><button onpointermove='top.veil()'>Veils</button><button onclick='top.veil()'>Veils when clicked</button><button onpointerenter='this.remove()'>Goes in there</button><iframe style='width: 100px; height: 30px; border: 0' srcdoc='<body style=&quot;margin: 0&quot;><button onpointermove=&quot;top.veil()&quot; onclick=&quot;top.got.push([`click`, `deep`])&quot;>Deep</button>'></iframe>"></iframe><p id="veil" hidden>Later veil</p></div>
+<iframe title="Flees" style="width: 200px; height: 30px; border: 0" srcdoc="<body style='margin: 0' onpointerdown='top.got.push([`pointerdown`, `flees`])'><button onpointerenter='frameElement.remove()'>Flees with its frame</button>"></iframe>
 <!-- A frame that is zoomed, and all but covered at its far end. -->
 <div class="over" style="width: 1000px; height: 70px"><iframe title="Zoomed" style="width: 900px; height: 60px; border: 0; zoom: 1.1" src="places-frame.html"></iframe><p style="left: 800px">Beside it</p></div>
 <!-- Checkboxes under or without a box beside their labels. -->

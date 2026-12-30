@@ -1792,6 +1792,22 @@ test('a click in a frame is not sent to what came over the frame by then', async
           label,
         )
     }
+  // One that has moved by the time of the press is aimed at anew, but not for good.
+  const refused = 'as the pointer came over it, that changed what is there: it moves away each time'
+  for (const [times, says] of [
+    [2, /^clicked e\d+: /],
+    [20, RegExp(`^e\\d+ wasn't clicked: ${refused}\\. Click with force`)],
+  ]) {
+    const hovers = []
+    during = (name, args) => {
+      if (name === 'hover') return (hovers.push(args.over?.taken), found)
+      if (name !== 'pointerClick') return read(name, args)
+      return hovers.length > times ? found : { refused, again: true }
+    }
+    const { result, error } = await settled(send('click', { ref: inside }))
+    assert.match(result?.done ?? error.message, says)
+    assert.deepEqual(hovers, [undefined, 9, 9, 9, 9, 9].slice(0, times + 1))
+  }
   // One that leaves its page for that is told so.
   during = (name, args) =>
     name === 'hover' ? { why: 'as the pointer came over it, it left the page', left: true } : read(name, args)
