@@ -210,7 +210,6 @@ export async function scrolls({ t, m, site, ok }) {
     agentsWindow: true,
     snapshot: 'interactive',
   })
-  tabs.push(apart.json.tabId)
   r = await scroll({ tabId: apart.json.tabId, to: 'down' })
   got = await heard(apart.json.tabId)
   ok(
@@ -231,6 +230,8 @@ export async function scrolls({ t, m, site, ok }) {
       r.ms < 600,
     show(r, got),
   )
+  // (Zen would keep it open without its tab, and new ones would go there.)
+  await m.call('browser_api', { method: 'windows.remove', args: [apart.json.windowId] })
 
   // What scrolls without a ref.
   const middle = 'the area in the middle of the page'
