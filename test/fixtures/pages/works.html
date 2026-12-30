@@ -5,18 +5,26 @@
      takes the check back a moment later, from a timer. -->
 <label><input id="box" type="checkbox"> Approve</label>
 <p id="out" class="note idle"></p>
+<p id="tip" popover="manual">A tip</p>
 <script>
   const box = document.getElementById('box')
   const out = document.getElementById('out')
+  const tip = document.getElementById('tip')
   const show = (text) => out.replaceChildren(Object.assign(document.createElement('b'), { textContent: text }))
   const refuse = () => ((box.checked = false), show('Refused'))
   const later = () => setTimeout(refuse, 300)
   const draws = () => (requestAnimationFrame(() => (out.style.color = 'red')), later())
   const steps = () => setTimeout(() => setTimeout(refuse, 30), 30)
   const none = () => {}
+  const work = (ms) => {
+    const end = performance.now() + ms
+    while (performance.now() < end);
+  }
+  const space = () => Object.assign(document.createElement('p'), { style: 'height: 3000px' })
   const observe = (asks, options) => new MutationObserver(asks).observe(out, options)
   // What shows that it is at work: an element, unless told.
   const signs = {
+    list: none,
     text: () => (out.textContent = 'Saving'),
     name: () => out.classList.remove('idle'),
     back: () => (out.classList.remove('idle'), queueMicrotask(() => out.classList.add('idle'))),
@@ -45,6 +53,53 @@
       new MutationObserver(later).observe(part, { attributes: true })
       return () => (part.title = 'Saving')
     },
+    // Its own listeners hear of the click, or of what that opens: there before, or new.
+    release: () => (document.addEventListener('mouseup', later), none),
+    toggle: () => (tip.addEventListener('toggle', later), () => tip.showPopover()),
+    dialog: () => () => {
+      const dialog = document.createElement('dialog')
+      dialog.addEventListener('toggle', later)
+      document.body.append(dialog)
+      dialog.show()
+    },
+    // The box is far down, and it scrolls a list as well.
+    list() {
+      const list = Object.assign(document.createElement('div'), { style: 'height: 50px; overflow: auto' })
+      list.append(space())
+      document.body.prepend(space())
+      out.after(list)
+      return () => {
+        list.scrollTop = 100
+        later()
+        work(20)
+      }
+    },
+    // It asks as the page is scrolled by more than what one can see.
+    scroll() {
+      document.body.append(space())
+      addEventListener('scroll', () => scrollY > innerHeight && later(), true)
+      return none
+    },
+    // It goes to its end, turns back at once, and asks as it is scrolled to its end again.
+    turn() {
+      document.body.append(space())
+      const next = (does) => addEventListener('scroll', does, { capture: true, once: true })
+      return () => {
+        scrollTo(0, 1e6)
+        next(() => (scrollBy(0, -240), next(() => next(later))))
+      }
+    },
+    // It has another root element by then than as it began.
+    root() {
+      setTimeout(() => {
+        const { documentElement: root, head, body } = document
+        const other = document.createElement('html')
+        root.replaceWith(other)
+        other.append(head, body)
+      }, 1000)
+      observe(() => box.checked && later(), { childList: true })
+      return none
+    },
     // The answer is worked on in two steps, of which the first shows nothing.
     answer: () => async () => {
       setTimeout(none)
@@ -54,8 +109,7 @@
     // ...and comes while the page is still at work on the check.
     soon: () => () => {
       fetch('/slow?ms=1').then(steps)
-      const end = performance.now() + 40
-      while (performance.now() < end);
+      work(40)
     },
     // It changes all the time for some seconds, and an observer asks for a timer each time.
     busy() {

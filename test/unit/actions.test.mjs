@@ -190,33 +190,39 @@ test('evaluate targets the ref document in MAIN, waits for a result and reports 
   assert.equal(listeners.size, 0)
 })
 
-test('a page is told whether uBlock Origin is on, from the start and as that changes', async () => {
+test('a page is told whether uBlock Origin and Bitwarden are on, from the start and as that changes', async () => {
   const heard = {}
   const event = (name) => ({ addListener: (fn) => (heard[name] = fn), removeListener() {} })
   const events = (more = {}) => new Proxy(more, { get: (has, name) => has[name] ?? event(name) })
-  let addon = { enabled: true }
-  const management = events({
-    async get(id) {
-      assert.equal(id, 'uBlock0@raymondhill.net')
-      if (!addon) throw Error(`No such addon ${id}`)
-      return addon
-    },
-  })
-  let told
-  const pages = { ask: async (_rec, _op, { blocker }) => ((told = blocker), {}) }
-  const going = createFollow({ webNavigation: events(), tabs: events(), management }, pages, {}, {})(7)
-  for (const [name, now, on] of [
-    [null, addon, true],
-    ['onDisabled', { enabled: false }, false],
-    ['onEnabled', { enabled: true }, true],
-    ['onUninstalled', null, false],
-    ['onInstalled', { enabled: true }, true],
+  const ids = { blocker: 'uBlock0@raymondhill.net', vault: '{446900e4-71c2-419f-a6a7-df9c091e268b}' }
+  for (const [its, other] of [
+    ['blocker', 'vault'],
+    ['vault', 'blocker'],
   ]) {
-    addon = now
-    if (name) heard[name]()
-    await tick()
-    await going.start([{}])
-    assert.equal(told, on, name)
+    let addon = { enabled: true }
+    const management = events({
+      async get(id) {
+        assert.ok(Object.values(ids).includes(id), id)
+        if (id !== ids[its] || !addon) throw Error(`No such addon ${id}`)
+        return addon
+      },
+    })
+    let told
+    const pages = { ask: async (_rec, _op, args) => ((told = args), {}) }
+    const going = createFollow({ webNavigation: events(), tabs: events(), management }, pages, {}, {})(7)
+    for (const [name, now, on] of [
+      [null, addon, true],
+      ['onDisabled', { enabled: false }, false],
+      ['onEnabled', { enabled: true }, true],
+      ['onUninstalled', null, false],
+      ['onInstalled', { enabled: true }, true],
+    ]) {
+      addon = now
+      if (name) heard[name]()
+      await tick()
+      await going.start({ recs: [{}] })
+      assert.deepEqual([told[its], told[other]], [on, false], `${its} ${name}`)
+    }
   }
 })
 

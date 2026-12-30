@@ -1,7 +1,7 @@
 # Agent Bridge
 
 Agent Bridge connects an MCP client to your signed-in Zen browser on Linux
-with X11. **Version 1.4.1** provides 19 tools for working with tabs, reading
+with X11. **Version 1.4.2** provides 19 tools for working with tabs, reading
 and interacting with pages, inspecting requests and calling Firefox APIs.
 The add-on talks to a local native host. There are no runtime npm dependencies.
 
@@ -15,7 +15,7 @@ directly without running `npm ci`:
 npm run build
 ```
 
-The unsigned package is `dist/agent-bridge-1.4.1.xpi`.
+The unsigned package is `dist/agent-bridge-1.4.2.xpi`.
 
 **Development and automated checks:** requires **Node.js 24** (or **22.13+**
 for ESLint v10), npm, Git and Python 3:
@@ -42,7 +42,7 @@ To install the unsigned add-on in Zen:
 
 1. Open `about:config` and set `xpinstall.signatures.required` to `false`.
 2. Open `about:addons`, click the gear icon, choose **Install Add-on From
-   File…** and select `dist/agent-bridge-1.4.1.xpi`.
+   File…** and select `dist/agent-bridge-1.4.2.xpi`.
 
 Configure your MCP client to start this stdio server as `agent-bridge`.
 Substitute the absolute path to the checkout for `$PWD` in clients that do

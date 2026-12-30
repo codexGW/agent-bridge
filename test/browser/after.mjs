@@ -3,9 +3,9 @@
 // timer, in a frame, or once the server has answered.
 import fs from 'node:fs'
 import path from 'node:path'
-import { until } from '../harness.mjs'
+import { sleep, until } from '../harness.mjs'
 
-const LOOKS = path.resolve(import.meta.dirname, '../fixtures/addon')
+const ADDONS = path.resolve(import.meta.dirname, '../fixtures/addons')
 const refOf = (text, role, name) => new RegExp(`- ${role} "${name}"[^\\n]*?\\[ref=(e\\d+)\\]`).exec(text)?.[1]
 
 export async function after({ t, m, site, ok }) {
@@ -249,24 +249,43 @@ export async function after({ t, m, site, ok }) {
   )
 
   // The page takes a check back a moment later. It may ask for the timer that does so in any
-  // way, whether or not uBlock Origin is there too, which asks for some of its own then.
-  const approve = async (by, active) => {
-    const { page, json } = await m.call('open_tab', {
-      url: site.url(`/pages/works.html?by=${by}`),
-      active,
-      snapshot: 'interactive',
-    })
-    const ref = refOf(page, 'checkbox', 'Approve')
-    const r = await m.call('set_checked', { ref, checked: true, snapshot: 'diff' })
-    await m.call('close_tab', { tabId: json.tabId })
-    return { r, what: `${by}, ${active ? 'selected' : 'in the background'}` }
+  // way, whether or not uBlock Origin and Bitwarden are there too, which ask for some of their
+  // own then.
+  const working = async (by) => {
+    const url = site.cross(`/pages/works.html?by=${by}`)
+    const { page, json } = await m.call('open_tab', { url, snapshot: 'interactive' })
+    return { by, tabId: json.tabId, ref: refOf(page, 'checkbox', 'Approve') }
+  }
+  const approve = async ({ by, tabId, ref }, active) => {
+    // Two of them do so as the bridge scrolls them to the end, once they have scrolled before.
+    const scrolls = ['scroll', 'turn'].includes(by)
+    if (active) {
+      await m.call('browser_api', { method: 'tabs.update', args: [tabId, { active }] })
+      await sleep(scrolls ? 800 : 200)
+    }
+    const checks = () => m.call('set_checked', { ref, checked: true, snapshot: 'diff' })
+    if (by === 'scroll') await m.call('scroll', { tabId, to: 'down' })
+    if (by === 'turn') await checks()
+    const r = scrolls ? await m.call('scroll', { tabId, to: 'bottom', snapshot: 'diff' }) : await checks()
+    await m.call('close_tab', { tabId })
+    const told = r.page?.includes('text: Refused') && (scrolls || r.json.verified === false)
+    return { r, told, what: `${by}, ${active ? 'selected' : 'in the background'}` }
   }
   async function works() {
-    const ways = 'itself promise message observer text name back shadow answer soon'.split(' ')
-    const all = await Promise.all(ways.map((by) => approve(by, false)))
-    for (const by of ways) all.push(await approve(by, true))
-    const missed = all.filter(({ r }) => r.json?.verified !== false || !r.page.includes('text: Refused'))
-    const busy = await approve('busy', true)
+    const ways = [
+      ...['itself', 'promise', 'message', 'observer', 'text', 'name', 'back', 'shadow', 'release'],
+      ...['toggle', 'dialog', 'list', 'scroll', 'root', 'answer', 'soon'],
+    ]
+    const some = await Promise.all(ways.map(working))
+    // A page can turn back at once only where it is drawn often.
+    const others = await Promise.all([...ways, 'turn'].map(working))
+    // What the add-ons wait for is only known a moment after a page is first read, and once it
+    // has been drawn. Until then all counts as the page's.
+    await sleep(2000)
+    const all = await Promise.all(some.map((tab) => approve(tab, false)))
+    for (const tab of others) all.push(await approve(tab, true))
+    const missed = all.filter(({ told }) => !told)
+    const busy = await approve(await working('busy'), true)
     return {
       missed: missed.map(({ r, what }) => `${what}: ${r.text}`),
       busy: busy.r.json?.observed.watchedMs,
@@ -274,59 +293,114 @@ export async function after({ t, m, site, ok }) {
   }
   const alone = await works()
 
-  // An add-on that asks for the timers and frames that uBlock Origin asks for. If those
-  // counted, a click would take the half second, in the background a whole one.
-  const extensionData = { type: 'path', path: LOOKS }
-  const { extension } = await t.bidi.send('webExtension.install', { extensionData })
-  // In a tab that the bridge hasn't looked at, as it asks for timers of its own then.
-  const context = await t.open(site.url('/pages/after.html?theirs'))
-  const theirs = await t.evaluate(
-    context,
-    `(async () => {
-    const next = () => {
-      const [timer, frame] = [setTimeout(() => {}), requestAnimationFrame(() => {})]
-      clearTimeout(timer)
-      cancelAnimationFrame(frame)
-      return [timer, frame]
+  // Add-ons that ask for the timers and frames that uBlock Origin and Bitwarden ask for. If
+  // those counted, a click would take the half second, in the background a whole one. The first
+  // is turned off by ?off, and the second is at work at localhost only.
+  const extensions = []
+  for (const name of ['blocker', 'vault']) {
+    const extensionData = { type: 'path', path: path.join(ADDONS, name) }
+    extensions.push((await t.bidi.send('webExtension.install', { extensionData })).extension)
+  }
+  // How many timers and frames they ask for at each of these, in a tab that the bridge hasn't
+  // looked at, as it asks for timers of its own then.
+  const theirs = async (url) => {
+    const context = await t.open(url)
+    const asked = await t.evaluate(
+      context,
+      `(async () => {
+      const $ = (id) => document.getElementById(id)
+      const wait = () => new Promise((over) => setTimeout(over, 200))
+      const next = () => {
+        const [timer, frame] = [setTimeout(() => {}), requestAnimationFrame(() => {})]
+        clearTimeout(timer)
+        cancelAnimationFrame(frame)
+        return [timer, frame]
+      }
+      const asked = []
+      await wait()
+      for (const does of [
+        () => $('list').append(document.createElement('li')),
+        () => $('mark').click(),
+        () => scrollTo(0, 100),
+      ]) {
+        const before = next()
+        does()
+        await wait()
+        const [timers, frames] = next().map((id, i) => id - before[i] - 1)
+        asked.push([timers - 1, frames].join())
+      }
+      return asked.join(' ')
+    })()`,
+    )
+    await t.bidi.send('browsingContext.close', { context })
+    return asked
+  }
+  const asks = [
+    await theirs(site.url('/pages/after.html')),
+    await theirs(site.cross('/pages/after.html?off')),
+  ]
+  // Each kind of click three times, and three clicks that scroll to their button and back again.
+  const clicks = async (url, active) => {
+    const { json, page } = await m.call('open_tab', { url, active, snapshot: 'interactive' })
+    const { tabId } = json
+    const took = {}
+    const time = async (name, tool, args) =>
+      (took[name] ??= []).push((await m.call(tool, args)).json?.observed.watchedMs)
+    const click = (name) => time(name, 'click', { ref: refOf(page, 'button', name) })
+    const kinds = ['Change the part', 'Mark what is inside', 'Show now']
+    for (const kind of active ? kinds : kinds.toReversed()) for (let i = 0; i < 3; i++) await click(kind)
+    // Bitwarden has to have got over one scroll to ask for as much at the next.
+    const rest = () => sleep(active ? 400 : 1400)
+    for (let i = 0; i < 3; i++) {
+      await rest()
+      await click('Far down')
+      await rest()
+      await time('scroll', 'scroll', { tabId, to: 'top' })
     }
-    const before = next()
-    document.getElementById('list').append(document.createElement('li'))
-    await new Promise((over) => setTimeout(over, 20))
-    const [timers, frames] = next().map((id, i) => id - before[i] - 1)
-    return [timers - 1, frames].join()
-  })()`,
-  )
-  await t.bidi.send('browsingContext.close', { context })
-  const others = []
-  for (const active of [true, false])
-    for (const [name, query = ''] of [['Show now'], ['Change the part'], ['Show now', '?off']]) {
-      const url = site.url(`/pages/after.html${query}`)
-      r = await m.call('open_tab', { url, active, snapshot: 'interactive' })
-      const { tabId } = r.json
-      const ref = refOf(r.page, 'button', name)
-      const took = []
-      for (let i = 0; i < 3; i++) took.push((await m.call('click', { ref })).json.observed.watchedMs)
-      const steps = await m.call('click', { ref: refOf(r.page, 'button', 'Show in steps'), snapshot: 'diff' })
-      others.push({ active, name, query, took, shown: steps.page.match(/Step \w+/g) })
-      await m.call('close_tab', { tabId })
-    }
+    const steps = await m.call('click', { ref: refOf(page, 'button', 'Show in steps'), snapshot: 'diff' })
+    await m.call('close_tab', { tabId })
+    for (const kind in took) took[kind].sort((a, b) => a - b)
+    return { url, active, took, shown: steps.page.match(/Step \w+/g) }
+  }
+  const pages = [site.cross, site.url].flatMap((at) => ['', '?off'].map((q) => at(`/pages/after.html${q}`)))
+  // This one asks for a timer itself whenever it scrolls.
+  pages.push(site.cross('/pages/after.html?scrolls'))
+  const inTurn = async (pages, active) => {
+    const all = []
+    for (const url of pages) all.push(await clicks(url, active))
+    return all
+  }
+  // Firefox stops drawing its background tabs once more than three of them are warmed up.
+  const [some, more] = [pages.slice(0, 3), pages.slice(3)]
+  const others = (await Promise.all([inTurn(pages, true), inTurn(some, false), inTurn(more, false)])).flat()
   const together = await works()
-  await t.bidi.send('webExtension.uninstall', { extension })
-  ok('setup: the add-on asks for as much as uBlock Origin at new elements', theirs === '3,2', theirs)
-  // A lone timer is known as its own once that has come, which in the background takes up to
-  // a second, but only the first time in a page. Where it is turned off it asks for nothing.
+  for (const extension of extensions) await t.bidi.send('webExtension.uninstall', { extension })
   ok(
-    'click: what uBlock Origin asks for as the page changes is not waited for',
-    others.every(({ took }) => took.sort((a, b) => a - b)[1] < 400),
-    JSON.stringify(others),
+    'setup: the add-ons ask for as much as uBlock Origin and Bitwarden do',
+    `${asks}` === '3,2 0,0 0,0,1,0 1,0 2,0',
+    asks.join('\n'),
   )
+  // A lone timer is known as uBlock Origin's own once that has come, which in the background
+  // takes up to a second, but only the first time in a page.
+  const own = ({ url }) => url.endsWith('?scrolls')
+  const slow = others.flatMap(({ url, active, took }) =>
+    Object.entries(took)
+      .filter(([kind, ms]) => !(ms[1] < 400 || (kind === 'scroll' && own({ url }))))
+      .map(([kind, ms]) => `${kind}: ${ms} ms at ${url}, ${active ? 'selected' : 'in the background'}`),
+  )
+  ok('click, scroll: what the two add-ons ask for then is not waited for', !slow.length, slow.join('\n'))
   ok(
     '...but what the page itself asks for still is, step by step',
     others.every(({ shown }) => `${shown}` === 'Step one,Step two'),
     JSON.stringify(others),
   )
   ok(
-    '...in whatever way it asks, as without uBlock Origin',
+    '...and as it scrolls, unless that is only to get to what is clicked',
+    others.filter(own).every(({ took }) => took.scroll[0] >= 500),
+    JSON.stringify(others.filter(own)),
+  )
+  ok(
+    '...in whatever way it asks, as without the add-ons',
     !alone.missed.length && !together.missed.length,
     `alone:\n${alone.missed.join('\n')}\ntogether:\n${together.missed.join('\n')}`,
   )

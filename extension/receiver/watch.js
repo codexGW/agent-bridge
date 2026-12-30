@@ -122,6 +122,9 @@
       frames,
       asked: () => timers() + frames() - left,
       leaveOut: (n) => (left += n),
+      // How many timers there had been right before the bridge scrolled something, until the
+      // page has heard of that.
+      scrolled: undefined,
     }
   }
   // Has the observer watch the document and its shadow trees (read-only).
@@ -138,27 +141,53 @@
       observe(mo, shadowRootsIn(document).roots)
     }
   }
-  // uBlock Origin looks through what changes in a page. What it asks for to do so isn't the
-  // page's. One of its two observers asks for a timer of 1 ms once anything came or went,
-  // and as that comes for a frame and another timer. The second asks for a frame and a timer
-  // at once: at new elements, and at a class or an id that it hasn't met. Neither asks for
-  // more until its frame has come. (If none does in 20 seconds, as in a minimized window, it
-  // goes on without. What it asks for from then until a frame comes counts as the page's.)
-  // Observers are told of a change in the order they were made, so both ask between the
-  // first of all and the last. The page's own may ask there too, so only what fits is left
-  // out: in a round of observers, and between two timers right before and after its own. At a
-  // hundred additions one by one the first asks for a frame at once, which doesn't fit.
-  function createUBlock(clock) {
-    let seen = false // whether it was seen at work in this page
+  // What two add-ons ask a page for as it changes isn't the page's. Observers are told of a
+  // change in the order they were made, so theirs ask between the first of all and the last.
+  // The page's own may ask there too, so only what fits is left out.
+  //
+  // uBlock Origin looks through what changes. One of its two observers asks for a timer of 1 ms
+  // once anything came or went, and as that comes for a frame and another timer, which is
+  // counted between two timers right before and after its own. The second asks for a frame and a
+  // timer at once: at new elements, and at a class or an id that it hasn't met. Neither asks for
+  // more until its frame has come, or for 20 seconds if none does, as in a minimized window. At
+  // a hundred additions one by one the first asks for a frame at once, which doesn't fit.
+  //
+  // Bitwarden's one observer asks for a timer of half a second once anything came, and for no
+  // more until that has come. It asks for another one at each change in a shadow tree that it has
+  // found, whatever that is. It goes on watching the root element that the page had at first. As
+  // something scrolls it asks for a timer too, and for a second one if the page is somewhere else
+  // than as it last looked, but for fewer within a quarter of a second of the last time. It
+  // doesn't look at all for 50 ms after that.
+  function createOthers(clock, first) {
+    let on = {} // which of them are at work in this page: { blocker, vault }
+    let seen = false // whether uBlock Origin was seen at work in it
     let looking // whether the first of its observers waits for its timer or frame, if known
     let reading = false // whether the second is known to wait for its frame
     const met = new Set() // the classes and ids that it is known to have met
     let doubt = false // whether it is still to be told if what was asked for was its own
-    let round = null // while observers are told of a change: what had been asked for before
     let between // what had been asked for right before its timer came
+    const scanning = hold(500) // while Bitwarden waits to look for shadow trees, or may do
+    const scrolling = hold(250) // while it may ask for fewer timers as something scrolls
+    let address = document.URL // the page's, as it was last told of a change, if that is known
+    let places = [] // where the page may have been as Bitwarden last looked
+    let unseen // whether it may have looked before anyone watched here
+    let round = null // while observers are told of a change: what had been asked for before
     const count = () => [clock.timers(), clock.frames()]
     const since = ([timers, frames]) => [clock.timers() - timers, clock.frames() - frames]
-    // To it an id is one name, and only a space parts two classes.
+    // Bitwarden does no more of something until a timer of its own has come. One asked for here
+    // right after that comes after it.
+    function hold(ms) {
+      let its = null
+      return {
+        on: () => its !== null,
+        end: () => (its = null),
+        begin() {
+          const last = (its = {})
+          clock.setTimeout(() => its === last && (its = null), ms)
+        },
+      }
+    }
+    // To uBlock Origin an id is one name, and only a space parts two classes.
     function meet(kind, value) {
       if (!value) return
       const names = kind === 'id' ? [value.trim()] : value.split(' ').map((name) => name.trimEnd())
@@ -172,107 +201,209 @@
     function news(list) {
       const told = { class: new Set(), id: new Set() }
       const first = ({ attributeName: kind, target }) =>
-        kind && !told[kind].has(target) && told[kind].add(target)
+        told[kind] && !told[kind].has(target) && told[kind].add(target)
       const changed = list.filter(first)
       for (const { attributeName: kind, oldValue } of changed) meet(kind, oldValue)
       const { size } = met
       for (const { attributeName: kind, target } of changed) meet(kind, target.getAttribute(kind))
       return met.size > size || list.some(({ addedNodes }) => [].some.call(addedNodes, read))
     }
-    // It may have begun to wait with nobody watching. That is over once a timer and then a
-    // frame have come.
+    const comes = (list) => list.some((r) => r.addedNodes.length)
+    // Whether Bitwarden asks for its half second at that, and whether it may ask for the other
+    // timer: the page may have shadow trees that it hasn't found. The first time that it is told
+    // of a change at another address it asks for neither, and waits no longer.
+    function checks(list, deep) {
+      if (!on.vault || !(deep || list.some((r) => r.attributeName !== 'class'))) return [false, false]
+      if (first.root?.deref() !== document.documentElement) return [false, deep]
+      const last = address
+      address = document.URL
+      if (last === address) return [!scanning.on() && comes(list), deep]
+      if (last) scanning.end()
+      return [false, false]
+    }
+    // Goes on as uBlock Origin does, once its frame has come or its 20 seconds are over.
+    function drawn(over) {
+      let waits = true
+      const end = () => waits && ((waits = false), clock.clearTimeout(late), over())
+      const late = clock.setTimeout(end, 20_000)
+      clock.requestAnimationFrame(end)
+    }
+    // Either may have begun to wait with nobody watching. For uBlock Origin that is over once a
+    // timer has come and then a frame, if one does.
     function lost() {
       looking = null
-      clock.setTimeout(() => clock.requestAnimationFrame(() => (looking ??= false)), 1)
+      clock.setTimeout(() => drawn(() => (looking ??= false)), 1)
+      scanning.begin()
+      scrolling.begin()
+      if (address !== document.URL) address = null
+      stands()
+      unseen = true
     }
-    lost()
+    // Bitwarden hears first that something scrolls. Where the bridge itself scrolled it, what was
+    // asked for from then to right after that is its own, if it is as much as it asks for: two
+    // only where the page can't have been as it last looked. It may have been at the top or the
+    // end then, however short, if that was before anyone watched.
+    const where = () => `${scrollX} ${scrollY}`
+    const stands = () => (places = [where(), ...places.slice(0, 99)])
+    const atAnEnd = () => scrollY <= 0 || scrollY >= globalThis.scrollMaxY - 1
+    function scrolls() {
+      const its = places.includes(where()) || (unseen && atAnEnd()) ? 1 : 2
+      const asked = clock.timers() - clock.scrolled
+      if (!scrolling.on()) {
+        if (on.vault && asked === its) clock.leaveOut(its)
+        places = []
+        unseen = false
+      }
+      stands()
+      scrolling.begin()
+    }
     return {
-      lost,
       unsure: () => doubt,
       // An action begins, for which what was asked for before doesn't count. The timer that
       // would tell of it may never come: a page can cancel all there are.
       anew: () => (doubt = false),
+      // The watch begins, with these at work. asked: something was asked for since the last one,
+      // which may have been by them.
+      are(those, asked) {
+        if (asked || Object.keys(those).some((name) => those[name] && !on[name])) lost()
+        on = { ...those }
+      },
+      // Only these still are. What one that came on since would do isn't known until the next.
+      still(those) {
+        for (const name in on) on[name] &&= those[name]
+      },
+      // Its listener goes after Bitwarden's, which may have come since.
+      listen() {
+        globalThis.addEventListener('scroll', scrolls, true)
+        globalThis.addEventListener('resize', scrolling.begin)
+      },
+      deafen() {
+        globalThis.removeEventListener('scroll', scrolls, true)
+        globalThis.removeEventListener('resize', scrolling.begin)
+      },
       // The first observer is told of a change.
       told(list) {
-        const looks = !looking && list.some((r) => r.type === 'childList')
-        round = { before: count(), looks, reads: news(list) && !reading }
+        // uBlock Origin isn't told of shadow trees. What is in no tree by now has left the page, or
+        // one of those if the list tells of a change there.
+        const trees = list.map(({ target }) => target.getRootNode())
+        const inner = trees.some((tree) => tree instanceof ShadowRoot)
+        const outer = inner ? list.filter((_, i) => trees[i] === document) : list
+        const looks = !!on.blocker && !looking && outer.some((r) => r.type === 'childList')
+        const reads = on.blocker && news(outer) && !reading
+        const [scans, deep] = checks(list, inner)
+        round = { before: count(), looks, reads, scans, deep }
         if (looks) clock.setTimeout(() => (between = count()), 1)
       },
       // The last one is.
-      heard() {
+      heard(list) {
         if (!round) return
-        const { before, looks } = round
+        const { before, looks, scans, deep } = round
         const [timers, frames] = since(before)
-        const reads = round.reads && timers > looks && frames > 0
+        const reads = round.reads && timers > looks + scans && frames > 0
         round = null
-        const its = looks + 2 * reads
-        const fits = timers === looks + reads && frames === +reads
-        if (fits) clock.leaveOut(its)
+        const vaults = scans + deep // Bitwarden's timers, at most
+        const fits = frames === +reads && timers - reads <= looks + vaults
+        if (fits) clock.leaveOut(timers + frames)
         if (reads) {
           reading = true
-          clock.requestAnimationFrame(() => (reading = false))
+          drawn(() => (reading = false))
         }
-        // Without a timer it didn't ask: it waits already, or isn't at work in this page.
+        if (on.vault && comes(list) && timers > (scans ? 0 : looks + reads + deep)) scanning.begin()
+        // Without a timer uBlock Origin didn't ask: it waits already, or isn't at work here.
         if (!looks || !timers) return
         // If it was waiting already, it asked for less and the page made up for that. And
         // one timer alone may be the page's, unless it was seen at work there.
-        doubt = looking === null || !(reads || seen)
+        doubt = timers > vaults && (looking === null || !(reads || seen))
         looking = true
         clock.setTimeout(() => {
-          const [timers, frames] = since(between)
-          if (timers === 1 && frames === 1) {
+          const step = since(between)
+          if (step.every((n) => n === 1)) {
             clock.leaveOut(2)
             seen = true
-          } else if (fits) clock.leaveOut(-its)
+          } else if (fits) clock.leaveOut(Math.min(vaults, timers) - timers - frames)
           doubt = false
-          clock.requestAnimationFrame(() => (looking = false))
+          drawn(() => (looking = false))
         }, 1)
       },
     }
   }
   // How the page is getting on: what its DOM did, shadow trees included, open and closed,
   // and what it asked for. One observer watches the document and every shadow root a
-  // bounded walk finds, until nobody has asked for 5 seconds.
+  // bounded walk finds, from when the page is first read until nobody has asked for a minute:
+  // what the add-ons above wait for is known then as an action begins.
   function createPulse(clock, shadowRootsIn) {
     const MAX_CHANGES = 10_000 // past that the page counts as busy
     const first = globalThis.__agentBridgeFirst // told of a change before all others, where it is
-    const ublock = createUBlock(clock)
-    let watching = null // { mo, roots, complete, changes, last }
+    const others = createOthers(clock, first)
+    let watching = null // { mo, complete, changes, last } and its shadow roots, as long as they are there
+    let told = false // whether its observers are told of changes
     let quit // the timer that ends it
     let asked = -1 // how much the page had asked for by the last pulse, which isn't known at first
-    let known = clock.asked() // the same, from when it was first read on
+    let known = clock.asked() // the same, from when it was first read on: as they last were
     let framed = false // whether its frames are waited for
     let rested = 0 // when the last half second that is over began, by the add-on's clock
     let due = null // { at, early }, when the page last asked for something, until half a second is over
+    let addons = { blocker: true, vault: true } // which of the two above are on, or may be until that is told
     function noted(list) {
-      ublock.heard()
+      others.heard(list)
       watching.changes += list.length
       // A style attribute alone may change all the time, as in an animation.
       if (list.some((r) => r.type !== 'attributes' || r.attributeName !== 'style'))
         watching.last = clock.now()
       if (watching.changes > MAX_CHANGES) unwatch()
     }
-    // With a new observer, as the last one would go on watching roots that left the page.
-    function start(blocker) {
+    // Bitwarden is at work in a page while someone is signed in. A function of its own is in place
+    // of the browser's for passkeys then, which its name tells. No getter of the page's is asked,
+    // but if that is a proxy, it may throw.
+    const own = (of, name) => Object.getOwnPropertyDescriptor(of ?? {}, name)?.value
+    function signedIn() {
+      try {
+        const create = own(navigator.credentials?.wrappedJSObject, 'create')
+        return typeof create === 'function' && own(create, 'name') === 'createWebAuthnCredential'
+      } catch {
+        return false
+      }
+    }
+    // With a new observer, as the last one would go on watching roots that left the page. on:
+    // which of the two add-ons are at work.
+    function start(on) {
       stop()
       const mo = new MutationObserver(noted)
-      watching = { mo, ...shadowRootsIn(document), changes: 0, last: clock.now() }
-      observe(mo, watching.roots)
-      if (!first || !blocker) return
-      if (clock.asked() > known) ublock.lost()
-      first.told = ublock.told
-      // Like uBlock Origin's own two, so of shadow trees it isn't told either.
-      const names = { attributeFilter: ['class', 'id'], attributeOldValue: true }
-      first.mo.observe(document, { subtree: true, childList: true, ...names })
+      const { roots, complete } = shadowRootsIn(document)
+      watching = { mo, roots: new WeakSet(roots), complete, changes: 0, last: clock.now() }
+      observe(mo, roots)
+      others.are(on, clock.asked() > known)
+      told = true
+      if (!first || !(on.blocker || on.vault)) return
+      first.told = others.told
+      const tree = { subtree: true, childList: true }
+      first.mo.observe(document, { ...tree, attributeFilter: ['class', 'id'], attributeOldValue: true })
+      if (!on.vault) return
+      for (const root of roots) first.mo.observe(root, { ...tree, attributes: true })
+      others.listen()
     }
     function unwatch() {
-      watching?.mo.disconnect()
+      if (!told) return
+      told = false
+      known = clock.asked()
+      watching.mo.disconnect()
       first?.mo.disconnect()
+      others.deafen()
     }
     function stop() {
       unwatch()
       watching = null
     }
+    // For another minute, anew or as before.
+    function watch(anew) {
+      const on = { ...addons, vault: addons.vault && signedIn() }
+      if (anew || !watching) start(on)
+      else others.still(on)
+      clock.clearTimeout(quit)
+      quit = clock.setTimeout(stop, 60_000)
+    }
+    // From now on, so that it is known what each waits for as an action begins.
+    watch()
     // A shadow root attached since the start (to an element already there) is no
     // mutation of the trees watched. null if that can't be told.
     function newRoot() {
@@ -297,42 +428,45 @@
     // answer that came early.
     function midway() {
       const changed = () => watching.changes > 0 && Math.abs(watching.last - due.at) < 100
-      return document.hidden && (ublock.unsure() || (due !== null && (due.early || changed())))
+      return document.hidden && (others.unsure() || (due !== null && (due.early || changed())))
     }
-    // fresh: a step starts, and goesOn: of an action that had one before, whose timers count
-    // too. rest: a half second begins, at that time by the add-on's clock, and frame: with the
-    // page's next frame, as in any that follows. end: tells of new shadow roots too. early:
-    // its server may have answered, and it had one step at most since. blocker: whether
-    // uBlock Origin is on. Once it isn't, nothing is left out.
-    return function pulse({
-      fresh = false,
-      goesOn = false,
-      rest: began = 0,
-      frame = false,
-      end = false,
-      early = false,
-      blocker = false,
-    } = {}) {
-      if (fresh || !watching) start(blocker)
-      else if (!blocker) first?.mo.disconnect()
-      clock.clearTimeout(quit)
-      quit = clock.setTimeout(stop, 5000)
-      if (began) ((framed = frame), halfSecond(() => (rested = Math.max(rested, began))))
-      const last = asked
-      asked = known = clock.asked()
-      if (fresh && !goesOn) ((due = null), ublock.anew())
-      else if (asked > last) {
-        const half = (due = { at: clock.now(), early })
-        halfSecond(() => half === due && (due = null))
-      }
-      return {
-        changed: watching.changes > 0,
-        quiet: watching.changes > MAX_CHANGES ? 0 : clock.now() - watching.last,
-        due: due !== null || ublock.unsure(),
-        rested,
-        midway: midway(),
-        ...(end && { newRoot: newRoot() }),
-      }
+    return {
+      // The page is read again.
+      stay: () => watch(),
+      // fresh: a step starts, and goesOn: of an action that had one before, whose timers count
+      // too. rest: a half second begins, at that time by the add-on's clock, and frame: with the
+      // page's next frame, as in any that follows. end: tells of new shadow roots too. early:
+      // its server may have answered, and it had one step at most since. blocker, vault: whether
+      // uBlock Origin and Bitwarden are on. What one asks for isn't left out once it isn't.
+      pulse({
+        fresh = false,
+        goesOn = false,
+        rest: began = 0,
+        frame = false,
+        end = false,
+        early = false,
+        blocker = false,
+        vault = false,
+      } = {}) {
+        addons = { blocker, vault }
+        watch(fresh)
+        if (began) ((framed = frame), halfSecond(() => (rested = Math.max(rested, began))))
+        const last = asked
+        asked = clock.asked()
+        if (fresh && !goesOn) ((due = null), others.anew())
+        else if (asked > last) {
+          const half = (due = { at: clock.now(), early })
+          halfSecond(() => half === due && (due = null))
+        }
+        return {
+          changed: watching.changes > 0,
+          quiet: watching.changes > MAX_CHANGES ? 0 : clock.now() - watching.last,
+          due: due !== null || others.unsure(),
+          rested,
+          midway: midway(),
+          ...(end && { newRoot: newRoot() }),
+        }
+      },
     }
   }
   function createOperations({ withElement, say, clock, outline: { shadowRootsIn } }) {
@@ -344,7 +478,14 @@
       // Until the page's second frame from now.
       drawn: () =>
         new Promise((done) => clock.requestAnimationFrame(() => clock.requestAnimationFrame(done))),
-      pulse: createPulse(clock, shadowRootsIn),
+      // Until it hears that it, or an area in it, has scrolled. Its next frame comes after that.
+      scrolled: () =>
+        new Promise((done) => {
+          const over = () => (globalThis.removeEventListener('scroll', over, true), done(null))
+          globalThis.addEventListener('scroll', over, true)
+          clock.requestAnimationFrame(over)
+        }),
+      ...createPulse(clock, shadowRootsIn),
       tell: createTell(say, shadowRootsIn),
     }
   }

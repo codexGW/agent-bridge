@@ -625,15 +625,10 @@ async function references({ t, m, site, snap, page }, outlineTab) {
   const bfRef = refOf(r.text, 'button', 'Other')
   await t.bidi.send('browsingContext.navigate', { context: bfCtx, url: page('Away'), wait: 'complete' })
   const away = await snap({ ref: bfRef })
+  const isBack = 'location.href === ' + JSON.stringify(bfUrl) + ' && window.lastPageshowPersisted'
+  const returned = () => until(async () => (await t.evaluate(bfCtx, isBack).catch(() => null)) ?? false, 5000)
   await t.bidi.send('browsingContext.traverseHistory', { context: bfCtx, delta: -1 })
-  const persisted = await until(
-    async () =>
-      (await t.evaluate(
-        bfCtx,
-        'location.href === ' + JSON.stringify(bfUrl) + ' && window.lastPageshowPersisted',
-      )) ?? false,
-    5000,
-  )
+  const persisted = await returned()
   const back = await snap({ ref: bfRef })
   const backFull = await snap({ tabId: bfTab })
   ok(
@@ -648,6 +643,35 @@ async function references({ t, m, site, snap, page }, outlineTab) {
       new RegExp(`^- button "Other" \\[ref=${bfRef}\\]$`, 'm').test(back.text) &&
       refOf(backFull.text, 'button', 'Other') === bfRef,
     `persisted: ${persisted}\n${back.text}\n${backFull.text}`,
+  )
+  // A page may send itself the event of one that leaves.
+  await t.evaluate(bfCtx, "dispatchEvent(new PageTransitionEvent('pagehide')) && null")
+  r = await snap({ ref: bfRef })
+  ok('refs: they hold in a page that only says that it leaves', !r.isError, r.text)
+  // Firefox puts a page there in the middle of a click too, and that then never answers.
+  const start = Date.now()
+  r = await m.call('click', { ref: refOf(backFull.text, 'button', 'Leave'), snapshot: 'full' })
+  const ms = Date.now() - start
+  ok(
+    'back/forward cache: a click whose page leaves in the middle of it is answered with the next page',
+    ms < 2000 &&
+      /^asked for a click on e\d+; its page went away before it said whether the element got it$/.test(
+        r.json?.done,
+      ) &&
+      r.json.observed.navigated === true &&
+      /\nTab \d+: Away\n/.test(r.page),
+    `${ms} ms\n${r.text}`,
+  )
+  // It may be back before its answer has been given up.
+  await t.bidi.send('browsingContext.traverseHistory', { context: bfCtx, delta: -1 })
+  await returned()
+  r = await m.call('click', { ref: refOf(backFull.text, 'button', 'Leave and return') })
+  await returned()
+  s = await snap({ ref: bfRef })
+  ok(
+    '...and if the page is back at once, its refs hold',
+    r.json?.observed.navigated === true && !s.isError,
+    `${r.text}\n${s.text}`,
   )
 
   // A page that never reloads and keeps making elements: 5 rounds of 3,000

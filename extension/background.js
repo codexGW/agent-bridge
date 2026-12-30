@@ -127,7 +127,7 @@ async function readPage(method, params, { signal, deadline, onShown }) {
 async function withPage(result, going, { queued, anew }) {
   const { tabId, next, closed } = result
   // A page that had come in may have given way to one that didn't.
-  const told = (more) => ({ ...result, ...(result.loaded && tabs.shown(tabId)), ...more })
+  const told = (more) => ({ ...result, ...(result.loaded === true && tabs.shown(tabId)), ...more })
   const DIALOG = 'a dialog is open over the page, or may be' // next says how to answer it
   let snapshot = going.page()
   if (snapshot === undefined && (next || closed))

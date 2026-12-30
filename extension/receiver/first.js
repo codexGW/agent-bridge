@@ -4,7 +4,9 @@
 ;(() => {
   'use strict'
   if (globalThis.__agentBridgeFirst) return
-  const first = { told: null }
+  const { documentElement: root } = document
+  // root: it may be another by the time that something is watched.
+  const first = { told: null, root: root && new WeakRef(root) }
   first.mo = new MutationObserver((list) => first.told(list))
   Object.defineProperty(globalThis, '__agentBridgeFirst', { value: first })
 })()

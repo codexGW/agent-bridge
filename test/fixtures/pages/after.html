@@ -31,8 +31,12 @@
 <label>One-time code <input id="once"></label>
 <label>Coupon <input id="coupon"></label>
 <section id="part" aria-label="Part"><button id="inner">Change the part</button> <button id="close">Close the part</button></section>
+<button id="mark">Mark what is inside</button>
+<div id="host"></div>
 <main id="out" aria-label="Out"></main>
 <ul id="list"></ul>
+<div style="height: 3000px"></div>
+<button id="far">Far down</button>
 <script>
   const $ = (id) => document.getElementById(id)
   const show = (text) => $('out').append(Object.assign(document.createElement('p'), { textContent: text }))
@@ -97,11 +101,17 @@
   }
   $('inner').onclick = () => $('part').prepend('The part changed ')
   $('close').onclick = () => ($('part').remove(), show('The part closed'))
+  const inside = $('host').attachShadow({ mode: 'closed' }).appendChild(document.createElement('i'))
+  $('mark').onclick = () => inside.toggleAttribute('hidden')
   const asked = new URLSearchParams(location.search)
   const load = asked.get('load')
   if (load) onload = async () => show(await ask(load, 'Asked while loading'))
   const draw = asked.get('draw')
   if (draw) onload = () => setTimeout(() => show('Drawn after loading'), draw)
+  // It waits until the scrolling stops.
+  let scrolling
+  const scrolled = () => (clearTimeout(scrolling), (scrolling = setTimeout(() => {}, 100)))
+  if (asked.has('scrolls')) addEventListener('scroll', scrolled)
   // A picture that takes so many ms to come.
   const picture = asked.get('picture')
   if (picture) document.body.append(Object.assign(new Image(), { src: `/slow?ms=${picture}` }))

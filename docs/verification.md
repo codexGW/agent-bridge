@@ -61,10 +61,11 @@ shadows, slots, strict CSP, nested frames and fields in `<math>` or `<svg>`.
 Interactive snapshots must list exactly the marked elements, whatever their
 role, and the bodies of the two editable frames. A row, a calendar day and a
 list item must take a click by ref, and those bodies must take text. Verify
-diff resets, stale refs, cache restoration, discarded tabs, timeout wording and
-restart numbering. The suite decodes PNG pixels and checks JPEG dimensions,
-clipping, scaled frames, zoom and privileged page restrictions. Local unit
-tests do not establish these Zen results.
+diff resets, stale refs, cache restoration, a page that leaves in the middle of
+a click, for good or for a moment, discarded tabs, timeout wording and restart
+numbering. The suite decodes PNG pixels and checks JPEG dimensions, clipping,
+scaled frames, zoom and privileged page restrictions. Local unit tests do not
+establish these Zen results.
 
 The action suites compare reported results with page event logs, field values
 and multipart receipts. They grant user scripts only in the disposable profile
@@ -73,14 +74,21 @@ its page, on a fixture whose controls show their effect at once, from a timer,
 in a frame or after the server has answered. One of them takes a checkbox back
 and another rewrites a field, which the result must tell. An editor that shows
 a text in ways of its own must have the lines counted that it shows. On a page
-with more than 10,000 elements this must leave earlier refs working. With an
-add-on that asks for timers and frames as uBlock Origin does, a click must take
-no longer, also in a page where that is turned off. A checkbox that the page
-takes back a moment later must be told with and without that add-on, in the
-selected tab and in the background, whatever asks for the timer: the page
-itself, a promise, a message, an observer, one that asks for a frame too as a
-text or a class changes, one in a shadow tree, or an answer that is worked on
-in two steps, also if it comes while the page is still at work on the click. A
+with more than 10,000 elements this must leave earlier refs working. With two
+add-ons that ask for timers and frames as uBlock Origin and Bitwarden do,
+clicks and scrolls must take no longer, whether both, one or none of them is at
+work in the page: clicks that change a text, add an element, change a shadow
+tree or scroll to their button first. What the page asks for itself as it
+scrolls must still be waited for, also at a second scroll right after the
+first. A checkbox that the page takes back a moment later must be told with and
+without those add-ons, in the selected tab and in the background, whatever asks
+for the timer: the page itself, a promise, a message, an observer, one that
+asks for a frame too as a text or a class changes, one in a shadow tree, a
+listener that hears of the mouse button's release or of a popover or a new
+dialog that opens, a click that also scrolls a list, a page that has put
+another root element in place of its first, one that turned back at once as it
+came to its end and is scrolled there again, or an answer that is worked on in
+two steps, also if it comes while the page is still at work on the click. A
 page that never rests must be watched for half a second and no longer. In a
 background tab a timer must come on time, and an effect that takes two frames
 must be in the reply. Pages and frames whose end comes late or never must be
@@ -149,7 +157,7 @@ can handle activation and minimized windows differently.
 ## 4. Evidence
 
 Record the commit, commands, exit codes, test counts and doctor warnings.
-Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.4.1.xpi`.
+Inspect the archive with `python3 -m zipfile -l dist/agent-bridge-1.4.2.xpi`.
 Expect 22 entries in total, including `manifest.json`, two icons and the
 background, tabs, protocol, refs, desktop, dialogs, downloads, pages, actions,
 settle, wait, network, bodies and API modules. Under `receiver/` expect

@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Looks for fields to fill in, as Bitwarden does while someone is signed in",
+  "version": "1",
+  "browser_specific_settings": { "gecko": { "id": "{446900e4-71c2-419f-a6a7-df9c091e268b}" } },
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://localhost/*"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "js": ["page.js"]
+    },
+    {
+      "matches": ["https://*/*", "http://localhost/*"],
+      "run_at": "document_start",
+      "js": ["content.js"]
+    }
+  ],
+  "host_permissions": ["<all_urls>"]
+}

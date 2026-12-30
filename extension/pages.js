@@ -21,6 +21,7 @@ const RECEIVER_FILES = [
   'receiver/entry.js',
 ]
 export const PAGE_MS = 5_000 // the longest a page may take to answer
+const LATE_MS = 100 // ...and how long its answer may still be on its way once it has gone away
 // A snapshot's budgets: documents, nodes, the walker's time (all of it well
 // under the time a page has to answer), outline size and work for names and
 // values per document.
@@ -188,6 +189,7 @@ export function createPages(browser, dialogs = defaultDialogs) {
     )
     if (!r) return
     if (msg.type === 'pagehide') {
+      for (const over of r.asked) setTimeout(over, LATE_MS)
       if (!msg.persisted) forgetDocument(r.documentId)
       else {
         r.suspended = true
@@ -305,12 +307,16 @@ export function createPages(browser, dialogs = defaultDialogs) {
       const why = reason(r?.error ?? r?.result?.error ?? 'Firefox ran nothing in it and gave no reason')
       throw Object.assign(failure(why), { refused: why })
     }
+    const { receiverId } = r.result
+    const same = receivers.get(frame.documentId)
+    if (same?.receiverId === receiverId) return same // another call put it in meanwhile
     const rec = {
-      receiverId: r.result.receiverId,
+      receiverId,
       tabId,
       frameId: frame.frameId,
       documentId: frame.documentId,
       suspended: false,
+      asked: new Set(), // what ends each question on its way to it
     }
     receivers.set(frame.documentId, rec)
     return rec
@@ -329,28 +335,32 @@ export function createPages(browser, dialogs = defaultDialogs) {
     return { b, rec, recs: above && above !== rec ? [rec, above] : [rec] }
   }
 
-  // One operation in a page. A document that went away throws { gone: true }.
+  // One operation in a page. A document that went away throws { gone: true }. Firefox doesn't
+  // tell of one that it put into the back/forward cache in the middle of that.
   async function ask(rec, op, args = {}) {
+    const { promise: away, resolve } = Promise.withResolvers()
+    const over = () => resolve({ away: true })
+    rec.asked.add(over)
     let reply
     try {
-      reply = await timed(
-        browser.tabs.sendMessage(
-          rec.tabId,
-          { op, args },
-          { frameId: rec.frameId, documentId: rec.documentId },
-        ),
+      const answer = browser.tabs.sendMessage(
         rec.tabId,
+        { op, args },
+        { frameId: rec.frameId, documentId: rec.documentId },
       )
+      reply = await timed(Promise.race([answer, away]), rec.tabId)
     } catch (e) {
       if (e.code) throw e
-      forgetDocument(rec.documentId)
+      if (!rec.suspended) forgetDocument(rec.documentId)
       throw Object.assign(
         failure(`the page went away while it was being read (${reason(e)}); take a new snapshot`),
         { gone: true },
       )
+    } finally {
+      rec.asked.delete(over)
     }
-    if (!reply) {
-      forgetDocument(rec.documentId)
+    if (!reply || reply.away) {
+      if (!reply) forgetDocument(rec.documentId) // else its pagehide has said what became of it
       throw Object.assign(failure('the page reader is gone (the page went away); take a new snapshot'), {
         gone: true,
       })

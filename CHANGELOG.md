@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.4.2
+
+- Don't wait for what Bitwarden does as a page changes, or as `scroll` moves
+  it. While someone was signed in to it, most clicks and scrolls took up to
+  half a second longer, and up to a second in a background tab. What it does at
+  a click in a page with a sign-in form, as a field of one comes into view, or
+  as a popover or a dialog opens is still waited for. Load a page again that
+  was open before the update.
+- Get back from the first click in a page in a background tab up to a second
+  sooner, with uBlock Origin in the browser. What it waits for is known by then
+  now, unless the click only changes a text.
+- Don't wait for what a page does as it is scrolled to get to what is clicked.
+- Answer a click at once when its page gives way to another in the middle of
+  it, as one that goes on at the press. That took five seconds until now, and
+  could end in an error.
+- Say of such a click that it was asked for, not that it was made. Its page left
+  before it told of that, and may not have got it.
+- Keep the refs of a page that comes back at once after it left, or that only
+  sends itself the event of one that leaves.
+- Say that a tab was unloaded, and had to be loaded first, also when the page
+  comes back in the same reply.
+
 ## 1.4.1
 
 - Get the page back up to half a second sooner from a click that asks the

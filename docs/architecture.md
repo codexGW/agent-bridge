@@ -1,6 +1,6 @@
 # Architecture
 
-Agent Bridge 1.4.1 connects all 19 MCP tools through the local host.
+Agent Bridge 1.4.2 connects all 19 MCP tools through the local host.
 For a walkthrough of a call, including deadlines, input delivery and the
 evidence in each result, see [How it works](how-it-works.md).
 
@@ -58,17 +58,18 @@ document. No page resource or module loader is needed.
 1. `receiver/outline.js` installs a frozen, non-enumerable namespace for
    DOM and ARIA traversal, shadow roots, slots, viewport and box geometry.
 2. `receiver/actions.js` supplies preflight checks, action steps and state reads.
-3. `receiver/watch.js` observes mutations in the document and shadow roots
-   during an action and counts the timers and frames the page asks for. A
-   bounded walk can leave the outcome unknown.
+3. `receiver/watch.js` observes mutations in the document and shadow roots,
+   from when a page is first read until a minute has passed without a call for
+   it, and counts the timers and frames the page asks for. A bounded walk can
+   leave the outcome unknown.
 4. `receiver/entry.js` owns the receiver id and up to 10,000 weak element
    references. It binds both operation factories to the same registry and
    dispatches messages from the background.
 
 `receiver/first.js` is the manifest's one content script. It runs in every page
 and frame before the page's scripts and makes an observer that is told of a
-change before all others. `watch.js` has it watch during an action, which tells
-what uBlock Origin asks for from what the page does.
+change before all others. `watch.js` has it watch while it does so itself,
+which tells what uBlock Origin and Bitwarden ask for from what the page does.
 
 Layer 0 associates each public ref with the tab, frame, document, receiver
 and local id. It reserves blocks of 4,096 numbers in local extension storage
