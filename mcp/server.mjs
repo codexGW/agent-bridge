@@ -106,7 +106,9 @@ function relay(method, params, signal) {
   })
 }
 
-const block = (text) => ({ type: 'text', text })
+// Text that was cut in the middle of an emoji has half a character at its end, for which a strict
+// JSON parser refuses all of a reply.
+const block = (text) => ({ type: 'text', text: text.toWellFormed() })
 const text = (text, isError = false) => ({ content: [block(text)], ...(isError && { isError }) })
 const json = (value) => JSON.stringify(value, null, 2)
 

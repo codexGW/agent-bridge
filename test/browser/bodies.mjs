@@ -125,6 +125,12 @@ export async function bodies({ t, m, site, ok }) {
     ),
     text.slice(0, 1500),
   )
+  text = await ask({ urlPattern: 'text=%7B%22a', limit: 1, maxChars: 9 })
+  ok(
+    '...cut in the middle of an emoji, which is left out',
+    text.endsWith('\n  < body (9 of 12 characters, see maxChars): {"a":"é \ufffd'),
+    text,
+  )
   // Once from the site and once from the cache, unasked or after asking whether it is still good.
   const cached = body({ text: 'kept', cache: 1 })
   const checked = body({ text: 'the same', etag: 'v1' })

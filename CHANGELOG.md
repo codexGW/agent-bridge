@@ -15,6 +15,9 @@
 - A request that Firefox signs in for is one row in `network_requests`, which
   says so. It used to stay in flight there for good, next to a second row with
   the answer.
+- Get replies in which a text was cut in the middle of an emoji, such as a long
+  name in a snapshot. A client that reads JSON strictly refused all of such a
+  reply.
 
 ## 1.3.0
 

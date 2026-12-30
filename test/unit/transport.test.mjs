@@ -422,8 +422,11 @@ integration("MCP returns an action's result, then the page it asked for as text 
   const older =
     "the add-on in Zen is older than this server (1.4.0) and can't return the page; use the snapshot tool until it is updated"
   const text = (text) => ({ type: 'text', text })
+  // Half an emoji, which a cut leaves and a page may hold: a strict client takes no reply with one.
+  const cut = (half) => `Tab 1: Page 🦄\n\n- button "So ${half}…" [ref=e1]`
   for (const [more, ...content] of [
     [{ snapshot: outline }, text(JSON.stringify(result, null, 2)), text(outline)],
+    [{ snapshot: cut('\ud83e') }, text(JSON.stringify(result, null, 2)), text(cut('\ufffd'))],
     [{ snapshotSkipped: 'why' }, text(JSON.stringify({ ...result, snapshotSkipped: 'why' }, null, 2))],
     [{}, text(JSON.stringify({ ...result, snapshotSkipped: older }, null, 2))],
   ]) {
