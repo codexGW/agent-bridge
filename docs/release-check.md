@@ -1,4 +1,4 @@
-# Manual release check for Agent Bridge 1.4.0
+# Manual release check for Agent Bridge 1.4.1
 
 Run this after the [automated suites](verification.md). Use a real X11
 desktop with Cinnamon and Muffin, a disposable account and Zen profile,

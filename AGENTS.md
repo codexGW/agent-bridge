@@ -23,7 +23,8 @@ out of Git.
 
 - `extension/` holds the add-on. Its flat modules import downward or within
   a layer. Keep every layer acyclic. `protocol.js` imports nothing.
-- `extension/receiver/` holds four ordered classic scripts for pages.
+- `extension/receiver/` holds four ordered classic scripts for pages, and
+  `first.js`, which runs in every page from its start.
 - `host/` owns native messaging and desktop helpers. `mcp/` owns stdio MCP.
   Neither belongs in the extension. Keep the whole import graph acyclic.
 - `scripts/` builds, registers and checks the bridge. `test/` separates

@@ -1,6 +1,6 @@
 # How Agent Bridge works
 
-Agent Bridge 1.4.0 connects an MCP client to a running Zen session on Linux
+Agent Bridge 1.4.1 connects an MCP client to a running Zen session on Linux
 with X11. The extension owns browser state. A Node.js native host handles
 local files and desktop operations. Each client starts its own Node.js MCP
 server. Both Node processes use only built-in modules at runtime.
@@ -145,6 +145,10 @@ the frame tree and targets a particular `documentId` in
    pointer event recorder used during real clicks.
 4. `entry.js` creates or reuses a receiver, gives the operations a common
    element registry and dispatches messages from the background.
+
+Another script, `first.js`, runs in every page and frame before the page's own.
+It makes one mutation observer, which watches nothing until an action does.
+That tells [what other add-ons ask for](#when-a-page-is-done).
 
 One ordered file list gives the entry script its dependencies before it
 runs. No asynchronous `import()` needs to finish before the first message.
@@ -324,14 +328,26 @@ after the server's last answer, the page is done even if it goes on changing or
 asking for timers, as one with an animation does. What a longer timer brings
 shows up in a later snapshot.
 
+What other add-ons ask for as the page changes is left out too. uBlock Origin,
+for one, looks through new elements a moment after each change, and every such
+click would wait half a second for that. Firefox tells mutation observers of a
+change in the order they were made. `first.js` makes one before all others and
+`watch.js` one after them, so the observers in between asked for whatever was
+asked for from the one to the other. What their timers ask for in turn comes
+within five milliseconds. The page's own observers can't be told apart from
+those of add-ons, so their timers aren't waited for either. A page that was
+open before the add-on was installed or updated has no such first observer
+until it is loaded again.
+
 Firefox runs a background tab's timers once a second and its frames less and
-less often, so half a second of such a page's time takes one or two. The
-extension warms the tab up first, as Firefox does for one under the mouse
-pointer, which brings frames back to one a second. In a minimized window that
-has no effect, so no frame is awaited there and a page that draws in frames
-can lag behind. A few pages, such as YouTube, also wait for the browser to be
-idle, which takes a background tab 10 seconds or more. Select the tab for
-those, or take a snapshot later.
+less often, so half a second of such a page's time takes one or two. On a busy
+page that gets to only one timer a time it could take much longer, so after
+three seconds the page is read as it is. The extension warms the tab up first,
+as Firefox does for one under the mouse pointer, which brings frames back to
+one a second. In a minimized window that has no effect, so no frame is awaited
+there and a page that draws in frames can lag behind. A few pages, such as
+YouTube, also wait for the browser to be idle, which takes a background tab 10
+seconds or more. Select the tab for those, or take a snapshot later.
 
 A new page counts from when its document has been parsed. Its own requests are
 waited for, but not its timers, which almost every page has, nor its pictures

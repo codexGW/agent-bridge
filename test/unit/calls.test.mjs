@@ -583,6 +583,17 @@ for (const [what, at, sees, setOff, options] of [
     'After',
     () => (show('Working'), ask(0, 1000), later(1000, () => web.timer(() => show('After'), 300))),
   ],
+  // Its half second begins with the answer, not once the click's own is over.
+  [
+    'a timer, and a request whose answer is worked on for longer than that is waited for',
+    800,
+    'After',
+    () => {
+      web.timer(() => {}, 0)
+      ask(0, 300)
+      later(300, () => web.timer(() => show('After'), 400))
+    },
+  ],
   // Its timers are long over by then.
   [
     'a timer, and a request whose answer is shown at once',
@@ -1046,6 +1057,23 @@ test('a page that keeps asking for more is shown after half of that', async () =
   assert.equal(shows(result), 'Polling')
   assert.deepEqual(noted(result), [more])
   assert.ok(took >= 5000 && took <= 7200, `${took} ms`)
+})
+
+test('a page that does not get to its timers is shown after three seconds, and says so', async () => {
+  for (const answered of [0, 1000]) {
+    const { result, took } = await act(
+      () => {
+        const { pulse } = web
+        web.pulse = (args) => ({ ...pulse(args), due: true, rested: 0 })
+        if (answered) ask(0, answered)
+        later(answered, () => show('After'))
+      },
+      { back: true },
+    )
+    assert.equal(shows(result), 'After')
+    assert.deepEqual(noted(result), [more])
+    assert.ok(took >= answered + 3000 && took <= answered + 3100, `${took} ms`)
+  }
 })
 
 test("an action whose page can't be shown keeps its result and says why", async () => {
@@ -2266,7 +2294,12 @@ test('the keyboard is free for the next call once a key, real click or hover has
     during = (name) => {
       if (at[name] || (name !== step && name !== 'key b')) return
       at[name] = Date.now()
-      if (name === step) ((second = send('press_key', { tabId: 20, key: 'b' })), ask(0, 3000))
+      if (name !== step) return
+      second = send('press_key', { tabId: 20, key: 'b' })
+      ask(0, 3000)
+      // An answer meanwhile has the page waited for longer, but not the keyboard.
+      web.timer(() => {}, 0)
+      ask(0, 300, { requestId: '3' })
     }
     const { result } = await settled(send(method, { ...params, snapshot: 'full' }))
     assert.ok(Date.now() - at[step] >= 3000)
@@ -2274,9 +2307,24 @@ test('the keyboard is free for the next call once a key, real click or hover has
     assert.ok(!/keyboard focus \(the key/.test(result.note), result.note)
     await settled(second)
     const waited = at['key b'] - at[step]
-    assert.ok(waited >= 500 && waited <= 1000, `${method}: ${waited} ms`)
+    assert.ok(waited >= 500 && waited <= 700, `${method}: ${waited} ms`)
   }
   during = null
+})
+
+test('an answer has only a call that returns the page wait for longer', async () => {
+  const setOff = () => {
+    web.timer(() => {}, 0)
+    ask(0, 300)
+    later(300, () => web.timer(() => {}, 0))
+  }
+  for (const [snapshot, at] of [
+    [null, 500],
+    ['diff', 800],
+  ]) {
+    const { took } = await act(setOff, { snapshot })
+    assert.ok(took >= at && took <= at + 100, `${snapshot}: ${took} ms`)
+  }
 })
 
 test('what a new page does is none of what a click changed', async () => {

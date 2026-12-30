@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { until } from '../harness.mjs'
 
+const LOOKS = path.resolve(import.meta.dirname, '../fixtures/addon')
 const refOf = (text, role, name) => new RegExp(`- ${role} "${name}"[^\\n]*?\\[ref=(e\\d+)\\]`).exec(text)?.[1]
 
 export async function after({ t, m, site, ok }) {
@@ -223,6 +224,35 @@ export async function after({ t, m, site, ok }) {
       /^Firefox doesn't let add-ons into the page/.test(r.json.snapshotSkipped) &&
       r.page === undefined,
     r.text,
+  )
+
+  // Another add-on looks through what is new after each change, for which it asks for timers
+  // and a frame. If those counted, a click would take the half second, in the background a whole one.
+  const extensionData = { type: 'path', path: LOOKS }
+  const { extension } = await t.bidi.send('webExtension.install', { extensionData })
+  const change = `(async () => {
+    const next = () => { const id = setTimeout(() => {}); clearTimeout(id); return id }
+    const before = next()
+    document.getElementById('list').append(document.createElement('li'))
+    await new Promise((over) => setTimeout(over, 20))
+    return next() - before - 2
+  })()`
+  const others = []
+  for (const active of [true, false]) {
+    r = await m.call('open_tab', { url: site.url('/pages/after.html'), active, snapshot: 'interactive' })
+    const { tabId } = r.json
+    const ref = refOf(r.page, 'button', 'Show now')
+    const took = []
+    const { value } = (await m.call('evaluate', { tabId, expression: change })).json
+    for (let i = 0; i < 3; i++) took.push((await m.call('click', { ref })).json.observed.watchedMs)
+    others.push({ active, value, took })
+    await m.call('close_tab', { tabId })
+  }
+  await t.bidi.send('webExtension.uninstall', { extension })
+  ok(
+    'click: what another add-on asks for as the page changes is not waited for',
+    others.every(({ value, took }) => value === 2 && Math.min(...took) < 400),
+    JSON.stringify(others),
   )
 
   r = await vain

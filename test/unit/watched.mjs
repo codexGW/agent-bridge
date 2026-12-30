@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { createContext, runInContext } from 'node:vm'
 
-const watcher = readFileSync(new URL('../../extension/receiver/watch.js', import.meta.url), 'utf8')
+const [starter, watcher] = ['first', 'watch'].map((name) =>
+  readFileSync(new URL(`../../extension/receiver/${name}.js`, import.meta.url), 'utf8'),
+)
 
 // An answer as the page's scripts give it: the records of an outline as text.
 export const answered = (value) =>
@@ -48,16 +50,19 @@ export const classes = {
 // A page with the real script that watches it, on the test's clock. Its DOM changes when
 // told to. Its timers and frames are numbered one by one, as in a browser; a timer comes
 // after delay(ms), and the frames when it is drawn. alive: whether it is still there. say:
-// what it tells the background.
+// what it tells the background. hears: what others that watch the page do as they hear of a
+// change, if the page came in with the add-on there.
 export function watchedPage({
   delay = (ms) => ms,
   alive = () => true,
   say = () => {},
   shadowRootsIn = () => ({ roots: new Set(), complete: true }),
+  hears,
 } = {}) {
   const timers = new Map()
   const frames = new Map()
   let [timer, frame] = [0, 0]
+  let made = 0
   const observers = new Map() // those that look: what they call, and the roots they watch
   const listeners = new Set() // of the window
   const world = createContext({
@@ -80,13 +85,18 @@ export function watchedPage({
     },
     MutationObserver: class {
       constructor(fn) {
+        const nth = ++made
         this.observe = (root) =>
-          observers.set(this, { fn, roots: [...(observers.get(this)?.roots ?? []), root] })
+          observers.set(this, { nth, fn, roots: [...(observers.get(this)?.roots ?? []), root] })
       }
       disconnect = () => observers.delete(this)
       takeRecords = () => []
     },
   })
+  if (hears) {
+    runInContext(starter, world)
+    new world.MutationObserver(hears).observe(world.document)
+  }
   runInContext(watcher, world)
   const el = { addEventListener() {}, removeEventListener() {} }
   const ops = world.__agentBridgeWatch({
@@ -107,8 +117,10 @@ export function watchedPage({
     fire(type, more) {
       for (const l of [...listeners]) if (l.type === type) l.fn({ type, isTrusted: true, button: 0, ...more })
     },
+    // Observers hear of a change in the order they were made.
     change(record = { type: 'childList' }, times = 1) {
-      for (const { fn } of [...observers.values()]) fn(Array(times).fill(record))
+      const told = [...observers.values()].sort((a, b) => a.nth - b.nth)
+      for (const { fn } of told) fn(Array(times).fill(record))
     },
     watched: () => [...observers.values()].flatMap(({ roots }) => roots),
     draw() {

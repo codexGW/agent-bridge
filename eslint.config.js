@@ -25,7 +25,7 @@ export default [
     rules: noDynamicImport,
   },
   {
-    files: ['extension/receiver/*.js'],
+    files: ['extension/receiver/*.js', 'test/fixtures/addon/*.js'],
     languageOptions: { sourceType: 'script', globals: { ...globals.browser, browser: 'readonly' } },
     rules: noDynamicImport,
   },

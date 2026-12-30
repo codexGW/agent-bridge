@@ -342,18 +342,24 @@ test('a page tells when its half second is over, and its next frame came if that
   ]) {
     const page = watchedPage()
     const start = Date.now()
-    assert.equal(page.pulse({ rest: true, frame }).rested, false)
+    assert.equal(page.pulse({ rest: 1, frame }).rested, 0)
     for (let at = 100; at <= over; at += 100) {
       t.mock.timers.tick(100)
       if (at === drawnAt) page.draw()
-      assert.equal(page.pulse().rested, at === over, `${Date.now() - start} ms`)
+      assert.equal(page.pulse().rested, at === over ? 1 : 0, `${Date.now() - start} ms`)
     }
-    // It begins anew when told to, and is none of a new action's.
-    assert.equal(page.pulse({ rest: true }).rested, false)
-    t.mock.timers.tick(500)
-    assert.equal(page.pulse().rested, true)
-    assert.equal(page.pulse({ fresh: true }).rested, false)
   }
+  // Another may begin before one is over. Which is, is told by when it began, and a new step
+  // changes nothing about that.
+  const page = watchedPage()
+  const told = [page.pulse({ rest: 100 }).rested]
+  for (const args of [{ rest: 300 }, {}, { fresh: true }]) {
+    t.mock.timers.tick(200)
+    told.push(page.pulse(args).rested)
+  }
+  t.mock.timers.tick(100)
+  told.push(page.pulse().rested)
+  assert.deepEqual(told, [0, 0, 0, 100, 300])
 })
 
 test('a page tells whether it changed, when it last did and whether what it asked for may be due', (t) => {
@@ -416,6 +422,69 @@ test('a page tells whether it changed, when it last did and whether what it aske
   assert.equal(page.watched().length, 0)
   page.timer(() => {}, 0)
   assert.deepEqual(told(), [false, 0, true])
+  assert.equal(page.watched().length, 1)
+})
+
+test("what others ask for as they hear of a change isn't the page's", (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const none = () => {}
+  const wait = (ms) => t.mock.timers.tick(ms)
+  // Another add-on looks through what is new: at once, which asks for a timer, and from that
+  // once more. A background tab gets to its timers once a second.
+  const looks = (page) => page.timer(() => (page.frame(none), page.timer(none, 20_000)), 1)
+  const now = (ms) => ms
+  const held = (ms) => 1000 * Math.ceil((Date.now() + ms) / 1000) - Date.now()
+  // Whether something is due as the page is asked every 25 ms from an action on, as runs:
+  // when that began and ended.
+  function due(act, { delay = now, hears = looks, until = 2500 } = {}) {
+    wait(1000 - (Date.now() % 1000) + 1)
+    const page = watchedPage({ delay, ...(hears && { hears: () => hears(page) }) })
+    page.pulse({ fresh: true })
+    act(page)
+    const runs = []
+    for (let at = 0; at <= until; at += 25) {
+      if (page.pulse().due !== !!(runs.length % 2)) runs.push(at)
+      wait(25)
+    }
+    return runs
+  }
+  const change = (page) => page.change()
+  const changes = (page) => [0, 3, 300, 1500].forEach((at) => setTimeout(() => page.change(), at))
+  for (const delay of [now, held])
+    for (const act of [change, changes]) assert.deepEqual(due(act, { delay }), [])
+  // What the page itself asks for still is, before a change, long after one or with none.
+  const asks = (page) => page.timer(none, 100)
+  assert.deepEqual(
+    due((page) => (asks(page), page.change())),
+    [25, 525],
+  )
+  assert.deepEqual(
+    due((page) => (page.change(), setTimeout(() => asks(page), 60))),
+    [75, 575],
+  )
+  assert.deepEqual(due(asks), [0, 500])
+  assert.deepEqual(
+    due((page) => (asks(page), page.change()), { delay: held }),
+    [50, 1000],
+  )
+  assert.deepEqual(
+    due((page) => (page.change(), setTimeout(() => asks(page), 60)), { delay: held }),
+    [75, 1000],
+  )
+  // A page that was there before the add-on can't tell whose they are.
+  const unknown = watchedPage()
+  unknown.pulse({ fresh: true })
+  unknown.change()
+  looks(unknown)
+  assert.equal(unknown.pulse().due, true)
+  // Neither the first nor the last to hear of a change goes on watching when nobody asks.
+  const page = watchedPage({ hears: none })
+  page.pulse()
+  assert.equal(page.watched().length, 3)
+  wait(5000)
+  assert.equal(page.watched().length, 1)
+  page.pulse()
+  page.change(undefined, 10_001)
   assert.equal(page.watched().length, 1)
 })
 

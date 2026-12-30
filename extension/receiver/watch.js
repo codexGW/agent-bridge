@@ -13,7 +13,7 @@
       },
       click(e) {
         if (!e.isTrusted) return
-        if (released !== null && clock.timers() > released) clock.discount()
+        if (released !== null && clock.timers() > released) clock.leaveOut(1)
         released = null
       },
     }
@@ -97,6 +97,7 @@
   function createClock(target) {
     const last = {}
     const others = { setTimeout: 0, requestAnimationFrame: 0 } // since the first call here
+    let left = 0 // how many of those are left out, as they aren't the page's
     const take = (ask, ...args) => {
       const id = target[ask](...args)
       others[ask] += id - (last[ask] ?? id - 1) - 1
@@ -116,9 +117,8 @@
       clearTimeout: (id) => target.clearTimeout(id),
       now: () => target.performance.now(),
       timers,
-      asked: () => timers() + frames(),
-      // One of the timers wasn't the page's.
-      discount: () => others.setTimeout--,
+      asked: () => timers() + frames() - left,
+      leaveOut: (n) => (left += n),
     }
   }
   // Has the observer watch the document and its shadow trees (read-only).
@@ -140,18 +140,40 @@
   // bounded walk finds, until nobody has asked for 5 seconds.
   function createPulse(clock, shadowRootsIn) {
     const MAX_CHANGES = 10_000 // past that the page counts as busy
+    const first = globalThis.__agentBridgeFirst // told of a change before all others, where it is
     let watching = null // { mo, roots, complete, changes, last }
     let quit // the timer that ends it
     let asked = -1 // how much the page had asked for by the last pulse, which isn't known at first
+    let known // the same, when it was last looked at
+    let before = null // ...and when first was told of a change
+    let after = null // the timer that tells what others asked for in turn, and until when that may be
     let framed = false // whether its frames are waited for
-    let rest = null // the half second that the add-on last began: { over }
-    let due = null // ...and the one since the page last asked for something
+    let rested = 0 // when the last half second that is over began, by the add-on's clock
+    let due = null // the half second since the page last asked for something, until it is over
     function noted(list) {
+      if (before !== null) others()
       watching.changes += list.length
       // A style attribute alone may change all the time, as in an animation.
       if (list.some((r) => r.type !== 'attributes' || r.attributeName !== 'style'))
         watching.last = clock.now()
-      if (watching.changes > MAX_CHANGES) watching.mo.disconnect()
+      if (watching.changes > MAX_CHANGES) unwatch()
+    }
+    // Leaves out what others ask for as they hear of a change, as another add-on may that
+    // looks through what is new: a timer, and once that comes, more. Observers are told in
+    // the order they were made, so what is asked for between the first and this one, the
+    // last, isn't the page's, but for its own observers'. A timer that is due just after
+    // theirs tells what these asked for.
+    function others() {
+      const n = clock.asked() - before
+      before = null
+      if (n <= 0) return
+      clock.leaveOut(n)
+      if (after) clock.clearTimeout(after.timer)
+      else ((after = { until: clock.now() + 50 }), (known = clock.asked()))
+      after.timer = clock.setTimeout(() => {
+        after = null
+        clock.leaveOut(clock.asked() - known)
+      }, 5)
     }
     // With a new observer, as the last one would go on watching roots that left the page.
     function start() {
@@ -159,9 +181,16 @@
       const mo = new MutationObserver(noted)
       watching = { mo, ...shadowRootsIn(document), changes: 0, last: clock.now() }
       observe(mo, watching.roots)
+      if (!first) return
+      first.told = () => (before = clock.asked())
+      observe(first.mo, watching.roots)
+    }
+    function unwatch() {
+      watching?.mo.disconnect()
+      first?.mo.disconnect()
     }
     function stop() {
-      watching?.mo.disconnect()
+      unwatch()
       watching = null
     }
     // A shadow root attached since the start (to an element already there) is no
@@ -173,9 +202,7 @@
     }
     // Half a second of the page's own time, and its next frame too, if that comes within
     // another second. By then, what was asked for before has come, but for longer timers.
-    function halfSecond() {
-      const half = { over: false }
-      const over = () => (half.over = true)
+    function halfSecond(over) {
       let up = false
       let ahead = framed
       if (framed) clock.requestAnimationFrame(() => ((ahead = false), up && over()))
@@ -184,31 +211,41 @@
         if (ahead) clock.setTimeout(over, 1000)
         else over()
       }, 500)
-      return half
+    }
+    // Whether the page asked for something since it was last looked at. For a moment after
+    // others did, that isn't told yet: it may be theirs.
+    function asks(anew) {
+      if (!anew && after && clock.now() < after.until) return false
+      const last = asked
+      asked = known = clock.asked()
+      return asked > last
     }
     // fresh: a step starts, and goesOn: of an action that had one before, whose timers count
-    // too. rest: begins a half second, and frame: with its next frame, as in any that
-    // follows. end: tells of new shadow roots too.
+    // too. rest: a half second begins, at that time by the add-on's clock, and frame: with the
+    // page's next frame, as in any that follows. end: tells of new shadow roots too.
     return function pulse({
       fresh = false,
       goesOn = false,
-      rest: again = false,
+      rest: began = 0,
       frame = false,
       end = false,
     } = {}) {
       if (fresh || !watching) start()
       clock.clearTimeout(quit)
       quit = clock.setTimeout(stop, 5000)
-      if (again) ((framed = frame), (rest = halfSecond()))
-      const before = asked
-      asked = clock.asked()
-      if (fresh && !goesOn) due = rest = null
-      else if (asked > before) due = halfSecond()
+      if (began) ((framed = frame), halfSecond(() => (rested = Math.max(rested, began))))
+      const anew = fresh && !goesOn
+      const more = asks(anew)
+      if (anew) due = null
+      else if (more) {
+        const half = (due = {})
+        halfSecond(() => half === due && (due = null))
+      }
       return {
         changed: watching.changes > 0,
         quiet: watching.changes > MAX_CHANGES ? 0 : clock.now() - watching.last,
-        due: due?.over === false,
-        rested: rest?.over === true,
+        due: due !== null,
+        rested,
         ...(end && { newRoot: newRoot() }),
       }
     }
