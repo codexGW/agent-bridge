@@ -425,6 +425,51 @@ test('a page tells whether it changed, when it last did and whether what it aske
   assert.equal(page.watched().length, 1)
 })
 
+test('a page in a background tab tells whether it is between two steps', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const none = () => {}
+  const wait = (ms) => t.mock.timers.tick(ms)
+  // What the page tells right after its first step, a second after the action, and later.
+  function told(step, { hidden = () => true, hears } = {}) {
+    const page = watchedPage({
+      hidden,
+      delay: (ms) => Math.max(ms, 1000),
+      hears: hears && (() => hears(page)),
+    })
+    page.pulse({ fresh: true })
+    page.frame(() => step(page))
+    page.pulse({ rest: 1, frame: true })
+    wait(1000)
+    page.draw()
+    const at = {}
+    for (let ms = 0; ms <= 300; ms += 25) {
+      const { midway, rested } = page.pulse()
+      if (midway) at.midway = [at.midway?.[0] ?? ms, ms]
+      if (rested) at.rested ??= ms
+      wait(25)
+    }
+    return at
+  }
+  const goesOn = (page) => (page.change(), page.frame(none))
+  assert.deepEqual(told(goesOn), { midway: [0, 300], rested: 0 })
+  assert.deepEqual(told(goesOn, { hidden: () => false }), { rested: 0 })
+  // It changed, or asked for more, but not both.
+  assert.deepEqual(
+    told((page) => page.change()),
+    { rested: 0 },
+  )
+  assert.deepEqual(
+    told((page) => page.frame(none)),
+    { rested: 0 },
+  )
+  // As others hear of the change, what the page asks for after it isn't told at once, so
+  // neither is the end of its half second.
+  const hears = (page) => page.timer(none, 1)
+  assert.deepEqual(told(goesOn, { hears }), { midway: [50, 300], rested: 50 })
+  const before = (page) => (page.frame(none), page.change())
+  assert.deepEqual(told(before, { hears }), { midway: [0, 300], rested: 50 })
+})
+
 // In a background tab Firefox has all timers wait for another second each time that the
 // next one due is cancelled.
 test("looking at a page doesn't put its timers off", (t) => {
@@ -471,7 +516,7 @@ test("what others ask for as they hear of a change isn't the page's", (t) => {
   const asks = (page) => page.timer(none, 100)
   assert.deepEqual(
     due((page) => (asks(page), page.change())),
-    [25, 525],
+    [0, 500],
   )
   assert.deepEqual(
     due((page) => (page.change(), setTimeout(() => asks(page), 60))),
@@ -480,7 +525,7 @@ test("what others ask for as they hear of a change isn't the page's", (t) => {
   assert.deepEqual(due(asks), [0, 500])
   assert.deepEqual(
     due((page) => (asks(page), page.change()), { delay: held }),
-    [50, 1000],
+    [0, 1000],
   )
   assert.deepEqual(
     due((page) => (page.change(), setTimeout(() => asks(page), 60)), { delay: held }),

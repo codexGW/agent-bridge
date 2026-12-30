@@ -151,7 +151,7 @@
     let after = null // until others have asked for more in turn: { until }, the longest that takes
     let framed = false // whether its frames are waited for
     let rested = 0 // when the last half second that is over began, by the add-on's clock
-    let due = null // the half second since the page last asked for something, until it is over
+    let due = null // { at }, when the page last asked for something, until half a second is over
     function noted(list) {
       if (before !== null) others()
       watching.changes += list.length
@@ -215,14 +215,19 @@
         else over()
       }, 500)
     }
-    // Whether the page asked for something since it was last looked at. For a moment after
-    // others did, that isn't told yet: it may be theirs.
+    // For a moment after others asked for something, what comes may be theirs.
+    const unsure = () => after !== null && clock.now() < after.until
+    // Whether the page asked for something since it was last looked at, as far as that is sure.
     function asks(anew) {
-      if (!anew && after && clock.now() < after.until) return false
       const last = asked
-      asked = known = clock.asked()
+      if (anew || !unsure()) known = clock.asked()
+      asked = known
       return asked > last
     }
+    // Whether it is on its way in a background tab, where each step takes a second: it changed
+    // as it last asked for something, and that hasn't come.
+    const midway = () =>
+      due !== null && document.hidden && watching.changes > 0 && Math.abs(watching.last - due.at) < 100
     // fresh: a step starts, and goesOn: of an action that had one before, whose timers count
     // too. rest: a half second begins, at that time by the add-on's clock, and frame: with the
     // page's next frame, as in any that follows. end: tells of new shadow roots too.
@@ -241,14 +246,15 @@
       const more = asks(anew)
       if (anew) due = null
       else if (more) {
-        const half = (due = {})
+        const half = (due = { at: clock.now() })
         halfSecond(() => half === due && (due = null))
       }
       return {
         changed: watching.changes > 0,
         quiet: watching.changes > MAX_CHANGES ? 0 : clock.now() - watching.last,
         due: due !== null,
-        rested,
+        rested: unsure() ? 0 : rested,
+        midway: midway(),
         ...(end && { newRoot: newRoot() }),
       }
     }

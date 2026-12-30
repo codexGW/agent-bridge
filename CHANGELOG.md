@@ -12,6 +12,10 @@
   update.
 - Get what a page in a background tab shows from a timer up to half a second
   sooner. The bridge's own looks at the page put its timers off.
+- Get what a click in a background tab shows only in a second step, such as an
+  animation frame after another. Firefox runs one a second there, so the reply
+  came too soon for it. A page that is still between two steps gets a second
+  more now. If it is after that too, the header says that it wasn't done.
 - Read a busy page in a background tab after three seconds, not ten, if it
   doesn't get to its timers. The header then says that it wasn't done.
 

@@ -342,14 +342,20 @@ until it is loaded again.
 Firefox runs a background tab's timers once a second and its frames less and
 less often, so half a second of such a page's time can take one and a half.
 Each time that the next timer due is cancelled there, all of them wait for
-another second, so the one that is asked for only to count is far off. On a
-busy page that gets to only one timer a time it could take much longer, so
-after three seconds the page is read as it is. The extension warms the tab up
-first, as Firefox does for one under the mouse pointer, which brings frames
-back to one a second. In a minimized window that has no effect, so no frame is
-awaited there and a page that draws in frames can lag behind. A few pages, such
-as YouTube, also wait for the browser to be idle, which takes a background tab
-10 seconds or more. Select the tab for those, or take a snapshot later.
+another second, so the one that is asked for only to count is far off. The
+extension warms the tab up first, as Firefox does for one under the mouse
+pointer, which brings frames back to one a second. In a minimized window that
+has no effect, so no frame is awaited there and a page that draws in frames can
+lag behind.
+
+An effect that takes a page two steps, such as a frame after another, takes two
+seconds in a background tab. So a page there gets another half second if it
+changed as it last asked for a timer or a frame, and that hasn't come. If it is
+still on its way after that, the header says that it wasn't done. A busy page
+that gets to only one timer a time could take much longer, so after three
+seconds it is read as it is. A few pages, such as YouTube, also wait for the
+browser to be idle, which takes a background tab 10 seconds or more. Select the
+tab for those, or take a snapshot later.
 
 A new page counts from when its document has been parsed. Its own requests are
 waited for, but not its timers, which almost every page has, nor its pictures

@@ -91,8 +91,10 @@ const says = (type) =>
     { id: browser.runtime.id, tab: { id: 10 } },
   )
 function newPage() {
+  const hidden = () => !tabs[0].active || windows[0].state === 'minimized'
   const page = watchedPage({
-    delay: (ms) => Math.max(ms, tabs[0].active && windows[0].state !== 'minimized' ? 0 : 1000),
+    delay: (ms) => Math.max(ms, hidden() ? 1000 : 0),
+    hidden,
     alive: () => web === page,
     say: says,
   })
@@ -710,6 +712,40 @@ for (const [what, at, sees, setOff, options] of [
     'After',
     () => web.frame(() => show('After')),
     { back: true, frame: true },
+  ],
+  // Each step takes a second there.
+  [
+    'two frames, one after the other, in a background tab',
+    2050,
+    'After',
+    () => web.frame(() => (show('Working'), web.frame(() => show('After')))),
+    { back: true, frame: true },
+  ],
+  [
+    'the first answer, long after two such steps',
+    7500,
+    'After',
+    () =>
+      web.frame(() => {
+        show('Working')
+        web.frame(() => {
+          show('Asking')
+          ask(0, 5000)
+          later(5000, () => web.timer(() => show('After'), 0))
+        })
+      }),
+    { back: true, frame: true },
+  ],
+  // It gets one more second, however long it goes on.
+  [
+    'changes and timers without end, in a background tab',
+    2000,
+    'After',
+    () => {
+      const step = () => (show('After'), web.timer(step, 0))
+      step()
+    },
+    { back: true, frame: true, note: more },
   ],
   // Other pages.
   [

@@ -32,7 +32,8 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
     let started // when the first step that is watched did
     let before = null // the page is told of a step: a promise
     let resting = -Infinity // when the page's half second last began
-    let rests = 0 // how often it has
+    let rests = 0 // how often it has, for the action and for answers
+    let further = false // whether the last time was as the page was midway
     let was = { due: false, rested: 0 } // what the page last said
     let loading = since // when the tab was last seen loading
     let current = null // when the tab left for the page it shows, if that is a new one
@@ -44,7 +45,8 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
 
     // How the page is getting on. due: something it asked for may be. rested: when the last
     // half second that is over began. Either tells so only at the second look, as a request
-    // or navigation from its last timer may be told of a moment later.
+    // or navigation from its last timer may be told of a moment later. midway: in a background
+    // tab, it is between two steps.
     async function pulse(args = {}) {
       const asked = (recs ??= [await pages.topReceiver(tabId)])
       const all = await Promise.all(asked.map((rec) => pages.ask(rec, 'pulse', args)))
@@ -55,14 +57,16 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
         quiet: Math.min(...all.map((s) => s.quiet)),
         due: was.due || last.due,
         rested: Math.min(was.rested, last.rested),
+        midway: all.some((s) => s.midway),
         newRoot: all.some((s) => s.newRoot) || (all.some((s) => s.newRoot === null) ? null : false),
       }
     }
-    // Begins its half second.
-    async function rest() {
+    // Begins its half second. more: another one, as it is midway.
+    async function rest(more = false) {
       const frame = await drawn(tabId)
       resting = Date.now()
-      rests++
+      if (!more) rests++
+      further = more
       return pulse({ rest: resting, frame })
     }
     // Asks it again. An answer that came since its half second began gets it a new one. A page
@@ -169,7 +173,8 @@ export function createFollow(browser, pages, { pageOf, went, drawn, downloads },
             const rested = s.rested >= resting
             if (!awaited && (rested || now - resting >= LONG_MS)) {
               const more = answer > resting // which came too late for a half second of its own
-              if (calm >= CALM_MS || !more) return { late: more || !rested }
+              if (s.midway && rested && !further) await rest(true)
+              else if (calm >= CALM_MS || !more) return { late: more || s.midway || !rested }
             }
           }
         } catch (e) {

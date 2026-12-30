@@ -234,39 +234,57 @@ export async function after({ t, m, site, ok }) {
     r = await m.call('click', { ref: refOf(held.page, 'button', 'Show in 450 ms'), snapshot: 'diff' })
     came.push(+/\+ .*text: Came after (\d+) ms/.exec(r.page)?.[1])
   }
-  await m.call('close_tab', { tabId: held.json.tabId })
   ok(
     "click: looking at a page in the background doesn't put its timers off",
     Math.min(...came) < 1300,
     `${came}\n${r.text}`,
+  )
+  // Each frame takes a second there.
+  r = await m.call('click', { ref: refOf(held.page, 'button', 'Show in steps'), snapshot: 'diff' })
+  await m.call('close_tab', { tabId: held.json.tabId })
+  ok(
+    '...and what takes it two steps is told',
+    r.page.includes('text: Step one') && r.page.includes('text: Step two'),
+    r.text,
   )
 
   // Another add-on looks through what is new after each change, for which it asks for timers
   // and a frame. If those counted, a click would take the half second, in the background a whole one.
   const extensionData = { type: 'path', path: LOOKS }
   const { extension } = await t.bidi.send('webExtension.install', { extensionData })
-  const change = `(async () => {
+  // In a tab that the bridge hasn't looked at, as it asks for timers of its own then.
+  const context = await t.open(site.url('/pages/after.html?theirs'))
+  const theirs = await t.evaluate(
+    context,
+    `(async () => {
     const next = () => { const id = setTimeout(() => {}); clearTimeout(id); return id }
     const before = next()
     document.getElementById('list').append(document.createElement('li'))
     await new Promise((over) => setTimeout(over, 20))
     return next() - before - 2
-  })()`
+  })()`,
+  )
+  await t.bidi.send('browsingContext.close', { context })
   const others = []
   for (const active of [true, false]) {
     r = await m.call('open_tab', { url: site.url('/pages/after.html'), active, snapshot: 'interactive' })
     const { tabId } = r.json
     const ref = refOf(r.page, 'button', 'Show now')
     const took = []
-    const { value } = (await m.call('evaluate', { tabId, expression: change })).json
     for (let i = 0; i < 3; i++) took.push((await m.call('click', { ref })).json.observed.watchedMs)
-    others.push({ active, value, took })
+    const steps = await m.call('click', { ref: refOf(r.page, 'button', 'Show in steps'), snapshot: 'diff' })
+    others.push({ active, took, shown: steps.page.match(/Step \w+/g) })
     await m.call('close_tab', { tabId })
   }
   await t.bidi.send('webExtension.uninstall', { extension })
   ok(
     'click: what another add-on asks for as the page changes is not waited for',
-    others.every(({ value, took }) => value === 2 && Math.min(...took) < 400),
+    theirs === 2 && others.every(({ took }) => Math.min(...took) < 400),
+    `${theirs} ${JSON.stringify(others)}`,
+  )
+  ok(
+    '...but what the page itself asked for still is',
+    others.every(({ shown }) => `${shown}` === 'Step one,Step two'),
     JSON.stringify(others),
   )
 

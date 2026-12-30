@@ -49,13 +49,14 @@ export const classes = {
 
 // A page with the real script that watches it, on the test's clock. Its DOM changes when
 // told to. Its timers and frames are numbered one by one, as in a browser; a timer comes
-// after delay(ms), and the frames when it is drawn. alive: whether it is still there. say:
-// what it tells the background. hears: what others that watch the page do as they hear of a
-// change, if the page came in with the add-on there. cancelled: of each timer cancelled, how
-// long it still had.
+// after delay(ms), and the frames when it is drawn. alive: whether it is still there.
+// hidden: whether its tab isn't shown. say: what it tells the background. hears: what others
+// that watch the page do as they hear of a change, if the page came in with the add-on
+// there. cancelled: of each timer cancelled, how long it still had.
 export function watchedPage({
   delay = (ms) => ms,
   alive = () => true,
+  hidden = () => false,
   say = () => {},
   shadowRootsIn = () => ({ roots: new Set(), complete: true }),
   hears,
@@ -68,7 +69,7 @@ export function watchedPage({
   const observers = new Map() // those that look: what they call, and the roots they watch
   const listeners = new Set() // of the window
   const world = createContext({
-    document: {},
+    document: Object.defineProperty({}, 'hidden', { get: hidden }),
     performance: { now: () => Date.now() },
     setTimeout(fn, ms) {
       const real = setTimeout(() => alive() && fn(), delay(ms))

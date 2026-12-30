@@ -123,11 +123,12 @@ An action can return the page along with its result, which saves a call. Pass
 - `interactive` returns headings and what can be acted on.
 - `full` returns the whole page.
 
-The page is read [as soon as it is done](docs/how-it-works.md#when-a-page-is-done),
-usually within about half a second and after about 10 seconds at most. Its
-header says if more was still on its way. If the page can't be shown, such as
-while a dialog is open or with an add-on older than 1.1.0, `snapshotSkipped`
-says why and the result is otherwise unchanged.
+The page is read
+[as soon as it is done](docs/how-it-works.md#when-a-page-is-done), usually
+within about half a second, or one or two in a background tab, and after about
+10 seconds at most. Its header says if more was still on its way. If the page
+can't be shown, such as while a dialog is open or with an add-on older than
+1.1.0, `snapshotSkipped` says why and the result is otherwise unchanged.
 
 Use `wait` for what takes longer than that, such as a report that a server has
 to put together. It answers
