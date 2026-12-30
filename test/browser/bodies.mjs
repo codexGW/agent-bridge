@@ -37,7 +37,8 @@ export async function bodies({ t, m, site, ok }) {
     let text
     await until(async () => {
       text = await ask(more)
-      return text.split('\n').some((l) => addressOf(l) === u(path) && !l.includes('in flight'))
+      const rows = text.split('\n').filter((l) => addressOf(l) === u(path))
+      return rows.length && !rows.some((l) => l.includes('in flight'))
     }, 5000)
     return shown(text)
   }
