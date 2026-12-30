@@ -419,9 +419,10 @@ export async function bodies({ t, m, site, ok }) {
 
   await m.call('navigate', { tabId, url })
   // ---------- a service worker's ----------
+  // It fetches as it activates. The one that the network checks left has done so, and wouldn't again.
   await m.call('network_requests', { tabId: -1, bodies: true })
   await inPage(
-    `navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => true)`,
+    `navigator.serviceWorker.register('/sw.js?bodies').then(() => navigator.serviceWorker.ready).then(() => true)`,
   )
   await until(async () => {
     text = (await m.call('network_requests', { tabId: -1, bodies: true, urlPattern: 'from=sw' })).text
