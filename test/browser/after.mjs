@@ -350,12 +350,14 @@ export async function after({ t, m, site, ok }) {
   const pages = [site.cross, site.url].flatMap((at) => ['', '?off'].map((q) => at(`/pages/after.html${q}`)))
   // This one asks for a timer itself whenever it scrolls.
   pages.push(site.cross('/pages/after.html?scrolls'))
-  const inTurn = async () => {
+  const inTurn = async (pages, active) => {
     const all = []
-    for (const url of pages) all.push(await clicks(url, true))
+    for (const url of pages) all.push(await clicks(url, active))
     return all
   }
-  const others = (await Promise.all([inTurn(), ...pages.map((url) => clicks(url, false))])).flat()
+  // Firefox stops drawing its background tabs once more than three of them are warmed up.
+  const [some, more] = [pages.slice(0, 3), pages.slice(3)]
+  const others = (await Promise.all([inTurn(pages, true), inTurn(some, false), inTurn(more, false)])).flat()
   const together = await works()
   for (const extension of extensions) await t.bidi.send('webExtension.uninstall', { extension })
   ok(

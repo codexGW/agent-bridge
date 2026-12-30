@@ -365,9 +365,10 @@ less often, so half a second of such a page's time can take one and a half.
 Each time that the next timer due is cancelled there, all of them wait for
 another second, so the one that is asked for only to count is far off. The
 extension warms the tab up first, as Firefox does for one under the mouse
-pointer, which brings frames back to one a second. In a minimized window that
-has no effect, so no frame is awaited there and a page that draws in frames can
-lag behind.
+pointer, which brings frames back to one a second. Firefox does that for three
+tabs at most: with more of them in use at once, a scroll there can take a
+second longer. In a minimized window that has no effect, so no frame is awaited
+there and a page that draws in frames can lag behind.
 
 An effect that takes a page two steps, such as a frame after another, takes two
 seconds in a background tab. So a page there gets another half second, once for
